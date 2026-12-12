@@ -1556,18 +1556,8 @@ impl<M: TimelineModel> Timeline<'_, M> {
                         let held_clips = |track: TrackId, range: TimeRange| {
                             model.clips(track, range).into_iter().map(|clip| (clip.id, clip.range)).collect::<Vec<_>>()
                         };
-                        let (select, shown) = laid.marquee(
-                            report,
-                            axis,
-                            lane_left,
-                            &mut held.marquee,
-                            &panes,
-                            &sizes,
-                            &pane_rects,
-                            &held_clips,
-                            &selection,
-                            pointer_state::frame(ui.ctx()).pos,
-                        );
+                        let (select, shown) =
+                            laid.marquee(report, axis, lane_left, &mut held.marquee, &panes, &sizes, &pane_rects, &held_clips, &selection);
                         edits.extend(select);
                         marquee_rect = shown;
                     }
@@ -1892,7 +1882,6 @@ impl Laid<'_, '_> {
         pane_rects: &[(Side, Rect)],
         clips: &dyn Fn(TrackId, TimeRange) -> Vec<(ClipId, TimeRange)>,
         selection: &[ClipId],
-        pointer: Option<Pos2>,
     ) -> (Option<TimelineEdit>, Option<Rect>) {
         let mut marquee = report.marquee.clone();
         let pane_of = |side: Side| pane_rects.iter().find(|(of, rect)| *of == side && rect.area() > 0.0).map(|(_, rect)| *rect);
@@ -1917,7 +1906,8 @@ impl Laid<'_, '_> {
                 })
                 .collect()
         };
-        let cursor = pointer.unwrap_or(marquee.rect().max);
+        // Not where the pointer is now: after a release it may have gone on.
+        let cursor = marquee.pos();
         // Where the movement came with the release the press is gone already: the marquee has the corner it began at.
         let held = anchor.get_or_insert_with(|| {
             let origin = report.origin.unwrap_or_else(|| marquee.origin());
