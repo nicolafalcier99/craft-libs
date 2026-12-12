@@ -613,6 +613,8 @@ struct Memory {
     /// The state of a switch on the pane's tracks from before a click with Alt or Shift changed them all, which Escape
     /// puts back until the release.
     before_all: Option<(TrackSwitch, Vec<(TrackId, bool)>)>,
+    /// The pane a switch was last pressed in. When it is no longer shown, the press ended without a word.
+    switching: Option<Side>,
     /// The running clip gesture's last reported Update, with the track fields the panel gave it.
     moving: Option<(GestureId, ClipEdit)>,
     /// The header button whose entry menu is open: its track, its id and the rect of the click that opened it.
@@ -622,6 +624,18 @@ struct Memory {
     /// The scroll of each pane in [`PANES`] order that the model keeps none of: the panel binds every pane, so a pan
     /// moves a pane the same way whoever keeps its scroll.
     pane_scrolls: [ScrollPos; 3],
+}
+
+impl Memory {
+    /// Forgets the switch press of a pane that is gone with all its tracks: neither its release nor its cancel comes,
+    /// and the next press would be taken for a part of it.
+    fn drop_lost_switch(&mut self, shown: impl Fn(Side) -> bool) {
+        if self.switching.is_some_and(|side| !shown(side)) {
+            self.switching = None;
+            self.before_all = None;
+            self.sweeps.clear();
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1059,6 +1073,9 @@ impl Mapping<'_> {
             EditEvent::Commit { .. } => memory.before_all = None,
             _ => {}
         }
+        if matches!(edit, EditEvent::Begin { .. }) {
+            memory.switching = Some(self.side);
+        }
         let Some(step) = step else { return };
         let (toggled, exclusive, every) = match step {
             SweepStep::Flip(cell) | SweepStep::Restore(cell) => (cell, false, false),
@@ -1380,6 +1397,7 @@ impl<M: TimelineModel> Timeline<'_, M> {
                     });
                 });
                 let mut memory = std::mem::take(cx.keep::<Memory>());
+                memory.drop_lost_switch(|side| panes.iter().any(|(pane, tracks)| *pane == side && !tracks.is_empty()));
                 let model_keeps = scrolls.each_ref().map(Option::is_some);
                 for (scroll, kept) in scrolls.iter_mut().zip(memory.pane_scrolls) {
                     if scroll.is_none() {
