@@ -107,6 +107,8 @@ struct Sequence {
     /// Whether snapping is on.
     /// `clips` returns only what the asked range holds, as a host's does.
     cull: bool,
+    /// A second header line under each track's name.
+    detail: Option<&'static str>,
     snap: bool,
 }
 
@@ -161,7 +163,7 @@ impl TimelineModel for Sequence {
                 solo: (*kind == TrackKind::Audio).then_some(false),
                 source_patch: (self.source_patch == Some(*id)).then(|| SourcePatch::new(PATCHED_SOURCE, true)),
                 actions: self.actions.iter().find(|(track, _)| track == id).map(|(_, actions)| *actions).unwrap_or(&[]),
-                detail: None,
+                detail: self.detail,
             })
             .collect()
     }
@@ -320,6 +322,7 @@ fn panel_with(tracks: Vec<(TrackId, TrackKind, String)>, master: Option<f32>) ->
         in_out: (None, None),
         snap: false,
         cull: false,
+        detail: None,
     }));
     let shown = sequence.clone();
     let mut fixture = Fixture::new(move |ui| show(&shown, ui));
@@ -2187,4 +2190,51 @@ fn a_marquee_away_from_the_edges_scrolls_nothing() {
     hold_until(&mut panel, over, |sequence| start_seconds(sequence) > 0.0);
     assert_eq!(panel.sequence.borrow().view.start, Tick::ZERO);
     assert_eq!(panel.selection(), vec![ClipId(1)]);
+}
+
+/// On a two-line row under the labelled header the switches beside the name stand on the upper line, and the name's
+/// press area (the name and the detail line under the switches) leaves them their clicks.
+#[trial]
+fn a_click_on_a_switch_of_a_two_line_row_toggles_it() {
+    let mut panel = panel();
+    panel.fixture.root_value(craft_timeline::ui::TimelineLook::Video);
+    panel.fixture.root_value(craft_timeline::ui::HeaderLayout::LabelTarget);
+    panel.set(|sequence| {
+        sequence.height = Some(60.0);
+        sequence.detail = Some("Video 1");
+    });
+    panel.fixture.settle();
+    let (v1, a1) = (panel.row("V1"), panel.row("A1"));
+    let line = [(v1, "Toggle track targeting"), (v1, "Toggle Track Lock"), (v1, "Toggle Track Output"), (a1, "Mute Track"), (a1, "Solo Track")];
+    for (row, switch) in line {
+        let cell = panel.in_row(switch, row);
+        panel.clear();
+        // targeting and lock stand the row's height; the others are drawn on the upper line
+        let upper = !matches!(switch, "Toggle track targeting" | "Toggle Track Lock");
+        let at = if upper { Pos2::new(cell.center().x, cell.center().y - 8.0) } else { cell.center() };
+        panel.fixture.click_at(at);
+        assert_eq!(panel.switches(), 1, "a click on {switch} at {at:?} toggles it");
+    }
+}
+
+/// The detail line under the switches is still the header's: a double click there toggles the track's height.
+#[trial]
+fn a_double_click_on_the_detail_line_toggles_the_tracks_height() {
+    let mut panel = panel();
+    panel.fixture.root_value(craft_timeline::ui::TimelineLook::Video);
+    panel.fixture.root_value(craft_timeline::ui::HeaderLayout::LabelTarget);
+    panel.set(|sequence| {
+        sequence.height = Some(60.0);
+        sequence.detail = Some("Video 1");
+    });
+    panel.fixture.settle();
+    let v1 = panel.row("V1");
+    let output = panel.in_row("Toggle Track Output", v1);
+    panel.clear();
+    let at = Pos2::new(output.center().x, output.center().y + 8.0);
+    panel.fixture.click_at(at);
+    panel.fixture.click_at(at);
+    panel.fixture.settle();
+    assert!(panel.edits().iter().any(|edit| matches!(edit, TimelineEdit::TrackHeight { .. })), "{:?}", panel.edits());
+    assert_eq!(panel.switches(), 0, "the detail line toggles no switch");
 }
