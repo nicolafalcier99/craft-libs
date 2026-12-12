@@ -781,7 +781,6 @@ where
 
     /// Bins take files and folders dropped on them from the OS, reported as [`BinEvent::FileDrop`]; a closed bin
     /// held under them opens.
-    #[must_use]
     pub fn takes_files(mut self, on: bool) -> Self {
         self.takes_files = on;
         self

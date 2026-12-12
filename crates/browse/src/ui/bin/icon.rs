@@ -6,8 +6,8 @@ use std::hash::{Hash, Hasher};
 use craft_behavior::{DisplayOrder, IconId, ItemSource};
 use craft_i18n::Collator;
 use craft_ui::contract::{
-    OsFiles,
-    CollectionEvent, ColumnSort, DropAt, DropKind, DropPlace, ListDrag, Props as _, ReorderRule, SelectMode, ShowCollection as _, request_rename,
+    CollectionEvent, ColumnSort, DropAt, DropKind, DropPlace, ListDrag, OsFiles, Props as _, ReorderRule, SelectMode, ShowCollection as _,
+    request_rename,
 };
 use craft_ui::list::ThumbAspect;
 use craft_ui::primitives::textures::{Priority, TextureKey, ThumbPaint, ThumbRequest};
@@ -16,8 +16,8 @@ use craft_ui::style::DataColor;
 use craft_ui::tile_grid::{BadgeLook, CaptionPlace, GridZoom, Tile, TileGrid, TilePartEvent};
 use egui::{Color32, Rect, Ui, Vec2};
 
-use super::list::{files_drop, files_dropped};
 use super::list::{drop_items, inside_any, item_of, open_event, open_how_of, rename_event, reorder_event, sorted_entries, stack_event};
+use super::list::{files_drop, files_dropped};
 use super::{BinEntry, BinEvent, BinModel, BinState, BinWords, FOLDER_ZOOM, ThumbPair, ViewIn, ViewOut};
 use craft_ui::runtime::env::Env;
 

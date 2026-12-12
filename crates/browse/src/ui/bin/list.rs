@@ -8,9 +8,8 @@ use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, EditEvent, GesturePha
 use craft_i18n::Collator;
 use craft_theme::variant::Tone;
 use craft_ui::contract::{
-    OsFiles, PendingDrop,
-    CollectionEvent, ColumnSort, ColumnSpec, DropAt, DropKind, DropPlace, ListDrag, OpenChange, Props as _, Rename, ReorderMove, ReorderRule,
-    SelectMode, ShowCollection as _, request_rename,
+    CollectionEvent, ColumnSort, ColumnSpec, DropAt, DropKind, DropPlace, ListDrag, OpenChange, OsFiles, PendingDrop, Props as _, Rename,
+    ReorderMove, ReorderRule, SelectMode, ShowCollection as _, request_rename,
 };
 use craft_ui::display::Badge;
 use craft_ui::list::{ListRow, ThumbAspect, ThumbSize};
@@ -318,7 +317,8 @@ where
         return None;
     };
     let now = ui.input(|input| input.time);
-    let (key, since, opened) = ui.data(|data| data.get_temp::<(K, f64, bool)>(held)).filter(|(key, ..)| key == over).unwrap_or_else(|| (over.clone(), now, false));
+    let (key, since, opened) =
+        ui.data(|data| data.get_temp::<(K, f64, bool)>(held)).filter(|(key, ..)| key == over).unwrap_or_else(|| (over.clone(), now, false));
     let open = !opened && now - since >= OPEN_AFTER;
     ui.data_mut(|data| data.insert_temp(held, (key.clone(), since, opened || open)));
     if !opened && !open {

@@ -448,7 +448,8 @@ impl<'a> ValueLine<'a> {
         {
             // A level drag starts as soon as the pointer moves up or down, not only once it has left the distance that
             // still counts as a click: the line stays under the pointer from the start. Adding keys, a press is a click.
-            let level_held = cx.press_slot::<LineDrag>().as_ref().is_some_and(|drag| drag.owner == self.owner && matches!(drag.grab, Grab::Level { .. }));
+            let level_held =
+                cx.press_slot::<LineDrag>().as_ref().is_some_and(|drag| drag.owner == self.owner && matches!(drag.grab, Grab::Level { .. }));
             let starts = match press.phase {
                 PressPhase::Held { start, pos, .. } if !adding && (pos.y - start.origin.y).abs() >= LEVEL_SLOP => Some(start),
                 PressPhase::DragStart { start, .. } => Some(start),
