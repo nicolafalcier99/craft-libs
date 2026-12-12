@@ -1895,9 +1895,6 @@ impl Laid<'_, '_> {
         pointer: Option<Pos2>,
     ) -> (Option<TimelineEdit>, Option<Rect>) {
         let mut marquee = report.marquee.clone();
-        if anchor.is_none() {
-            *anchor = report.origin.map(|origin| MarqueeAnchor::new(origin, axis, lane_left, self.placed, self.tracks));
-        }
         let pane_of = |side: Side| pane_rects.iter().find(|(of, rect)| *of == side && rect.area() > 0.0).map(|(_, rect)| *rect);
         // Each pane's rows from top to bottom where they would be with no pane to cut them: the built ones give the
         // place, the heights give the rest.
@@ -1920,22 +1917,19 @@ impl Laid<'_, '_> {
                 })
                 .collect()
         };
-        let pos = marquee.rect();
-        let cursor = pointer.unwrap_or(pos.max);
-        let origin = match anchor.as_mut() {
-            Some(held) => {
-                let mut at = held.origin(axis, lane_left, self.placed, self.tracks);
-                if let Some((track, offset)) = held.row
-                    && let Some((_, top, _)) = rows(report.side).into_iter().find(|(row, ..)| self.tracks[*row].id == track)
-                {
-                    at.y = top + offset;
-                }
-                marquee.re_anchor(at);
-                at
-            }
-            // The movement came with the release, after the press was gone: the rect still has the corner it began at.
-            None => Pos2::new(pos.min.x + pos.max.x - cursor.x, pos.min.y + pos.max.y - cursor.y),
-        };
+        let cursor = pointer.unwrap_or(marquee.rect().max);
+        // Where the movement came with the release the press is gone already: the marquee has the corner it began at.
+        let held = anchor.get_or_insert_with(|| {
+            let origin = report.origin.unwrap_or_else(|| marquee.origin());
+            MarqueeAnchor::new(origin, axis, lane_left, self.placed, self.tracks)
+        });
+        let mut origin = held.origin(axis, lane_left, self.placed, self.tracks);
+        if let Some((track, offset)) = held.row
+            && let Some((_, top, _)) = rows(report.side).into_iter().find(|(row, ..)| self.tracks[*row].id == track)
+        {
+            origin.y = top + offset;
+        }
+        marquee.re_anchor(origin);
         let home = pane_of(report.side);
         let area = marquee.rect();
         // The pointer's height in the content of the pane the marquee began in: past an edge another pane lies beyond,
