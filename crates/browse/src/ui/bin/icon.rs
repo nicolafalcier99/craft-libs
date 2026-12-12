@@ -6,6 +6,7 @@ use std::hash::{Hash, Hasher};
 use craft_behavior::{DisplayOrder, IconId, ItemSource};
 use craft_i18n::Collator;
 use craft_ui::contract::{
+    OsFiles,
     CollectionEvent, ColumnSort, DropAt, DropKind, DropPlace, ListDrag, Props as _, ReorderRule, SelectMode, ShowCollection as _, request_rename,
 };
 use craft_ui::list::ThumbAspect;
@@ -15,6 +16,7 @@ use craft_ui::style::DataColor;
 use craft_ui::tile_grid::{BadgeLook, CaptionPlace, GridZoom, Tile, TileGrid, TilePartEvent};
 use egui::{Color32, Rect, Ui, Vec2};
 
+use super::list::{files_drop, files_dropped};
 use super::list::{drop_items, inside_any, item_of, open_event, open_how_of, rename_event, reorder_event, sorted_entries, stack_event};
 use super::{BinEntry, BinEvent, BinModel, BinState, BinWords, FOLDER_ZOOM, ThumbPair, ViewIn, ViewOut};
 use craft_ui::runtime::env::Env;
@@ -193,6 +195,7 @@ where
         prefix,
         item_key,
         reveal,
+        takes_files,
         ..
     } = input;
     let (entries, user_order) = entries_of(model, state, collator);
@@ -227,6 +230,7 @@ where
         .accepts(accepts)
         .takes_drop(DropKind::new(DropPlace::Onto, into_bin))
         .takes_drop(DropKind::new(DropPlace::Between, into_bin));
+    let grid = if takes_files { grid.takes_drop(files_drop(model)) } else { grid };
     let grid = if let Some(payload) = payload { grid.carry(payload) } else { grid };
     let grid = if let Some(key) = reveal { grid.reveal(key) } else { grid };
     let out = grid.show_items(ui, &cards, &mut |key, _| {
@@ -253,6 +257,9 @@ where
             CollectionEvent::ContextMenu(request) => events.push(BinEvent::ContextMenu(request)),
             CollectionEvent::Delete(keys) => events.push(BinEvent::Remove(keys)),
             CollectionEvent::Reorder(edit) => events.extend(reorder_event(model, state.shown.as_ref(), searching, user_order, edit)),
+            CollectionEvent::Dropped { at, payload, .. } if payload.get::<OsFiles>().is_some() => {
+                events.extend(files_dropped(&at, payload.get::<OsFiles>()));
+            }
             CollectionEvent::Dropped { at, payload, .. } => {
                 let into = at.key().cloned().or_else(|| state.shown.clone());
                 if let Some(items) = payload.get::<ListDrag<K>>().and_then(|drag| drop_items(model, into.as_ref(), &drag.keys)) {
