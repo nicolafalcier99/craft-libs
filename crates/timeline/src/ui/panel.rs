@@ -11,8 +11,8 @@ use super::drops::{DropBand, DropHover, DropPreview, TimelineDrop, register, sho
 use super::markers::{MarkerEdit, MarkerSpan, MarkerStrip, RulerWithMarkers};
 use super::ruler::{RenderSpan, SplitMarks, TimelineRuler};
 use super::stack::{
-    HeaderColumns, LANE, LOCK, MUTE, MovePointer, MoveTarget, NAME, OUTPUT, RowGeom, SOLO, SOURCE_PATCH, SYNC_LOCK, Side, TARGET, TrackEvent, TrackSizes,
-    TrackRow, TrackStack, Tracks, resolve_move, set_event,
+    HeaderColumns, LANE, LOCK, MUTE, MovePointer, MoveTarget, NAME, OUTPUT, RowGeom, SOLO, SOURCE_PATCH, SYNC_LOCK, Side, TARGET, TrackEvent,
+    TrackRow, TrackSizes, TrackStack, Tracks, resolve_move, set_event,
 };
 use super::transition::{TransitionEdit, TransitionInfo};
 use super::value_line::ValueLineEdit;
@@ -695,6 +695,59 @@ fn edge_step(at: f32, low: f32, high: f32, edge: f32, dt: f32) -> f32 {
         0.0
     };
     (into * EDGE_GAIN).clamp(-EDGE_MOST, EDGE_MOST) * dt
+}
+
+/// A new marquee moves to the view's press, which stays when its row scrolls away; from then on the view runs it, and
+/// `report` is what it has this pass, whatever a lane still holds.
+fn carry_marquee(cx: &mut BodyCx<'_>, capture: &mut Option<MarqueeReport>, report: &mut Option<MarqueeReport>, edits: &mut Vec<TimelineEdit>) {
+    let Some(held) = capture.as_mut() else {
+        if let Some(new) = report.as_ref().filter(|report| !report.ended)
+            && let Some(origin) = new.origin
+        {
+            *capture = Some(new.clone());
+            cx.take_part_drag(MARQUEE_CAPTURE, origin);
+        }
+        return;
+    };
+    *report = match cx.part_press(MARQUEE_CAPTURE).phase {
+        PressPhase::DragStart { pos, .. } | PressPhase::Drag { pos, .. } => {
+            held.marquee.update(pos);
+            Some(held.clone())
+        }
+        PressPhase::Release { pos, .. } => {
+            held.marquee.update(pos);
+            Some(MarqueeReport { ended: true, ..held.clone() })
+        }
+        PressPhase::Cancel { .. } => {
+            let base = held.marquee.clone().cancel();
+            let change = if base.is_empty() { SelectionChange::Clear } else { SelectionChange::Set(base) };
+            edits.push(TimelineEdit::Select { change, unlinked: held.unlinked });
+            None
+        }
+        _ => Some(held.clone()),
+    };
+    if report.as_ref().is_none_or(|report| report.ended) {
+        *capture = None;
+    }
+}
+
+/// Scrolls the time area towards a held drag that is near one of its edges or past it: time at the sides, the tracks of
+/// the pane nearest the pointer above and below. `left` is where the lanes begin.
+fn scroll_at_edges(ui: &Ui, pane_rects: &[(Side, Rect)], left: f32, reports: &mut Reports) {
+    let Some(pointer) = pointer_state::frame(ui.ctx()).pos else { return };
+    let away = |rect: Rect| (rect.top() - pointer.y).max(pointer.y - rect.bottom()).max(0.0);
+    let nearest = pane_rects.iter().filter(|(_, rect)| rect.area() > 0.0).min_by(|a, b| away(a.1).total_cmp(&away(b.1)));
+    let Some(&(side, pane)) = nearest else { return };
+    let dt = ui.input(|i| i.stable_dt).min(0.1);
+    let across = edge_step(pointer.x, left, pane.right(), EDGE_SIDE, dt);
+    let down = edge_step(pointer.y, pane.top(), pane.bottom(), EDGE_ROWS, dt);
+    reports.pan.x -= across;
+    if down != 0.0 {
+        reports.scroll.push((side, -down));
+    }
+    if across != 0.0 || down != 0.0 {
+        ui.ctx().request_repaint();
+    }
 }
 
 /// A marquee a pane reported in a pass.
@@ -1450,46 +1503,16 @@ impl<M: TimelineModel> Timeline<'_, M> {
                 if ended || refused_now {
                     held.move_capture = None;
                 }
-                // A new marquee moves to the view's press, which stays when its row scrolls away; from then on the view
-                // runs it and what the lane still holds is left alone.
-                if let Some(capture) = held.marquee_capture.as_mut() {
-                    let press = cx.part_press(MARQUEE_CAPTURE);
-                    reports.marquee = match press.phase {
-                        PressPhase::DragStart { pos, .. } | PressPhase::Drag { pos, .. } => {
-                            capture.marquee.update(pos);
-                            Some(capture.clone())
-                        }
-                        PressPhase::Release { pos, .. } => {
-                            capture.marquee.update(pos);
-                            Some(MarqueeReport { ended: true, ..capture.clone() })
-                        }
-                        PressPhase::Cancel { .. } => {
-                            let base = capture.marquee.clone().cancel();
-                            let change = if base.is_empty() { SelectionChange::Clear } else { SelectionChange::Set(base) };
-                            edits.push(TimelineEdit::Select { change, unlinked: capture.unlinked });
-                            None
-                        }
-                        _ => Some(capture.clone()),
-                    };
-                    if reports.marquee.as_ref().is_none_or(|report| report.ended) {
-                        held.marquee_capture = None;
-                    }
-                } else if let Some(report) = reports.marquee.as_ref().filter(|report| !report.ended)
-                    && let Some(origin) = report.origin
-                {
-                    held.marquee_capture = Some(report.clone());
-                    cx.take_part_drag(MARQUEE_CAPTURE, origin);
-                }
+                carry_marquee(cx, &mut held.marquee_capture, &mut reports.marquee, &mut edits);
                 let mut marquee_rect = None;
                 match (&reports.marquee, &axis, lane_left) {
                     (Some(report), Some(axis), Some(lane_left)) => {
-                        let laid = Laid { placed: &placed, tracks: &tracks, clips: &clips };
+                        let laid = Laid { placed: &placed, tracks: &tracks };
                         let sizes = TrackSizes::of(&Env::of(ui).tokens);
                         let held_clips = |track: TrackId, range: TimeRange| {
                             model.clips(track, range).into_iter().map(|clip| (clip.id, clip.range)).collect::<Vec<_>>()
                         };
-                        let (select, shown) =
-                            laid.marquee(
+                        let (select, shown) = laid.marquee(
                             report,
                             axis,
                             lane_left,
@@ -1546,30 +1569,9 @@ impl<M: TimelineModel> Timeline<'_, M> {
                     let targets = shared.targets.unwrap_or(&no_targets);
                     show_bands(&gesture_bands, pointer, area, &shown_rows, &axis, targets, &overlay);
                 }
-                // A held marquee or clip drag near an edge of the time area, or past it, scrolls that way.
                 let dragging = held.marquee_capture.is_some() || (held.move_capture.is_some() && reports.drag.is_some());
-                if dragging
-                    && let Some(pointer) = pointer_state::frame(ui.ctx()).pos
-                    && let Some(left) = lane_left
-                    && let Some((side, pane)) = pane_rects
-                        .iter()
-                        .filter(|(_, rect)| rect.area() > 0.0)
-                        .map(|(side, rect)| (*side, *rect))
-                        .min_by(|a, b| {
-                            let away = |rect: Rect| (rect.top() - pointer.y).max(pointer.y - rect.bottom()).max(0.0);
-                            away(a.1).total_cmp(&away(b.1))
-                        })
-                {
-                    let dt = ui.input(|i| i.stable_dt).min(0.1);
-                    let across = edge_step(pointer.x, left, pane.right(), EDGE_SIDE, dt);
-                    let down = edge_step(pointer.y, pane.top(), pane.bottom(), EDGE_ROWS, dt);
-                    reports.pan.x -= across;
-                    if down != 0.0 {
-                        reports.scroll.push((side, -down));
-                    }
-                    if across != 0.0 || down != 0.0 {
-                        ui.ctx().request_repaint();
-                    }
+                if let Some(left) = lane_left.filter(|_| dragging) {
+                    scroll_at_edges(ui, &pane_rects, left, &mut reports);
                 }
                 shown_axis = axis;
                 zoom = reports.zoom;
@@ -1581,8 +1583,7 @@ impl<M: TimelineModel> Timeline<'_, M> {
                 if tracks.is_empty() {
                     Text::new(words.empty.clone()).show(ui);
                 }
-                *cx.press_slot::<Held>() =
-                    (held.track_select.is_some()
+                *cx.press_slot::<Held>() = (held.track_select.is_some()
                     || held.marquee.is_some()
                     || held.marquee_capture.is_some()
                     || held.refused
@@ -1826,7 +1827,6 @@ fn scroll_panes(scrolls: &mut [Option<ScrollPos>; 3], steps: &[(Side, f32)], kep
 struct Laid<'r, 'a> {
     placed: &'r [PlacedRow],
     tracks: &'r [TrackInfo<'a>],
-    clips: &'r [Vec<ClipInfo<'a>>],
 }
 
 impl Laid<'_, '_> {
