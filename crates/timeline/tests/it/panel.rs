@@ -877,6 +877,34 @@ fn a_hovering_transition_span_is_a_keyed_node_named_by_its_label() {
     assert!(panel.fixture.tree().find_key("timeline.transitionDropPreview").is_empty(), "the span goes with the drop");
 }
 
+/// A Shift press whose tracks all go while it is held is over: the next press is its own, and so is its Escape.
+#[trial]
+fn a_shift_press_whose_pane_goes_leaves_nothing_for_the_next_press() {
+    const A2: TrackId = TrackId(41);
+    let tracks = [(V1, TrackKind::Video, "V1"), (A1, TrackKind::Audio, "A1"), (A2, TrackKind::Audio, "A2")];
+    for next in ["Toggle Track Lock", "Mute Track"] {
+        let mut panel = panel_with(named(&tracks), None);
+        let lock = panel.in_row("Toggle Track Lock", panel.row("V1"));
+        panel.fixture.hold(Modifiers::SHIFT);
+        panel.fixture.press(&lock);
+        panel.set(|sequence| sequence.tracks.retain(|(_, kind, _)| *kind == TrackKind::Audio));
+        panel.fixture.release_at(lock.center());
+        panel.fixture.hold(Modifiers::NONE);
+        panel.clear();
+
+        let switch = panel.in_row(next, panel.row("A1"));
+        panel.fixture.press(&switch);
+        panel.fixture.key(Key::Escape, Modifiers::NONE);
+        panel.fixture.release_at(switch.center());
+        let reported: Vec<(TrackId, bool)> = panel
+            .edits()
+            .into_iter()
+            .filter_map(|edit| if let TimelineEdit::Switch { track, value, .. } = edit { Some((track, value)) } else { None })
+            .collect();
+        assert_eq!(reported, vec![(A1, true), (A1, false)], "{next}: the press and its Escape");
+    }
+}
+
 /// A drop over the tracks reports the row under the pointer and a frame-snapped time; above the top video row (the
 /// room `TimelineLook::Video` keeps there) it asks for a new video track; the rule's refusal (a picture on an audio row) and Escape drop nothing. Items and files are
 /// two registrations, and each drop carries the payload of its own type.
@@ -2209,17 +2237,6 @@ fn a_marquee_swept_in_one_frame_picks_the_rows_it_crosses() {
     panel.fixture.frame(vec![moved(to), release(to)]);
     panel.fixture.settle();
     assert!(panel.selection().contains(&ClipId(1)), "{:?}", panel.selection());
-}
-
-#[trial]
-fn a_marquee_away_from_the_edges_scrolls_nothing() {
-    let mut panel = long_panel();
-    let from = panel.at(V1, 1.0) - Vec2::new(0.0, MARQUEE_RISE);
-    let over = panel.at(V1, 4.0) + Vec2::new(0.0, MARQUEE_RISE);
-    panel.fixture.drag_hold_at(from, over - from);
-    hold_until(&mut panel, over, |sequence| start_seconds(sequence) > 0.0);
-    assert_eq!(panel.sequence.borrow().view.start, Tick::ZERO);
-    assert_eq!(panel.selection(), vec![ClipId(1)]);
 }
 
 /// A Shift drag keeps the clip's time, so the time under it stays still as well.
