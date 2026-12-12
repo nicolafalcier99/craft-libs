@@ -28,6 +28,7 @@ use std::ops::Deref;
 use std::sync::Arc;
 
 pub(super) const MOVE_CAPTURE: PartKey = PartKey::new("clipMoveCapture");
+pub(super) const MARQUEE_CAPTURE: PartKey = PartKey::new("marqueeCapture");
 
 craft_ui::words! {
     /// The panel's names and tooltips, English by default (FilmCraft's).
@@ -880,6 +881,7 @@ impl Component for TimelineView<'_> {
     fn parts(&mut self, rect: Rect, cx: &mut PartsCx<'_, Self>) {
         if self.props.arena {
             cx.part(MOVE_CAPTURE, Rect::from_min_size(rect.min, egui::Vec2::ZERO)).pointer_only("clip moves are controlled by the timeline");
+            cx.part(MARQUEE_CAPTURE, Rect::from_min_size(rect.min, egui::Vec2::ZERO)).pointer_only("marquees are controlled by the timeline");
         }
         if !self.shows_bar() {
             return;
