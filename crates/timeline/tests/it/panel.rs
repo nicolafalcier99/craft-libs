@@ -104,11 +104,11 @@ struct Sequence {
     through_edits: Vec<ClipId>,
     /// Mark In and Mark Out.
     in_out: (Option<Tick>, Option<Tick>),
-    /// Whether snapping is on.
     /// `clips` returns only what the asked range holds, as a host's does.
     cull: bool,
     /// A second header line under each track's name.
     detail: Option<&'static str>,
+    /// Whether snapping is on.
     snap: bool,
 }
 
@@ -2181,6 +2181,23 @@ fn a_clip_drag_held_at_the_right_edge_scrolls_time_and_carries_the_clip() {
     assert!(delta > secs(12.0), "the clip goes where the view went: {:?}", delta.seconds());
 }
 
+/// A Shift drag keeps the clip's time, so the time under it stays still as well.
+#[trial]
+fn a_shift_drag_held_at_the_right_edge_does_not_scroll_time() {
+    let mut panel = long_panel();
+    let from = panel.at(V1, 3.0);
+    let row = panel.shown_row(V1).rect;
+    let edge = Pos2::new(row.right() - 4.0, row.center().y);
+    panel.fixture.hold(Modifiers::SHIFT);
+    panel.fixture.drag_hold_at(from, edge - from);
+    for frame in 0..30 {
+        panel.fixture.frame(vec![moved(edge + Vec2::new(0.0, (frame % 2) as f32 * 0.5))]);
+    }
+    assert_eq!(panel.sequence.borrow().view.start, Tick::ZERO);
+    panel.fixture.release_at(edge);
+    panel.fixture.hold(Modifiers::NONE);
+}
+
 #[trial]
 fn a_marquee_away_from_the_edges_scrolls_nothing() {
     let mut panel = long_panel();
@@ -2215,6 +2232,63 @@ fn a_click_on_a_switch_of_a_two_line_row_toggles_it() {
         panel.fixture.click_at(at);
         assert_eq!(panel.switches(), 1, "a click on {switch} at {at:?} toggles it");
     }
+}
+
+/// What a press on a switch reports while it is down, and what Escape reports then: the track, the value, `exclusive`
+/// and `every`.
+type Reported = Vec<(TrackId, bool, bool, bool)>;
+
+fn pressed_then_escaped(name: &str, row: &str, held: Modifiers) -> (Reported, Reported) {
+    const V2: TrackId = TrackId(40);
+    const A2: TrackId = TrackId(41);
+    let tracks = [(V2, TrackKind::Video, "V2"), (V1, TrackKind::Video, "V1"), (A1, TrackKind::Audio, "A1"), (A2, TrackKind::Audio, "A2")];
+    let mut panel = panel_with(named(&tracks), None);
+    let row = panel.row(row);
+    let switch = panel.in_row(name, row);
+    let reported = |panel: &Panel| -> Reported {
+        let switches = panel.edits().into_iter().filter_map(|edit| match edit {
+            TimelineEdit::Switch { track, value, exclusive, every, .. } => Some((track, value, exclusive, every)),
+            _ => None,
+        });
+        switches.collect()
+    };
+    panel.clear();
+    panel.fixture.hold(held);
+    panel.fixture.press(&switch);
+    let pressed = reported(&panel);
+    panel.clear();
+    panel.fixture.key(Key::Escape, Modifiers::NONE);
+    let escaped = reported(&panel);
+    panel.fixture.release_at(switch.center());
+    panel.fixture.hold(Modifiers::NONE);
+    (pressed, escaped)
+}
+
+/// A press with Shift asks for every track of the pane and one with Alt on an eye for only its own, once; Escape
+/// before the release puts each track back by itself, so the host never reads the keys that are still held.
+#[trial]
+fn escape_after_a_shift_or_alt_press_on_a_switch_puts_every_track_back() {
+    for (name, row, held) in [
+        ("Toggle Track Output", "V1", Modifiers::SHIFT),
+        ("Toggle Track Lock", "V1", Modifiers::SHIFT),
+        ("Mute Track", "A1", Modifiers::SHIFT),
+        ("Toggle Track Output", "V1", Modifiers::ALT),
+        ("Mute Track", "A1", Modifiers::ALT),
+    ] {
+        let (pressed, escaped) = pressed_then_escaped(name, row, held);
+        assert_eq!(pressed.len(), 1, "{name} with {held:?}: {pressed:?}");
+        assert_eq!((pressed[0].2, pressed[0].3), (held.alt, held.shift), "{name} with {held:?}: {pressed:?}");
+        assert_eq!(escaped.len(), 2, "both tracks of the pane go back: {escaped:?}");
+        assert!(escaped.iter().all(|(_, value, exclusive, every)| *value != pressed[0].1 && !exclusive && !every), "{escaped:?}");
+    }
+}
+
+/// Without a modifier a press and its Escape are its own track's.
+#[trial]
+fn a_plain_press_reaches_one_track() {
+    let (pressed, escaped) = pressed_then_escaped("Toggle Track Output", "V1", Modifiers::NONE);
+    assert_eq!(pressed, vec![(V1, false, false, false)]);
+    assert_eq!(escaped, vec![(V1, true, false, false)]);
 }
 
 /// The detail line under the switches is still the header's: a double click there toggles the track's height.

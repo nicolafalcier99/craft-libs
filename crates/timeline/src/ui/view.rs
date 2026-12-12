@@ -651,6 +651,10 @@ impl<'a> TimelineView<'a> {
         if !area.contains(held.origin) || on_bar || pos.distance(held.origin) <= frame.slop {
             return;
         }
+        // The timeline scrolls for the clip moves and marquees it controls itself.
+        if [MOVE_CAPTURE, MARQUEE_CAPTURE].into_iter().any(|part| cx.part_if_declared(part).is_some_and(|result| result.press.phase.is_drag())) {
+            return;
+        }
         let reach = frame.target;
         let toward = if pos.x < area.left() + reach {
             -1.0

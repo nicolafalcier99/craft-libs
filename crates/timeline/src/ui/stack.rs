@@ -1200,7 +1200,8 @@ impl Component for TrackRow<'_> {
         }
         // A double click on the header, or AccessKit's click on its node, toggles the height between the two named heights.
         let double = [HEADER, HEADER_DETAIL].into_iter().any(|part| {
-            cx.part_if_declared(part).is_some_and(|result| matches!(result.press.phase, PressPhase::Release { start, click: true, .. } if start.clicks == 2))
+            cx.part_if_declared(part)
+                .is_some_and(|result| matches!(result.press.phase, PressPhase::Release { start, click: true, .. } if start.clicks == 2))
         });
         if double || matches!(cx.part_activated(HEADER), Some(FireSource::Access)) {
             self.event.height = Some(DragEvent::Set(sizes.toggled(height)));
