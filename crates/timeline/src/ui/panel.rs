@@ -629,9 +629,101 @@ struct Memory {
     /// The scroll of each pane in [`PANES`] order that the model keeps none of: the panel binds every pane, so a pan
     /// moves a pane the same way whoever keeps its scroll.
     pane_scrolls: [ScrollPos; 3],
+    /// The panes as the last pass laid them out, to keep a track in its place when the heights change.
+    laid: [LaidPane; 3],
+    /// The track whose height edge is being dragged.
+    resizing: Option<TrackId>,
+}
+
+/// The edges of `clips` to snap to. They keep their clip, so a drag skips the edges of what it moves.
+fn clip_targets(clips: &[Vec<ClipInfo<'_>>]) -> SnapTargets {
+    let mut targets = SnapTargets::new();
+    for clip in clips.iter().flatten() {
+        targets.owned(clip.id, clip.range);
+    }
+    targets
+}
+
+/// The tracks of each pane in [`PANES`] order, from the top, with their heights.
+type PaneHeights = [Vec<(TrackId, f32)>; 3];
+
+/// The heights this pass shows the tracks of `panes` at.
+fn pane_heights(ui: &Ui, panes: &[(Side, Vec<usize>); 3], tracks: &[TrackInfo<'_>]) -> PaneHeights {
+    let sizes = TrackSizes::of(&Env::of(ui).tokens);
+    let mut heights = PaneHeights::default();
+    for (side, indices) in panes {
+        heights[pane_index(*side)] = indices.iter().map(|&at| (tracks[at].id, sizes.height_of(&tracks[at]))).collect();
+    }
+    heights
+}
+
+/// A pane as a pass laid it out: the y it spans, and each of its tracks from the top with its height and the top of its
+/// row, where that was built.
+#[derive(Clone, Debug, Default)]
+struct LaidPane {
+    span: Option<egui::Rangef>,
+    rows: Vec<(TrackId, f32, Option<f32>)>,
+}
+
+impl LaidPane {
+    /// How much farther the pane has to scroll, from its top or with `from_end` from its end, for what stood at one
+    /// place to stand there at the new `heights`: the part of the row under the pointer at `y`, or the fixed edge of the
+    /// row `resizing`, so that its dragged edge stays at the pointer. `None` when the tracks are others, or no row is
+    /// there.
+    fn moved(&self, heights: &[(TrackId, f32)], y: Option<f32>, resizing: Option<TrackId>, upper: bool, from_end: bool) -> Option<f32> {
+        let same = self.rows.len() == heights.len() && self.rows.iter().zip(heights).all(|(was, now)| was.0 == now.0);
+        if !same {
+            return None;
+        }
+        let (at, part) = match resizing.and_then(|track| self.rows.iter().position(|row| row.0 == track)) {
+            // the rows of the video pane grow upward
+            Some(at) => (at, if upper { 1.0 } else { 0.0 }),
+            None => {
+                let y = y.filter(|y| self.span.is_some_and(|span| span.contains(*y)))?;
+                let placed = self.rows.iter().enumerate().filter_map(|(at, &(_, height, top))| Some((at, (y - top?) / height)));
+                let (at, part) = placed.min_by(|a, b| (a.1 - 0.5).abs().total_cmp(&(b.1 - 0.5).abs()))?;
+                (at, part.clamp(0.0, 1.0))
+            }
+        };
+        let grown = |at: usize| heights[at].1 - self.rows[at].1;
+        Some(if from_end {
+            (at + 1..heights.len()).map(grown).sum::<f32>() + (1.0 - part) * grown(at)
+        } else {
+            (0..at).map(grown).sum::<f32>() + part * grown(at)
+        })
+    }
 }
 
 impl Memory {
+    /// Scrolls each pane whose tracks' heights changed since the last pass so that the track under the pointer, or the
+    /// one being resized, stays in its place, whichever tracks the app gave the new height to.
+    fn hold_tracks(&self, ui: &Ui, heights: &PaneHeights, video: bool, scrolls: &mut [Option<ScrollPos>; 3]) {
+        let pointer = pointer_state::frame(ui.ctx()).pos.map(|pos| pos.y);
+        for (side, _) in PANES {
+            let pane = pane_index(side);
+            let upper = side == Side::Upper;
+            // Under the video look the video pane's scroll counts from its end: its rows stand against the divider.
+            let moved = self.laid[pane].moved(&heights[pane], pointer, self.resizing, upper, upper && video);
+            if let (Some(moved), Some(scroll)) = (moved.filter(|moved| *moved != 0.0), scrolls[pane].as_mut()) {
+                scroll.y = (scroll.y + f64::from(moved)).max(0.0);
+            }
+        }
+    }
+
+    /// Keeps where this pass laid the tracks, and which track's height edge its edits drag.
+    fn lay(&mut self, heights: PaneHeights, pane_rects: &[(Side, Rect)], shown: &[ShownRow<TrackId>], edits: &[TimelineEdit]) {
+        let top = |track: TrackId| shown.iter().find(|row| row.key == track).map(|row| row.rect.top());
+        self.laid = heights.map(|rows| LaidPane { span: None, rows: rows.into_iter().map(|(track, height)| (track, height, top(track))).collect() });
+        for (side, rect) in pane_rects {
+            self.laid[pane_index(*side)].span = Some(rect.y_range());
+        }
+        self.resizing = edits.iter().rev().find_map(|edit| match edit {
+            TimelineEdit::TrackHeight { height: DragEvent::Set(_), .. } => None,
+            TimelineEdit::TrackHeight { track, .. } => Some(*track),
+            _ => None,
+        });
+    }
+
     /// Forgets the switch press of a pane that is gone with all its tracks: neither its release nor its cancel comes,
     /// and the next press would be taken for a part of it.
     fn drop_lost_switch(&mut self, shown: impl Fn(Side) -> bool) {
@@ -1279,27 +1371,6 @@ impl<M: TimelineModel> Timeline<'_, M> {
             let in_out = marked_range((mark_in, mark_out), format.rate, duration).filter(|_| mark_in.is_some() && mark_out.is_some());
             let work_area = model.work_area();
             let master = model.master_volume();
-            let visible = TimeRange::from_bounds(view.start, view.time_at(ui.available_width(), 0.0));
-            let clips: Vec<Vec<ClipInfo<'_>>> = tracks.iter().map(|track| model.clips(track.id, visible)).collect();
-            let transitions: Vec<Vec<TransitionInfo>> = tracks.iter().map(|track| model.transitions(track.id, visible)).collect();
-            let through_edits: Vec<Vec<ClipId>> = tracks.iter().map(|track| model.through_edits(track.id, visible)).collect();
-            let track_lines: Vec<Option<ValueLineInfo<'_>>> = tracks.iter().map(|track| model.track_line(track.id)).collect();
-            let clip_lines: Vec<(ClipId, ValueLineInfo<'_>)> =
-                clips.iter().flatten().filter_map(|clip| Some((clip.id, model.clip_line(clip.id)?))).collect();
-            let all_targets = {
-                let mut targets = SnapTargets::new();
-                // Clip edges keep their clip, so a drag skips the edges of what it moves.
-                for clip in clips.iter().flatten() {
-                    targets.owned(clip.id, clip.range);
-                }
-                targets.push(playhead);
-                targets.extend(markers.iter().map(|marker| marker.start));
-                targets.extend(marked_edges((mark_in, mark_out), format.rate, duration));
-                targets.ranges(work_area);
-                targets
-            };
-            let targets = snap.then_some(&all_targets);
-            let no_targets = SnapTargets::new();
             let of_side = |side: Side| -> Vec<usize> { (0..tracks.len()).filter(|&i| Side::of(tracks[i].kind) == side).collect() };
             let panes = [(Side::Caption, of_side(Side::Caption)), (Side::Upper, of_side(Side::Upper)), (Side::Lower, of_side(Side::Lower))];
             // The head block over the headers sets their least width; the headers are worked out before the view shows,
@@ -1309,25 +1380,6 @@ impl<M: TimelineModel> Timeline<'_, M> {
             let least = head_stack(video).measure_in(ui, Proposal::Ideal, |ui, _| head_block(ui, &head)).x;
             let mut header = HeaderColumns::measure(ui, &tracks, header_width, least);
             header.switch_parts.clone_from(&switch_parts);
-            let shared = Panes {
-                words: &words,
-                header: &header,
-                selection: &selection,
-                targets,
-                scrub_targets: (&all_targets, snap && snap_playhead),
-                tool,
-                no_modifier_trims,
-                content: content.as_ref(),
-                clips: &clips,
-                transitions: &transitions,
-                through_edits: &through_edits,
-                edit_points: &picked_points,
-                gap,
-                in_out,
-                clip_lines: &clip_lines,
-                track_lines: &track_lines,
-                key: key.as_deref(),
-            };
             let palette = label_palette(&env.view());
             let mut timecode_edit = EditEvents::new();
             let mut ruler_edits: Vec<TimelineEdit> = Vec::new();
@@ -1349,7 +1401,7 @@ impl<M: TimelineModel> Timeline<'_, M> {
                 .overlay(&overlay);
             // `<key>.tracks` names the time area, the lanes right of the headers; `<key>.zoomBar` its zoom scroll bar's
             // thumb and `<key>.zoomBar.track` the bar.
-            let area = match shared.key {
+            let area = match key.as_deref() {
                 Some(key) => {
                     let bar = part_key(key, "zoomBar");
                     area.track_key(part_key(key, "tracks")).bar_keys(bar.clone(), part_key(&bar, "track"))
@@ -1358,6 +1410,41 @@ impl<M: TimelineModel> Timeline<'_, M> {
             };
             let area = if fit { area.fitted(Bind::bound(&mut fit_on)) } else { area };
             let body = |ui: &mut Ui, cx: &mut BodyCx<'_>| {
+                // The view on screen, which a zoom eases: it still shows clips that the view the zoom goes to leaves out.
+                let view = time_axis(&Env::of(ui).view()).map_or(view, |axis| axis.view);
+                let visible = TimeRange::from_bounds(view.start, view.time_at(ui.available_width(), 0.0));
+                let clips: Vec<Vec<ClipInfo<'_>>> = tracks.iter().map(|track| model.clips(track.id, visible)).collect();
+                let transitions: Vec<Vec<TransitionInfo>> = tracks.iter().map(|track| model.transitions(track.id, visible)).collect();
+                let through_edits: Vec<Vec<ClipId>> = tracks.iter().map(|track| model.through_edits(track.id, visible)).collect();
+                let track_lines: Vec<Option<ValueLineInfo<'_>>> = tracks.iter().map(|track| model.track_line(track.id)).collect();
+                let clip_lines: Vec<(ClipId, ValueLineInfo<'_>)> =
+                    clips.iter().flatten().filter_map(|clip| Some((clip.id, model.clip_line(clip.id)?))).collect();
+                let mut all_targets = clip_targets(&clips);
+                all_targets.push(playhead);
+                all_targets.extend(markers.iter().map(|marker| marker.start));
+                all_targets.extend(marked_edges((mark_in, mark_out), format.rate, duration));
+                all_targets.ranges(work_area);
+                let targets = snap.then_some(&all_targets);
+                let no_targets = SnapTargets::new();
+                let shared = Panes {
+                    words: &words,
+                    header: &header,
+                    selection: &selection,
+                    targets,
+                    scrub_targets: (&all_targets, snap && snap_playhead),
+                    tool,
+                    no_modifier_trims,
+                    content: content.as_ref(),
+                    clips: &clips,
+                    transitions: &transitions,
+                    through_edits: &through_edits,
+                    edit_points: &picked_points,
+                    gap,
+                    in_out,
+                    clip_lines: &clip_lines,
+                    track_lines: &track_lines,
+                    key: key.as_deref(),
+                };
                 TopStrip::new(header.extent()).show(ui, |ui, _| {
                     head_stack(head.video).show(ui, |ui, _| {
                         (timecode_edit, timecode_error, toolbar) = head_block(ui, &head);
@@ -1420,6 +1507,8 @@ impl<M: TimelineModel> Timeline<'_, M> {
                         *scroll = Some(kept);
                     }
                 }
+                let heights = pane_heights(ui, &panes, &tracks);
+                memory.hold_tracks(ui, &heights, video, &mut scrolls);
                 let mut held = cx.press_slot::<Held>().take().unwrap_or_default();
                 let mut reports = Reports { snapped: ruler_snapped, ..Reports::default() };
                 let mut pane_rects: Vec<(Side, Rect)> = Vec::new();
@@ -1476,6 +1565,7 @@ impl<M: TimelineModel> Timeline<'_, M> {
                     let to_share = |size: SplitSize| if let SplitSize::Ratio(edited) = size { edited } else { share };
                     edits.extend(split.output.pair_size().map(to_share).into_iter().map(TimelineEdit::Divider));
                 }
+                memory.lay(heights, &pane_rects, &reports.shown, &edits);
                 let placed = placed_rows(&panes, &tracks, &reports.shown, &pane_rects);
                 let axis = time_axis(&Env::of(ui).view());
                 let lane_left = reports.shown.iter().find_map(lane_left_of);
