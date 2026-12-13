@@ -641,6 +641,10 @@ pub struct TabStrip<'a, K: Clone + Eq + Hash + Send + Sync + std::fmt::Debug + '
     /// Ctrl or Cmd held.
     #[prop(flag)]
     wheel_selects: bool,
+    /// The tabs keep their whole titles whatever their kind: those that do not fit overflow instead of shrinking
+    /// ([`FitMode::Whole`]).
+    #[prop(flag)]
+    whole_titles: bool,
     /// A stable viewport identifier for browsing overflowing document tabs without selecting them.
     #[prop]
     wheel_browse: Option<egui::Id>,
@@ -719,6 +723,7 @@ impl<'a, K: Clone + Eq + Hash + Send + Sync + std::fmt::Debug + 'static> TabStri
             shown: None,
             tear_off: false,
             wheel_selects: false,
+            whole_titles: false,
             wheel_browse: None,
             can_drag: None,
             can_close: None,
@@ -1301,7 +1306,7 @@ impl<K: Clone + Eq + Hash + Send + Sync + std::fmt::Debug + 'static> Collection 
         let fitting = Fitting {
             first,
             selected,
-            mode: self.kind.fit_mode_for(look, self.panel_look),
+            mode: if self.whole_titles { FitMode::Whole } else { self.kind.fit_mode_for(look, self.panel_look) },
             align: self.align,
             kept,
             ends,
