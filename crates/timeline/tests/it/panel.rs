@@ -112,6 +112,8 @@ struct Sequence {
     detail: Option<&'static str>,
     /// Whether snapping is on.
     snap: bool,
+    /// Every track takes the height any track is resized to.
+    takes_heights: bool,
 }
 
 impl TimelineModel for Sequence {
@@ -263,6 +265,7 @@ fn show(sequence: &RefCell<Sequence>, ui: &mut Ui) {
                 }
                 None => sequence.selection.push(*clip),
             },
+            TimelineEdit::TrackHeight { height, .. } if sequence.takes_heights => sequence.height = height.value().copied().or(sequence.height),
             // The ruler leaves the playhead out of a scrub's snap targets by the time it scrubbed to, so the model's
             // playhead follows the scrub as a host's does.
             TimelineEdit::Playhead(event) => {
@@ -326,6 +329,7 @@ fn panel_with(tracks: Vec<(TrackId, TrackKind, String)>, master: Option<f32>) ->
         snap: false,
         cull: false,
         detail: None,
+        takes_heights: false,
     }));
     let shown = sequence.clone();
     let mut fixture = Fixture::new(move |ui| show(&shown, ui));
@@ -2443,4 +2447,130 @@ fn a_plain_press_reaches_one_track() {
     let (pressed, escaped) = pressed_then_escaped("Toggle Track Output", "V1", Modifiers::NONE);
     assert_eq!(pressed, vec![(V1, false, false, false)]);
     assert_eq!(escaped, vec![(V1, true, false, false)]);
+}
+
+/// A wheel turn every frame is a new zoom every frame: the view keeps zooming under it, and does not wait for the wheel
+/// to stop.
+#[trial]
+fn a_zoom_follows_a_wheel_that_keeps_turning() {
+    let mut panel = panel();
+    let shown = |panel: &Panel| panel.sequence.borrow().axis.expect("the panel ran its body").view.points_per_second;
+    let rest = shown(&panel);
+    for _ in 0..20 {
+        panel.sequence.borrow_mut().view.points_per_second *= 1.05;
+        panel.fixture.advance(1.0 / 60.0).frame(Vec::new());
+    }
+    let asked = panel.sequence.borrow().view.points_per_second;
+    assert!(shown(&panel) > (rest * asked).sqrt(), "more than half way after a third of a second: {rest} to {asked}, now {}", shown(&panel));
+    panel.fixture.advance(2.0).settle();
+    assert!((shown(&panel) - asked).abs() / asked < 1e-3, "it arrives: {asked}, now {}", shown(&panel));
+}
+
+/// While a zoom in eases, the panel still shows the clips on both sides that will be out of view at its end.
+#[trial]
+fn a_zoom_in_keeps_the_clips_in_view_while_it_eases() {
+    let mut panel = panel();
+    let faces: Faces = Rc::default();
+    let ends = [(ClipId(1), 5.0, 7.2), (ClipId(4), 26.5, 29.0)];
+    panel.set(|sequence| {
+        sequence.cull = true;
+        sequence.faces = Some(faces.clone());
+        sequence.clips = ends.iter().map(|&(clip, from, to)| (clip, V1, span(from, to))).collect();
+    });
+    let middle = panel.at(V1, 15.0);
+    panel.fixture.frame(vec![moved(middle)]);
+    let turn = egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: Vec2::Y * 100.0,
+        phase: egui::TouchPhase::Move,
+        modifiers: Modifiers::ALT,
+        source: egui::MouseWheelSource::Wheel,
+    };
+    panel.fixture.hold(Modifiers::ALT).frame(vec![turn]).hold(Modifiers::NONE);
+    let mut eased = [0, 0];
+    for _ in 0..30 {
+        faces.borrow_mut().clear();
+        panel.fixture.advance(1.0 / 60.0).frame(Vec::new());
+        let (axis, row) = (panel.sequence.borrow().axis.expect("the panel ran its body"), panel.shown_row(V1));
+        for (count, (clip, from, to)) in eased.iter_mut().zip(ends) {
+            let (from, to) = (axis.x_of(secs(from), row.lane_left), axis.x_of(secs(to), row.lane_left));
+            if to > row.lane_left + SLACK && from < row.rect.right() - SLACK {
+                *count += 1;
+                assert!(faces.borrow().iter().any(|(shown, _)| *shown == clip), "{clip:?} is in view, {from} to {to}, and not shown");
+            }
+        }
+    }
+    assert!(eased.iter().all(|frames| (1..30).contains(frames)), "premise: both clips left the view as the zoom eased: {eased:?}");
+}
+
+/// The video or audio tracks, ten of each at 50 points a row in panes that show a few of them, scrolled to the middle.
+fn scrolled_rows(look: craft_timeline::ui::TimelineLook) -> Panel {
+    let mut panel = panel_with(many(10, 10), None);
+    panel.fixture.root_value(look);
+    panel.set(|sequence| {
+        sequence.height = Some(50.0);
+        sequence.scroll = Some([170.0, 170.0]);
+    });
+    // the standard look's video pane follows its end until the user scrolls it
+    let over = panel.sequence.borrow().rows.iter().find(|row| row.kind == TrackKind::Video).expect("a video row").visible.center();
+    panel.fixture.frame(vec![moved(over), wheel(WHEEL_STEP)]);
+    panel.fixture.settle();
+    panel
+}
+
+/// A change of the tracks' heights, whoever makes it, keeps the track under the pointer there, and the same part of it.
+#[trial]
+fn a_change_of_the_heights_keeps_the_track_under_the_pointer() {
+    for look in [craft_timeline::ui::TimelineLook::Video, craft_timeline::ui::TimelineLook::Standard] {
+        for kind in [TrackKind::Video, TrackKind::Audio] {
+            let mut panel = scrolled_rows(look);
+            let rows = panel.sequence.borrow().rows.clone();
+            let whole = |row: &&TimelineRow| row.kind == kind && row.visible.height() >= row.rect.height() - SLACK;
+            let before = rows.iter().find(whole).expect("a whole row shows").clone();
+            let at = Pos2::new(before.rect.left() + 20.0, before.rect.top() + before.rect.height() * 0.3);
+            let part = |rect: Rect| (at.y - rect.top()) / rect.height();
+            panel.fixture.frame(vec![moved(at)]);
+            for height in [70.0, 110.0, 45.0] {
+                panel.set(|sequence| sequence.height = Some(height));
+                let after = panel.shown_row(before.track);
+                assert!((after.rect.height() - height).abs() < SLACK, "premise: the rows took the height: {after:?}");
+                let moved = (part(after.rect) - part(before.rect)).abs();
+                assert!(moved < 0.03, "{look:?} {kind:?} at {height}: {:?}, was {:?}", after.rect, before.rect);
+            }
+        }
+    }
+}
+
+/// With the pointer elsewhere a change of the heights leaves the panes' scroll alone.
+#[trial]
+fn a_change_of_the_heights_away_from_the_pointer_scrolls_nothing() {
+    let mut panel = scrolled_rows(craft_timeline::ui::TimelineLook::Video);
+    let ruler = panel.ruler().rect.center();
+    panel.fixture.frame(vec![moved(ruler)]);
+    let before = panel.sequence.borrow().scroll;
+    panel.set(|sequence| sequence.height = Some(70.0));
+    assert_eq!(panel.sequence.borrow().scroll, before);
+}
+
+/// Where the host gives every track of a kind the height of the one resized, the dragged edge stays at the pointer.
+#[trial]
+fn a_dragged_height_edge_stays_at_the_pointer_when_the_other_tracks_grow_too() {
+    let mut panel = scrolled_rows(craft_timeline::ui::TimelineLook::Video);
+    panel.sequence.borrow_mut().takes_heights = true;
+    let rows = panel.sequence.borrow().rows.clone();
+    let row =
+        rows.iter().filter(|row| row.kind == TrackKind::Audio && row.visible.height() >= row.rect.height() - SLACK).nth(1).expect("a row").clone();
+    let edge = Pos2::new(row.rect.left() + 20.0, row.rect.bottom() - 1.0);
+    panel.fixture.frame(vec![moved(edge)]);
+    panel.fixture.frame(vec![press(edge)]);
+    for step in 1..=10 {
+        let at = edge + Vec2::Y * (3.0 * step as f32);
+        panel.fixture.frame(vec![moved(at)]);
+        panel.fixture.frame(Vec::new());
+        panel.fixture.frame(Vec::new());
+        let now = panel.shown_row(row.track).rect;
+        assert!((now.bottom() - at.y).abs() < 2.5, "the edge is at {}, the pointer at {}", now.bottom(), at.y);
+    }
+    panel.fixture.frame(vec![release(edge + Vec2::Y * 30.0)]);
+    assert!(panel.sequence.borrow().height.is_some_and(|height| height > 70.0), "premise: the rows grew");
 }
