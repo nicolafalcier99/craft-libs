@@ -221,6 +221,10 @@ const GRIP: PartKey = PartKey::new("grip");
 fn grip_width(tokens: &Tokens) -> f32 {
     tokens.size.icon.lg + 2.0 * tokens.space.pad.regular
 }
+/// The width of the drag band beside tabs that keep their whole titles: an icon's room, so fewer tabs overflow.
+fn grip_least(tokens: &Tokens) -> f32 {
+    tokens.size.icon.lg
+}
 /// The panel menu button at the header's end edge.
 pub(super) const MENU: PartKey = PartKey::new("panel_menu");
 /// Where the group menu hangs while a context request on a tab holds it open: the request's point.
@@ -372,6 +376,9 @@ pub struct DockGroup<'a, P: Clone + Hash + Send + Sync + 'static> {
     /// The wheel over the tabs shows the next or previous panel, one per wheel notch.
     #[prop(flag)]
     wheel_selects_tabs: bool,
+    /// The tabs keep their whole titles and overflow, instead of shrinking to their first letters.
+    #[prop(flag)]
+    whole_tab_titles: bool,
     /// The look of the tabs: [`tab_look`](DockGroup::tab_look).
     tab_look: PanelTabLook,
     /// The header shows the shown panel's title (with its count) and a close button in place of the tab strip, as a
@@ -418,6 +425,11 @@ pub struct DockGroup<'a, P: Clone + Hash + Send + Sync + 'static> {
 }
 
 impl<'a, P: Clone + Hash + Send + Sync + PartialEq + Debug + 'static> DockGroup<'a, P> {
+    /// The width of the band the group is dragged by.
+    fn band_width(&self, tokens: &Tokens) -> f32 {
+        if self.whole_tab_titles { grip_least(tokens) } else { grip_width(tokens) }
+    }
+
     /// The group named by `anchor` (one of its panels) with its `panels`, `active` showing. The group is named by the
     /// active panel's title.
     pub fn new(anchor: P, panels: Titles, active: PanelKey) -> Self {
@@ -437,6 +449,7 @@ impl<'a, P: Clone + Hash + Send + Sync + PartialEq + Debug + 'static> DockGroup<
             movable: true,
             closable: false,
             wheel_selects_tabs: false,
+            whole_tab_titles: false,
             tab_look: PanelTabLook::Plain,
             titled: false,
             take_focus: false,
@@ -520,12 +533,12 @@ impl<P: Clone + PartialEq + Debug + Hash + Send + Sync + 'static> Component for 
         let Some(slot) = cx.header_slot(HeaderEdge::End) else { return };
         let words = cx.words::<DockWords>();
         let flow = craft_behavior::Flow::new(slot, cx.flow.is_rtl());
-        let (band, rest) = flow.take_start(grip_width(cx.tokens));
+        let (band, rest) = flow.take_start(self.band_width(cx.tokens));
         let sense = if self.movable { Sense::CLICK | Sense::DRAG | Sense::FOCUS } else { Sense::CLICK | Sense::FOCUS };
         let _ = cx.header_part(HeaderEdge::End, GRIP, band).sense(sense).focusable();
         if self.shows_menu_button() {
             // An icon button is square: its side is the slot's room past the band and the gap.
-            let side = (slot.width() - grip_width(cx.tokens) - cx.tokens.space.gap.item).max(0.0);
+            let side = (slot.width() - self.band_width(cx.tokens) - cx.tokens.space.gap.item).max(0.0);
             let end = rest.take_end(side).0;
             let height = side.min(slot.height());
             let top = if self.tab_look == PanelTabLook::Plain { slot.top() } else { slot.center().y - height / 2.0 };
@@ -682,7 +695,7 @@ impl<P: Clone + Hash + Send + Sync + PartialEq + Debug + 'static> Container for 
 
     /// The drag band, then the panel menu button when it shows, at the header's end edge.
     fn header_parts(&self, cx: &MeasureCx<'_, Self>) -> HeaderParts {
-        let band = grip_width(cx.tokens);
+        let band = self.band_width(cx.tokens);
         let button = if self.shows_menu_button() {
             cx.tokens.space.gap.item + cx.face(self.menu_face(cx.words::<DockWords>().panel_menu.clone())).x
         } else {
@@ -761,6 +774,7 @@ impl<P: Clone + Hash + Send + Sync + PartialEq + Debug + 'static> Container for 
                     active: self.active,
                     closable: self.closable,
                     wheel_selects: self.wheel_selects_tabs,
+                    whole_titles: self.whole_tab_titles,
                     look: self.tab_look,
                     take_focus: self.take_focus,
                     dock: self.dock,
@@ -855,6 +869,7 @@ struct TabRow<'a, P> {
     active: PanelKey,
     closable: bool,
     wheel_selects: bool,
+    whole_titles: bool,
     look: PanelTabLook,
     /// The strip takes key focus in this pass (`DockGroup::take_focus`): in the key, so the row runs and the strip
     /// takes it while it runs.
@@ -956,6 +971,9 @@ fn tab_row<P: Clone + PartialEq + Debug + Hash + Send + Sync + 'static>(row: &mu
         });
     if row.wheel_selects {
         strip = strip.wheel_selects();
+    }
+    if row.whole_titles {
+        strip = strip.whole_titles();
     }
     // The strip takes the focus while it runs, so it runs focused and the keys of the next pass route through it.
     if row.take_focus {
