@@ -3647,3 +3647,21 @@ fn a_thumbnail_shape_from_a_size_needs_two_positive_sides() {
         assert_eq!(ThumbAspect::of_size(width, height), ThumbAspect::SQUARE, "{width} by {height} is square");
     }
 }
+
+/// An app that rules every row gets a line under each row of a list, so each one reads apart. The layer form alone had
+/// lines before.
+#[trial]
+fn ruled_rows_draw_a_line_under_each_row() {
+    let (mut fixture, _) = rows_rig(Vec2::new(320.0, 200.0), |key| ListRow::new(NAMES[key]));
+    fixture.root_value(craft_ui::list::RowRules::All);
+    fixture.settle();
+    let shapes = fixture.frame_shapes();
+    for name in &NAMES[..2] {
+        let row = fixture.by_label(name).expect("the row is exposed").rect;
+        let ruled = shapes.iter().any(|shape| {
+            let line = shape.visual_bounding_rect();
+            line.height() <= 2.0 && line.width() >= row.width() - 2.0 && (line.center().y - row.bottom()).abs() <= 2.0
+        });
+        assert!(ruled, "no line under {name}");
+    }
+}
