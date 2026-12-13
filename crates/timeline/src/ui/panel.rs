@@ -110,8 +110,8 @@ pub enum TimelineEdit {
         /// The new label, or `None` to clear it.
         label: Option<MarkerColor>,
     },
-    /// A row's edge dragged, or a double click on its header: the new height in points, within the least and most
-    /// of the track sizes, as one gesture (Esc cancels).
+    /// A row's edge dragged, a double click on its header, or Alt+wheel over the headers: the new height in points,
+    /// within the least and most of the track sizes, as one gesture (Esc cancels).
     #[non_exhaustive]
     TrackHeight {
         /// The track that is resized.
@@ -820,6 +820,10 @@ fn pane_index(side: Side) -> usize {
     PANES.iter().position(|(pane, _)| *pane == side).unwrap_or(0)
 }
 
+/// How much an Alt+wheel turn over the headers changes a track's height, in points for each point of scroll: a wheel's
+/// notch about a tenth of a tall track.
+const HEIGHT_PER_WHEEL_POINT: f32 = 0.25;
+
 /// What a Zoom tool click multiplies the zoom by, or divides it by with Alt (FilmCraft `interact.rs:456-459`).
 const ZOOM_TOOL_FACTOR: f64 = 2.0;
 
@@ -1257,6 +1261,7 @@ impl<M: TimelineModel> Timeline<'_, M> {
         let mut zoom: Option<(Tick, bool)> = None;
         let mut pan = Vec2::ZERO;
         let mut shown_rows: Vec<TimelineRow> = Vec::new();
+        let mut shown_panes: Vec<(Side, Rect)> = Vec::new();
         let mut shown_axis: Option<TimeAxis> = None;
         let (output, header_extent) = {
             let model: &M = &*model;
@@ -1587,6 +1592,7 @@ impl<M: TimelineModel> Timeline<'_, M> {
                 overlay.marquee(marquee_rect);
                 overlay.tip(drag_tip.clone().and_then(|tip| Some((tip, pointer_state::frame(ui.ctx()).pos?))));
                 let panes_rect = pane_rects.iter().map(|(_, rect)| *rect).reduce(Rect::union);
+                shown_panes.clone_from(&pane_rects);
                 if let (Some(lane_left), Some(panes)) = (lane_left, panes_rect) {
                     overlay.panes(panes, lane_left);
                 }
@@ -1666,6 +1672,10 @@ impl<M: TimelineModel> Timeline<'_, M> {
                 *kept = scroll.y as f32;
             }
         }
+        if let Some((at, scroll)) = output.header_wheel {
+            let sizes = TrackSizes::of(&Env::of(ui).tokens);
+            edits.extend(wheeled_height(&model.tracks(), &shown_rows, &shown_panes, &sizes, at, scroll));
+        }
         if output.context_menu {
             let tracks = model.tracks();
             let clip = model.selection().last().copied();
@@ -1689,6 +1699,24 @@ impl<M: TimelineModel> Timeline<'_, M> {
             drop_parts: output.drop_parts,
         }
     }
+}
+
+/// The height an Alt+wheel turn of `scroll` points over the headers at `at` gives the track there, or in the empty part
+/// of a pane the one nearest to it: taller for a turn that zooms in over the clips. Caption tracks keep their height.
+fn wheeled_height(
+    tracks: &[TrackInfo<'_>],
+    rows: &[TimelineRow],
+    panes: &[(Side, Rect)],
+    sizes: &TrackSizes,
+    at: Pos2,
+    scroll: f32,
+) -> Option<TimelineEdit> {
+    let side = panes.iter().find(|(_, pane)| pane.area() > 0.0 && pane.y_range().contains(at.y)).map(|(side, _)| *side)?;
+    let away = |row: &TimelineRow| (row.rect.top() - at.y).max(at.y - row.rect.bottom()).max(0.0);
+    let row = rows.iter().filter(|row| side != Side::Caption && Side::of(row.kind) == side).min_by(|a, b| away(a).total_cmp(&away(b)))?;
+    let from = sizes.height_of(tracks.iter().find(|track| track.id == row.track)?);
+    let height = (from + scroll * HEIGHT_PER_WHEEL_POINT).clamp(sizes.least, sizes.most);
+    (height != from).then_some(TimelineEdit::TrackHeight { track: row.track, height: DragEvent::Set(height), from })
 }
 
 /// Where each pane's rows are, as the collections laid them out, cut to their pane (`pane_rects`): the part of a row
