@@ -335,6 +335,11 @@ pub struct NumberField<'a, V: NumberValue + 'static = Option<f64>> {
     /// A blank, mixed or named value is shown as it would be without this.
     #[prop]
     derived: bool,
+    /// The field is typed as a plain number. At rest it shows the number with the unit its run holds (the inline
+    /// look's "-6.0 dB"); an edit starts from the number alone ("-6.0"), so text typed after it reads as a sum
+    /// ("-6.0+2"). A unit typed by hand is still read. A derived value and a floor text keep their own resting text.
+    #[prop]
+    plain_edit: bool,
     /// The field writes exactly this many decimals, zeros included ("1.00"), when it has no codec of its own.
     #[prop]
     fixed_decimals: Option<usize>,
@@ -456,6 +461,7 @@ impl<'a, V: NumberValue + 'static> NumberField<'a, V> {
             automatic: false,
             mixed_word: false,
             derived: false,
+            plain_edit: false,
             commit_decimals: None,
             whole_only: false,
             numeric_only: false,
@@ -1160,6 +1166,16 @@ impl<V: NumberValue + 'static> Component for NumberField<'_, V> {
         self.options.resting = self
             .floor_value_text(shown, &cx.env)
             .or_else(|| shown.filter(|value| self.derives(Some(*value))).map(|value| self.derived_text(&ruled.format(value), &cx.env.units())));
+        // A field typed as a plain number rests on the number with its unit, and its text part writes the number
+        // alone: the edit starts from it.
+        let ruled = if self.plain_edit {
+            if self.options.resting.is_none() {
+                self.options.resting = shown.map(|value| ruled.format(value)).filter(|text| !text.is_empty());
+            }
+            ruled.bare()
+        } else {
+            ruled
+        };
         let mut options = self.options.clone();
         if options.placeholder.is_none() {
             if self.mixed_word && shown.is_none() {

@@ -225,6 +225,13 @@ impl<V> Clone for Ruled<V> {
 }
 
 impl<V: NumberValue> Ruled<V> {
+    /// The same rules without the unit written around the number: the text an edit of a plainly typed field starts
+    /// from (`NumberField::plain_edit`).
+    pub(super) fn bare(mut self) -> Self {
+        self.affixes = None;
+        self
+    }
+
     /// The texts the field is sized for: both ends of the range and the number one place of the last decimal just
     /// inside each, at most four, each written with its unit; for a name or an open range, the value alone. These are
     /// the candidates [`NumberCodec::widest`] weighs by character count, kept apart so a field can weigh them by the
