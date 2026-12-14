@@ -506,6 +506,27 @@ fn held_momentary(ctx: &Context, canvas: Id, around: &commands::CommandChain, ho
     })
 }
 
+/// Under [`MomentaryKeys::PassedOn`](super::MomentaryKeys::PassedOn), publishes the
+/// [`MomentaryCommands`](super::MomentaryCommands) at the canvas `at`: `enabled` while a host runs a momentary set
+/// there, else disabled, so the board passes their keys on to the next binding (a monitor's Space plays).
+fn publish_momentary_keys(ctx: &Context, at: Id, env: &Env, enabled: bool) {
+    if env.view().get::<super::MomentaryKeys>() == super::MomentaryKeys::PassedOn {
+        for command in MomentaryCommands::ALL {
+            let state = commands::CommandState::new().enabled(enabled);
+            commands::publish_around(ctx, at, env.view().command_chain(), &command.into(), state);
+        }
+    }
+}
+
+/// Passes the keys of the [`MomentaryCommands`](super::MomentaryCommands) on at a canvas that runs no [`ToolHost`] in
+/// this pass, under [`MomentaryKeys::PassedOn`](super::MomentaryKeys::PassedOn): the host is what publishes them
+/// disabled, so a canvas without one would keep Space as its Hand and drop it. An app calls it in the canvas's body, on
+/// the [`ToolPass`] the canvas published there, in a pass where it hosts no tool (a monitor's picture while a timeline
+/// tool is picked). Under [`MomentaryKeys::Taken`](super::MomentaryKeys::Taken) it does nothing.
+pub fn pass_momentary_keys_on(ui: &Ui, pass: &ToolPass) {
+    publish_momentary_keys(ui.ctx(), pass.id, &Env::of(ui), false);
+}
+
 /// Ends a key's held command once neither the board nor the key that started it holds it down. While the board holds
 /// it, notes the board's key as that key, so a keymap change during the hold does not end it. A hold the board never
 /// named falls back to the command's bound keys.
@@ -656,12 +677,7 @@ impl<'m> ToolHost<'m> {
         let input = pointer::frame(&ctx);
         // Under `MomentaryKeys::PassedOn` the momentary keys are the canvas's only while the host runs a momentary set;
         // elsewhere they are disabled, so the board passes their keys on to the next binding (a monitor's Space plays).
-        if env.view().get::<super::MomentaryKeys>() == super::MomentaryKeys::PassedOn {
-            for command in MomentaryCommands::ALL {
-                let state = commands::CommandState::new().enabled(momentary.is_some());
-                commands::publish_around(&ctx, pass.id, env.view().command_chain(), &command.into(), state);
-            }
-        }
+        publish_momentary_keys(&ctx, pass.id, &env, momentary.is_some());
         let fired = std::iter::from_fn(|| commands::take_around::<MomentaryCommands>(&ctx, pass.id, env.view().command_chain()));
         let momentary_tool = match momentary.as_deref_mut() {
             Some(momentary) => {
