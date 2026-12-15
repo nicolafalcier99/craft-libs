@@ -51,6 +51,8 @@ struct Seen {
     rows: Vec<SeenRow>,
     /// Each output's open context menu key; a key's menu hangs from its opener while it is reported.
     opener: Vec<Option<u64>>,
+    /// The rows' time view after the last pass.
+    view: TimeView,
 }
 
 impl Seen {
@@ -64,6 +66,7 @@ impl Seen {
             events: Vec::new(),
             rows: Vec::new(),
             opener: Vec::new(),
+            view: TimeView::new(Tick::ZERO, POINTS_PER_SECOND),
         }
     }
 
@@ -139,6 +142,7 @@ fn rows_with(specs: Vec<Spec>, selected: &[u64], detail_height: f32, off: Rc<std
             }
         }
         seen.rows = out.items.shown.iter().map(|row| (row.key, row.rect, row.cells.clone())).collect();
+        seen.view = *view;
         seen.opener.push(out.context_opener.as_ref().map(|(key, _)| key.get()));
         if let Some((_, opener)) = &out.context_opener {
             Menu::context("Keyframe", opener).show(ui, |ui, _| {
@@ -149,6 +153,37 @@ fn rows_with(specs: Vec<Spec>, selected: &[u64], detail_height: f32, off: Rc<std
     fixture.room(ROOM);
     fixture.settle();
     (fixture, seen)
+}
+
+/// Alt with the wheel zooms the rows' time also with the pointer over the list of names: only the full timeline panel
+/// takes that wheel for its track heights, and rows have nothing else to do with it.
+#[trial]
+fn alt_with_the_wheel_over_the_list_of_names_zooms_the_rows_time() {
+    let (mut fixture, seen) = rows_in(vec![spec(1, "Position", &[(11, 1.0)]), spec(2, "Scale", &[(21, 2.0)])], &[], 0.0);
+    let turn = |fixture: &mut Fixture, over: Pos2| {
+        let turn = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::Vec2::Y * 100.0,
+            phase: egui::TouchPhase::Move,
+            modifiers: Modifiers::ALT,
+            source: egui::MouseWheelSource::Wheel,
+        };
+        fixture.frame(vec![pointer::moved(over)]);
+        fixture.hold(Modifiers::ALT).frame(vec![turn]).hold(Modifiers::NONE);
+        for _ in 0..30 {
+            fixture.advance(1.0 / 60.0).frame(Vec::new());
+        }
+    };
+    let before = seen.borrow().view.points_per_second;
+    let over_lane = seen.borrow().cell(1, &LANE).center();
+    turn(&mut fixture, over_lane);
+    let in_lane = seen.borrow().view.points_per_second;
+    assert_ne!(in_lane, before, "premise: over the lane the wheel zooms");
+    let over_names = seen.borrow().cell(1, &LIST).center();
+    turn(&mut fixture, over_names);
+    let in_names = seen.borrow().view.points_per_second;
+    assert_eq!(in_names > in_lane, in_lane > before, "over the names the same turn zooms the same way: {before}, {in_lane}, {in_names}");
+    assert_ne!(in_names, in_lane, "over the names the wheel zooms too");
 }
 
 /// A drag that starts in the empty part of one lane and sweeps down over two more selects the keys it covers in all

@@ -622,6 +622,8 @@ struct Memory {
     switching: Option<Side>,
     /// The running clip gesture's last reported Update, with the track fields the panel gave it.
     moving: Option<(GestureId, ClipEdit)>,
+    /// The clip gestures the panel took over from a track's row, until the row ends them on its side.
+    taken: Vec<GestureId>,
     /// The header button whose entry menu is open: its track, its id and the rect of the click that opened it.
     action_menu: Option<(TrackId, ActionId, Rect)>,
     /// Whether that menu shows.
@@ -732,6 +734,17 @@ impl Memory {
             self.before_all = None;
             self.sweeps.clear();
         }
+    }
+}
+
+impl Memory {
+    /// Whether `event` is a row's end of a gesture whose press the panel took over, which goes on. A row that kept its
+    /// press, released before the panel could take it, ends the gesture itself.
+    fn passed_on(&mut self, event: &EditEvent<ClipEdit>) -> bool {
+        let (EditEvent::Commit { id, .. } | EditEvent::Cancel { id, .. }) = event else { return false };
+        let Some(at) = self.taken.iter().position(|taken| taken == id) else { return false };
+        self.taken.swap_remove(at);
+        matches!(event, EditEvent::Cancel { reason: craft_behavior::CancelReason::Removed, .. })
     }
 }
 
@@ -854,7 +867,10 @@ fn scroll_at_edges(ui: &Ui, pane_rects: &[(Side, Rect)], left: f32, sideways: bo
     let away = |rect: Rect| (rect.top() - pointer.y).max(pointer.y - rect.bottom()).max(0.0);
     let nearest = pane_rects.iter().filter(|(_, rect)| rect.area() > 0.0).min_by(|a, b| away(a.1).total_cmp(&away(b.1)));
     let Some(&(side, pane)) = nearest else { return };
-    let dt = ui.input(|i| i.stable_dt).min(0.1);
+    // The pass's elapsed time, which a frame's later passes read as zero: a rerun pass scrolls nothing more
+    // (`TimelineView::auto_scroll` steps the same way).
+    let elapsed = craft_ui::runtime::frame::running(ui.ctx()).map_or(0.0, |pass| pass.elapsed);
+    let dt = craft_behavior::frame_step(elapsed) as f32;
     let across = if sideways { edge_step(pointer.x, left, pane.right(), EDGE_SIDE, dt) } else { 0.0 };
     let down = edge_step(pointer.y, pane.top(), pane.bottom(), EDGE_ROWS, dt);
     reports.pan.x -= across;
@@ -1073,7 +1089,7 @@ impl Mapping<'_> {
                     if let Some(start) = row.move_start.clone() {
                         reports.move_start = Some((*track, start));
                     }
-                    edits.extend(row.clip.iter().cloned().map(TimelineEdit::Clip));
+                    edits.extend(row.clip.iter().filter(|event| !memory.passed_on(event)).cloned().map(TimelineEdit::Clip));
                     if let Some(change) = row.select.clone() {
                         edits.push(TimelineEdit::Select { change, unlinked: row.unlinked });
                     }
@@ -1393,6 +1409,7 @@ impl<M: TimelineModel> Timeline<'_, M> {
             let area = TimelineView::new(label, Bind::given(view), format, duration)
                 .default_stop()
                 .capture_clip_moves()
+                .hand_header_wheel()
                 .header_extent(header.extent())
                 .follow(follow, playing, playhead)
                 .playhead_scope(playhead_scope)
@@ -1583,8 +1600,8 @@ impl<M: TimelineModel> Timeline<'_, M> {
                 // The row supplies the original move calculation at drag start. The view takes its press before a
                 // preview can move the clip out of that row, and carries the same gesture through its release.
                 if let (Some((track, start)), Some((_, pointer)), Some(left)) = (&reports.move_start, reports.drag, lane_left)
-                    && let Some(before) = edits.iter().find_map(|edit| match edit {
-                        TimelineEdit::Clip(EditEvent::Begin { before, .. }) => Some(before.clone()),
+                    && let Some((id, before)) = edits.iter().find_map(|edit| match edit {
+                        TimelineEdit::Clip(EditEvent::Begin { id, before, .. }) => Some((*id, before.clone())),
                         _ => None,
                     })
                     && let Some(clips) = edits.iter().find_map(|edit| match edit {
@@ -1597,6 +1614,7 @@ impl<M: TimelineModel> Timeline<'_, M> {
                     let await_selection = edits.iter().any(|edit| matches!(edit, TimelineEdit::Select { change: SelectionChange::Set(_), .. }));
                     held.move_capture = Some(MoveCapture { start: start.clone(), track: *track, row, sources, before, await_selection });
                     cx.take_part_drag(MOVE_CAPTURE, start.origin);
+                    memory.taken.push(id);
                 }
                 if reports.move_start.is_none()
                     && !selection.is_empty()
@@ -1657,13 +1675,12 @@ impl<M: TimelineModel> Timeline<'_, M> {
                 let mut marquee_rect = None;
                 match (&reports.marquee, &axis, lane_left) {
                     (Some(report), Some(axis), Some(lane_left)) => {
-                        let laid = Laid { placed: &placed, tracks: &tracks };
                         let sizes = TrackSizes::of(&Env::of(ui).tokens);
+                        let laid = Laid { placed: &placed, tracks: &tracks, panes: &panes, sizes: &sizes, pane_rects: &pane_rects };
                         let held_clips = |track: TrackId, range: TimeRange| {
                             model.clips(track, range).into_iter().map(|clip| (clip.id, clip.range)).collect::<Vec<_>>()
                         };
-                        let (select, shown) =
-                            laid.marquee(report, axis, lane_left, &mut held.marquee, &panes, &sizes, &pane_rects, &held_clips, &selection);
+                        let (select, shown) = laid.marquee(report, axis, lane_left, &mut held.marquee, &held_clips, &selection);
                         edits.extend(select);
                         marquee_rect = shown;
                     }
@@ -1988,10 +2005,14 @@ fn scroll_panes(scrolls: &mut [Option<ScrollPos>; 3], steps: &[(Side, f32)], kep
     }
 }
 
-/// The time area's rows as this pass laid them out, with the model's tracks and their clips by place.
+/// The time area's rows as this pass laid them out, with the model's tracks and their clips by place, and the panes:
+/// which tracks each holds, the sizes its rows take and where each pane stands.
 struct Laid<'r, 'a> {
     placed: &'r [PlacedRow],
     tracks: &'r [TrackInfo<'a>],
+    panes: &'r [(Side, Vec<usize>); 3],
+    sizes: &'r TrackSizes,
+    pane_rects: &'r [(Side, Rect)],
 }
 
 impl Laid<'_, '_> {
@@ -1999,19 +2020,16 @@ impl Laid<'_, '_> {
     /// the rect it shows until its release. Its fixed corner stays on the content it began over while the pane scrolls
     /// or the view zooms: `anchor` keeps it in content terms from the first pass that sees it, until the release. It
     /// picks by time and track, so what has scrolled out of the view stays picked.
-    #[allow(clippy::too_many_arguments)]
     fn marquee(
         &self,
         report: &MarqueeReport,
         axis: &TimeAxis,
         lane_left: f32,
         anchor: &mut Option<MarqueeAnchor>,
-        panes: &[(Side, Vec<usize>); 3],
-        sizes: &TrackSizes,
-        pane_rects: &[(Side, Rect)],
         clips: &dyn Fn(TrackId, TimeRange) -> Vec<(ClipId, TimeRange)>,
         selection: &[ClipId],
     ) -> (Option<TimelineEdit>, Option<Rect>) {
+        let Laid { panes, sizes, pane_rects, .. } = *self;
         let mut marquee = report.marquee.clone();
         let pane_of = |side: Side| pane_rects.iter().find(|(of, rect)| *of == side && rect.area() > 0.0).map(|(_, rect)| *rect);
         // Each pane's rows from top to bottom where they would be with no pane to cut them: the built ones give the

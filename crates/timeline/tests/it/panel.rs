@@ -688,22 +688,31 @@ fn rows_resize_from_their_height_and_video_rows_grow_upward() {
 }
 
 /// The bottom edge of the last audio row grabs from either side of its line: a press just below the row resizes it too.
+/// The edge is grabbed at the track's header; over the lane the line between two tracks is the clips', and a press
+/// there changes no height.
 #[trial]
 fn the_last_audio_rows_bottom_edge_grabs_from_either_side_of_its_line() {
-    let heights_after = |at: fn(Rect) -> Pos2, by: f32| {
+    // `at` gives the press from the row and the x where its lane begins.
+    let heights_after = |at: fn(Rect, f32) -> Pos2, by: f32| {
         let mut panel = panel();
         let initial = panel.row("A1").height();
         panel.set(|sequence| sequence.height = Some(initial * 2.0));
         let a1 = panel.row("A1");
-        panel.fixture.drag_at(at(a1), Vec2::new(0.0, by));
+        let lane_left = panel.shown_row(A1).lane_left;
+        assert!(lane_left > a1.left() + 2.0, "premise: the row has a header left of its lane: {a1:?}, lane from {lane_left}");
+        panel.fixture.drag_at(at(a1, lane_left), Vec2::new(0.0, by));
         let got = panel.heights();
         (a1.height(), got.last().copied())
     };
-    let (from, below) = heights_after(|row| Pos2::new(row.center().x, row.bottom() + 1.0), RESIZE_TRAVEL);
+    let (from, below) = heights_after(|row, lane| Pos2::new((row.left() + lane) / 2.0, row.bottom() + 1.0), RESIZE_TRAVEL);
     assert_eq!(below.map(|(track, _)| track), Some(A1), "a press below the line resizes the last audio row");
     assert!(below.is_some_and(|(_, height)| height > from + SLACK), "dragging down from below the line makes it taller: {below:?} from {from}");
-    let (from, inside) = heights_after(|row| Pos2::new(row.center().x, row.bottom() - 1.0), -RESIZE_TRAVEL);
+    let (from, inside) = heights_after(|row, lane| Pos2::new((row.left() + lane) / 2.0, row.bottom() - 1.0), -RESIZE_TRAVEL);
     assert!(inside.is_some_and(|(_, height)| height < from - SLACK), "dragging up from inside the line makes it shorter: {inside:?} from {from}");
+    let (_, below) = heights_after(|row, lane| Pos2::new((lane + row.right()) / 2.0, row.bottom() + 1.0), RESIZE_TRAVEL);
+    assert_eq!(below, None, "over the lane a press below the line changes no height");
+    let (_, inside) = heights_after(|row, lane| Pos2::new((lane + row.right()) / 2.0, row.bottom() - 1.0), -RESIZE_TRAVEL);
+    assert_eq!(inside, None, "over the lane a press inside the line changes no height");
 }
 
 /// The distance a height edge is dragged in the resize trial.
@@ -1439,6 +1448,61 @@ fn a_resting_move_reports_no_new_update_until_it_moves() {
     assert_eq!(panel.commits(), 1, "the release commits the move");
 }
 
+/// Each move of a track's clips is a gesture of its own, that the release ends: also when the host's preview carries
+/// the clip off its row as it moves, and when the same row was dragged from before.
+#[trial]
+fn a_second_move_from_a_row_ends_at_its_release_as_the_first_did() {
+    let mut panel = panel();
+    for drag in 1..=2 {
+        let body = panel.at(V1, 4.0);
+        let by = panel.at(V2, 4.0) - body + Vec2::new(MOVE_TRAVEL, 0.0);
+        panel.fixture.drag_hold_at(body, by);
+        // The host previews the move: the clip is on the row under the pointer.
+        panel.set(|sequence| sequence.clips[0].1 = V2);
+        panel.fixture.frame(vec![moved(body + by * 1.1)]);
+        panel.fixture.release_at(body + by * 1.1);
+        let begun: Vec<_> = panel.clip_events().iter().filter(|event| matches!(event, EditEvent::Begin { .. })).map(EditEvent::id).collect();
+        let ended: Vec<_> = panel
+            .clip_events()
+            .iter()
+            .filter(|event| matches!(event, EditEvent::Commit { .. } | EditEvent::Cancel { .. }))
+            .map(EditEvent::id)
+            .collect();
+        assert_eq!(begun.len(), drag, "drag {drag} is a gesture of its own");
+        assert_eq!(panel.commits(), drag, "the release commits drag {drag}");
+        assert_eq!(begun, ended, "every gesture ends once");
+        panel.set(|sequence| sequence.clips[0].1 = V1);
+    }
+}
+
+/// A move whose button goes up in the pass its drag starts in is committed, however often the row is flicked so.
+#[trial]
+fn a_move_let_go_as_it_starts_is_committed() {
+    let mut panel = panel();
+    for flick in 1..=2 {
+        let body = panel.at(V1, 4.0);
+        panel.fixture.frame(vec![moved(body)]);
+        panel.fixture.drag_hold_at(body, Vec2::ZERO);
+        panel.fixture.release_at(body + Vec2::new(MOVE_TRAVEL, 0.0));
+        panel.fixture.settle();
+        assert_eq!(panel.commits(), flick, "flick {flick} is committed");
+    }
+}
+
+/// A trim goes on to its release though its preview carries the clip out of the time in view, where the host lists it no
+/// more.
+#[trial]
+fn a_trim_whose_clip_leaves_the_view_still_ends_at_its_release() {
+    let mut panel = panel();
+    let edge = panel.at(V1, 6.0) - Vec2::new(2.0, 0.0);
+    let by = Vec2::new(MOVE_TRAVEL, 0.0);
+    panel.fixture.drag_hold_at(edge, by);
+    assert!(panel.updates() > 0, "premise: the trim runs");
+    panel.set(|sequence| sequence.clips.retain(|(id, ..)| *id != ClipId(1)));
+    panel.fixture.release_at(edge + by);
+    assert_eq!(panel.commits(), 1, "the release commits the trim");
+}
+
 /// An edit the model does not allow (a linked partner on a locked track) reports no update and shows not-allowed.
 #[trial]
 fn a_refused_edit_reports_no_update_and_shows_not_allowed() {
@@ -2158,6 +2222,34 @@ fn a_drag_to_another_track_moves_the_clip_in_time_as_well() {
     let (delta, track_delta) = committed_shift(&panel).expect("the drag commits a move");
     assert_ne!(track_delta, 0, "premise: the drag reaches another track");
     assert_ne!(delta, Tick::ZERO, "premise: without Shift the pointer's time counts");
+}
+
+/// How far after clip 1's end the snap trial's third clip starts, in seconds: within the snap reach at the panel's zoom.
+const NEAR_SECONDS: f64 = 0.2;
+
+/// The time shift of clip 1 dragged straight up from V1 to V2 with snapping on, where clip 2 (on A1) starts at
+/// `other_start` seconds and a third clip starts [`NEAR_SECONDS`] after clip 1's end.
+fn straight_up_shift(other_start: f64) -> Tick {
+    let mut panel = panel();
+    panel.set(|sequence| {
+        sequence.snap = true;
+        sequence.clips[1].2 = span(other_start, other_start + 1.0);
+        sequence.clips.push((ClipId(3), A1, span(6.0 + NEAR_SECONDS, 8.0)));
+    });
+    let (from, to) = (panel.at(V1, CLIP_START_SECONDS + 1.0), panel.at(V2, CLIP_START_SECONDS + 1.0));
+    panel.fixture.drag_hold_at(from, to - from);
+    panel.fixture.release_at(to);
+    let (delta, track_delta) = committed_shift(&panel).expect("the drag commits a move");
+    assert_ne!(track_delta, 0, "premise: the drag reaches another track");
+    delta
+}
+
+/// A clip that starts where another clip starts keeps its time when it is dragged straight to another track: its start
+/// is on a snap target already, so a cut within reach of its end does not pull it off.
+#[trial]
+fn a_clip_whose_start_is_on_a_target_is_not_pulled_to_one_near_its_end() {
+    assert_ne!(straight_up_shift(CLIP_START_SECONDS + 1.5), Tick::ZERO, "premise: with its start on no target, the end snaps to the cut near it");
+    assert_eq!(straight_up_shift(CLIP_START_SECONDS), Tick::ZERO, "the start is on the other clip's start: the clip keeps its time");
 }
 
 #[trial]

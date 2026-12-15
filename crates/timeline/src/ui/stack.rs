@@ -721,7 +721,14 @@ impl<'a> TrackStack<'a> {
         TrackStack {
             common: Common::new(),
             props: ContainerProps::new().sizing(Sizing::Fill).scroll(Scroll::vertical()),
-            items: CollectionProps::new().select(SelectMode::None).columns(columns).header(false).item_keys(ItemKeys::Owner),
+            // Space is the app's (a timeline's Play/Stop): a track's row has nothing to activate, and a click on its
+            // header or on the empty part of its lane must not take the key from the transport.
+            items: CollectionProps::new()
+                .select(SelectMode::None)
+                .columns(columns)
+                .header(false)
+                .item_keys(ItemKeys::Owner)
+                .space(craft_ui::contract::SpaceAction::None),
             heights: Vec::new(),
             scroll: None,
         }
