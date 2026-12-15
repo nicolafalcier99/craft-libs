@@ -959,7 +959,10 @@ impl Component for TimelineRuler<'_> {
                 let t = time_at(&axis, x, left);
                 let hit = self.targets(press.mods.shift, playhead, Moving::Playhead, &axis).and_then(|targets| nearest(&targets, t, tolerance));
                 self.snapped = hit;
-                cx.propose(hit.unwrap_or_else(|| rate.snap_nearest(t)));
+                // The playhead stands on frames, so a target between two frames takes it to the frame nearest to the
+                // target. A host that keeps its playhead on frames would move any other time, and the scrub would end
+                // there as a change of the value by the app.
+                cx.propose(rate.snap_nearest(hit.unwrap_or(t)));
             }
             if matches!(press.phase, PressPhase::Release { .. }) {
                 cx.commit();
