@@ -30,6 +30,7 @@ pub(crate) mod pen;
 pub(crate) mod pointer;
 pub(crate) mod popup_registry;
 pub(crate) mod repeats;
+pub(crate) mod shortcut_rings;
 pub(crate) mod theme_app;
 pub(crate) mod typed_keys;
 pub(crate) mod wheel;

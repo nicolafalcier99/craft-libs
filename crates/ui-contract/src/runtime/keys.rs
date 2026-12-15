@@ -504,6 +504,10 @@ pub(crate) struct Stage {
     /// the command's. A press is fresh as the platform sends it, even where egui reads it as a repeat because the key's
     /// release went to another window.
     hold_ends: Vec<(Key, usize)>,
+    /// Set while the focus rings show only because of this pass's key presses: whether they showed before the pass,
+    /// and how many presses there were. A press a command fires for is no keyboard navigation, so when every press
+    /// of the pass fired one the rings go back to how they were (`route::note_fired`).
+    ring_presses: Option<(bool, u32)>,
     /// The paste the focused component reads through its clipboard handle.
     pasted: Option<(Id, ClipContent)>,
     /// Edit commands fired from the queue for the focused component.

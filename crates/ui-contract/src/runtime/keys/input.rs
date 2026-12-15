@@ -785,11 +785,13 @@ pub(crate) fn input_hook(ctx: &Context, input: &RawInput, events: &mut Vec<Arriv
             stage.textless_paste = false;
             stage.fired_before.clone_from(&stage.fired_down);
             stage.hold_ends.clear();
+            stage.ring_presses = None;
         });
         return (removed || trimmed, Vec::new(), None);
     }
     let os = crate::runtime::windows::os_of(ctx);
     let record = focus::record(ctx, viewport);
+    let rings_before = focus::rings_show(ctx, viewport);
     let keys = record.keys;
     let menu_bar = record.menu_bar.is_some() && keys.is_none_or(|keys| !focus::takes_letters(&keys));
     let before = events.len();
@@ -847,6 +849,8 @@ pub(crate) fn input_hook(ctx: &Context, input: &RawInput, events: &mut Vec<Arriv
         };
         let mut batch = Batch::default();
         let mut visible = None;
+        // The fresh presses since the pointer press or the accessibility activation that last hid the rings.
+        let mut ring_presses = 0;
         let mut later = Vec::new();
         let mut split = None;
         let mut released = false;
@@ -913,6 +917,11 @@ pub(crate) fn input_hook(ctx: &Context, input: &RawInput, events: &mut Vec<Arriv
                 KeyEvent::Press { .. } | KeyEvent::Text(_) => Some(true),
                 _ => visible,
             };
+            match (&read, visible) {
+                (KeyEvent::Press { .. }, _) if !matches!(arrived.event, egui::Event::Key { repeat: true, .. }) => ring_presses += 1,
+                (_, Some(false)) => ring_presses = 0,
+                _ => {}
+            }
             let down = stage.down.clone();
             if let egui::Event::PointerMoved(at) | egui::Event::PointerButton { pos: at, .. } = arrived.event {
                 pointer = Some(at);
@@ -960,6 +969,7 @@ pub(crate) fn input_hook(ctx: &Context, input: &RawInput, events: &mut Vec<Arriv
         for (physical, mods, text) in std::mem::take(&mut batch.learned) {
             stage.layout.observe(physical, mods, &text);
         }
+        stage.ring_presses = (visible == Some(true) && ring_presses > 0).then_some((rings_before, ring_presses));
         (batch, visible, later, split)
     });
     if let Some(content) = requested_content {

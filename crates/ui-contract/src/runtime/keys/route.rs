@@ -773,12 +773,24 @@ fn bare_tab(input: &KeyInput) -> bool {
 /// the way of the press.
 pub(crate) fn note_fired(ctx: &Context, input: &KeyInput, repeat: bool) {
     let held = input.physical.or(input.typed).filter(|_| !repeat);
-    current(ctx, |stage| {
+    let rings = current(ctx, |stage| {
         stage.fired.push((*input, repeat));
         if let Some(key) = held.filter(|key| !stage.fired_down.contains(key)) {
             stage.fired_down.push(key);
         }
+        // A press that runs a command is no keyboard navigation: once every press of the pass ran one, the focus
+        // rings the presses brought up go back to how they were. A person who clicks a control and presses a
+        // shortcut sees no ring come up on it; a ring that showed before stays.
+        if repeat {
+            return None;
+        }
+        let (before, presses) = stage.ring_presses?;
+        stage.ring_presses = (presses > 1).then_some((before, presses - 1));
+        (presses == 1).then_some(before)
     });
+    if let Some(before) = rings {
+        focus::set_visible(ctx, crate::runtime::egui::pass::current_viewport(ctx), before);
+    }
 }
 
 /// The key, text and clipboard events of the running pass that nothing took, in the order they arrived.
