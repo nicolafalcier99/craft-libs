@@ -1423,6 +1423,11 @@ pub(crate) fn set_visible(ctx: &Context, viewport: ViewportId, visible: bool) {
     with_viewport(ctx, viewport, |state| state.visible = visible);
 }
 
+/// Whether focus rings show in `viewport`: its modality, as `set_visible` last set it.
+pub(crate) fn rings_show(ctx: &Context, viewport: ViewportId) -> bool {
+    with_viewport(ctx, viewport, |state| state.visible)
+}
+
 /// What the input hook may read: the viewport's focus record from its last end hook.
 pub(crate) fn record(ctx: &Context, viewport: ViewportId) -> FocusedRecord {
     with_viewport(ctx, viewport, |state| state.record.clone())
