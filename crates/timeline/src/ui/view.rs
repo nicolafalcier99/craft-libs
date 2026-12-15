@@ -913,7 +913,9 @@ impl Component for TimelineView<'_> {
             return;
         }
         let bar = self.bar_track(row, cx.flow);
-        cx.scroll(BAR, bar, Axis::X, self.span(&view, width));
+        // The press parts take the thumb's drawn length: zoom grips raise it above the token minimum.
+        let min_thumb = cx.style.look.min_thumb;
+        cx.scroll_with_min(BAR, bar, Axis::X, self.span(&view, width), min_thumb);
     }
 
     fn update(&mut self, cx: &mut Cx<'_, Self>) {
@@ -982,7 +984,11 @@ impl Component for TimelineView<'_> {
         }
         let area = Rect::from_x_y_ranges(span.left()..=span.right(), cx.rect.y_range());
         let bar = self.shows_bar().then(|| self.bar_track(Self::bar_row(cx.rect, cx.style), cx.flow));
-        self.auto_scroll(cx, &mut next, area, bar);
+        // A fitted strip from an origin (a monitor's) shows its whole span: there is nothing past its ends to scroll
+        // to, and a scroll would run its time past the end and unfit it.
+        if !(fitted && self.fit_origin.is_some()) {
+            self.auto_scroll(cx, &mut next, area, bar);
+        }
         if self.fit_asked {
             self.set_fitted(cx, true);
         } else if fitted && next != before_user {

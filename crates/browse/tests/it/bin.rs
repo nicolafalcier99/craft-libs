@@ -250,6 +250,31 @@ fn a_zoom_drag_survives_a_host_that_applies_only_its_commit() {
     assert_eq!(phases.last(), Some(&craft_behavior::GesturePhase::Commit), "the drag commits on release: {phases:?}");
 }
 
+/// In the Icon view's User Order, the bin's own tile dragged onto the centre of a bin tile goes into that bin, as in
+/// the List view: the reorder does not take it.
+#[trial]
+fn an_icon_drag_onto_a_bin_tile_in_user_order_drops_into_it() {
+    let seen: Rc<RefCell<Vec<BinEvent<u32>>>> = Rc::default();
+    let events = seen.clone();
+    let mut state = BinState::<u32>::default();
+    state.settings.view = BinView::Icon;
+    let mut fixture = Fixture::new(move |ui| {
+        events.borrow_mut().extend(MediaBin::new("Project", Bind::bound(&mut state), &Project).show(ui).events);
+    });
+    fixture.room(vec2(600.0, 700.0)).settle();
+    // A bin's tile is named by the bin and its item count.
+    let from = fixture.by_label("Archive, 1 item").expect("the dragged bin's tile").center();
+    let to = fixture.by_label("Footage, 1 item").expect("the target bin's tile").center();
+    fixture.drag_at(from, to - from).settle();
+    let seen = seen.borrow();
+    let into = seen.iter().find_map(|event| match event {
+        BinEvent::Drop { items, into } if items == &[2] => Some(*into),
+        _ => None,
+    });
+    assert_eq!(into, Some(Some(1)), "the dragged bin goes into the bin under the pointer");
+    assert!(!seen.iter().any(|event| matches!(event, BinEvent::Reorder(_))), "and no reorder takes the drag");
+}
+
 /// With hover scrub on, the pointer over an item's tile in the Icon view scrubs it, further along the tile reading
 /// further along, while the Icon view also takes marquees, drops and reorders over its tiles.
 #[trial]

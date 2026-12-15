@@ -524,7 +524,7 @@ impl<'a> ValueLine<'a> {
                         events.edit = self.follow(cx, press.phase, axis, |grab| matches!(grab, Grab::Level { .. }));
                     }
                     PressPhase::Release { start, click: true, .. } => {
-                        let at = axis.format.rate.snap_nearest(axis.tick_at(start.origin.x, self.band.left()));
+                        let at = self.added_at(axis, start.origin.x);
                         let position = self.position_at(at).unwrap_or_else(|| self.position_of(start.origin.y));
                         let before = ValueLineEdit::DeleteKey { at };
                         events.edit = Some(EditEvent::set(Mixed::Same(before), ValueLineEdit::AddKey { at, position }, label, None));
@@ -538,6 +538,25 @@ impl<'a> ValueLine<'a> {
             }
         }
         events
+    }
+
+    /// The time a click on the line at `x` adds a key at: the nearest frame, kept on the line. A line end between two
+    /// frames (an audio clip edited on samples) would round a click within half a frame of it to the frame outside the
+    /// line, where the host does not draw the key: the key goes to the first or last frame inside the line instead, and
+    /// to the line's start where no frame lies inside it.
+    fn added_at(&self, axis: &TimeAxis, x: f32) -> Tick {
+        let rate = axis.format.rate;
+        let at = rate.snap_nearest(axis.tick_at(x, self.band.left()));
+        let (Some(&(first, _)), Some(&(last, _))) = (self.info.points.first(), self.info.points.last()) else { return at };
+        let lo = match rate.snap(first) {
+            on if on < first => rate.tick_of(rate.frame_at(first).saturating_add(1)),
+            on => on,
+        };
+        let hi = rate.snap(last);
+        if lo > hi {
+            return first;
+        }
+        at.max(lo).min(hi)
     }
 
     /// The times key `n` may move to: a frame after the key before it and a frame before the key after it, so it never

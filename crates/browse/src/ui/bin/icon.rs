@@ -169,8 +169,8 @@ pub(super) fn stamp_of<K: Hash>(shown: Option<&K>, search: &str, sort: Option<&C
 ///
 /// - Enter and a double click open a bin or activate an item (as the List view).
 /// - A drag from the space between tiles selects with a marquee.
-/// - A drag of the bin's own tiles reorders in User Order only; a drag from another list onto a bin tile is a
-///   `Drop` into it.
+/// - A drag of the bin's own tiles reorders in User Order only, and never over a bin tile it may go into; a drag
+///   onto such a bin tile, its own or from another list, is a `Drop` into it.
 /// - F2 and `MediaBin::start_rename` open the caption's rename field (`Rename` on commit).
 pub(super) fn icon_view<K, M>(ui: &mut Ui, input: ViewIn<'_, K, M>) -> ViewOut<K>
 where
@@ -205,7 +205,10 @@ where
     if let Some(key) = rename {
         request_rename(ui.ctx(), id, &key);
     }
-    let accepts = |_: &ListDrag<K>, _: Option<&K>, _: usize| user_order;
+    // Over a bin tile the drag may go into, the reorder leaves it to the drop into that bin, as the List view does.
+    let accepts = |drag: &ListDrag<K>, over: Option<&K>, _: usize| {
+        user_order && !over.is_some_and(|over| model.is_bin(over) && !inside_any(model, over, &drag.keys))
+    };
     // A drag from elsewhere drops into a bin, or into the bin shown when the view is empty.
     let into_bin = |drag: &ListDrag<K>, at: &DropAt<K>| match at {
         DropAt::Onto(bin) => model.is_bin(bin) && !inside_any(model, bin, &drag.keys),
