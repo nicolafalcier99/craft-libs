@@ -35,6 +35,8 @@ struct Model {
     locked: bool,
     /// The host gives the clip no line.
     no_line: bool,
+    /// What the host says about how much time a key may cover before the keys hide; `None`: it says nothing.
+    key_cover: Option<Option<f32>>,
 }
 
 impl Model {
@@ -98,8 +100,10 @@ impl TimelineModel for Model {
     }
 
     fn clip_line(&self, clip: ClipId) -> Option<ValueLineInfo<'_>> {
-        (clip == ALPHA && !self.on_track && !self.no_line)
-            .then(|| ValueLineInfo::new(&self.points, &self.keys, "timeline.clip.1.volume").name("Volume"))
+        (clip == ALPHA && !self.on_track && !self.no_line).then(|| {
+            let line = ValueLineInfo::new(&self.points, &self.keys, "timeline.clip.1.volume").name("Volume");
+            self.key_cover.map_or(line.clone(), |cover| line.keys_hide_past(cover))
+        })
     }
 
     fn track_line(&self, track: TrackId) -> Option<ValueLineInfo<'_>> {
@@ -125,6 +129,7 @@ fn panel() -> (Fixture, Rc<RefCell<Model>>, Rc<RefCell<Seen>>) {
         height: None,
         locked: false,
         no_line: false,
+        key_cover: None,
     };
     model.redraw();
     let model = Rc::new(RefCell::new(model));
@@ -629,6 +634,39 @@ fn the_keys_of_a_line_hide_when_zoomed_far_out_and_come_back() {
     assert_eq!(keys_shown(&fixture, 2), 2, "premise: the two keys show at the working zoom");
     zoom(&mut fixture, POINTS_PER_SECOND / 20.0);
     assert_eq!(keys_shown(&fixture, 2), 0, "zoomed far out the two keys hide too");
+}
+
+/// The host says how far out the keys of a line stay. A line told to let one key cover less time loses its keys sooner
+/// on the way out than one the host says nothing about, a line told to let a key cover more keeps them longer, and a
+/// line told never to hide them shows them at every zoom.
+#[trial]
+fn the_host_sets_how_far_out_the_keys_of_a_line_stay() {
+    let (mut fixture, model, _) = panel();
+    const STEPS: i32 = 10;
+    // how many halvings of the zoom the two keys stay through
+    let mut steps_shown = |cover: Option<Option<f32>>| {
+        model.borrow_mut().key_cover = cover;
+        let mut shown = 0;
+        for step in 0..STEPS {
+            model.borrow_mut().view = TimeView::new(Tick::ZERO, POINTS_PER_SECOND / f64::from(2_i32.pow(step.unsigned_abs())));
+            fixture.settle();
+            let tree = fixture.tree();
+            assert!(!tree.find_key("timeline.clip.1.volume").is_empty(), "premise: the line shows at step {step}");
+            if (0..2).any(|n| tree.find_key(&format!("timeline.clip.1.volume.kf.{n}")).is_empty()) {
+                break;
+            }
+            shown += 1;
+        }
+        shown
+    };
+    let unsaid = steps_shown(None);
+    assert!(unsaid > 0 && unsaid < STEPS, "premise: unsaid, the keys show zoomed in and hide on the way out ({unsaid} steps)");
+    let sooner = steps_shown(Some(Some(0.25)));
+    let later = steps_shown(Some(Some(4.0)));
+    let never = steps_shown(Some(None));
+    assert!(sooner < unsaid, "a key that may cover less time hides sooner: {sooner} steps, unsaid {unsaid}");
+    assert!(later > unsaid, "a key that may cover more time stays longer: {later} steps, unsaid {unsaid}");
+    assert_eq!(never, STEPS, "a line told never to hide its keys shows them at every zoom");
 }
 
 /// Why a lost level drag ends tells the host what to do with what the drag changed. A track that locks or a line that

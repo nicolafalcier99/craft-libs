@@ -86,8 +86,6 @@ const BAND: PartKey = PartKey::new("valueLineBand");
 const KEY: PartKey = PartKey::new("valueLineKey");
 /// Keys per line that get a part of their own: the key index packs the owner above this many places.
 const KEYS_PER_LINE: u64 = 1 << 16;
-/// The time one key's glyph may cover, in seconds: zoomed out past it the lines show without their keys.
-const KEY_SECONDS: f32 = 1.0;
 /// The points a level press moves up or down before it is a drag: less than the click distance, more than a resting hand.
 const LEVEL_SLOP: f32 = 2.0;
 
@@ -341,11 +339,13 @@ impl<'a> ValueLine<'a> {
 
     /// Whether the line shows its keys at this zoom. Zoomed far out a key's glyph covers seconds of time: the keys
     /// stand on one another and over clips narrower than they are, and can be neither told apart nor grabbed where
-    /// they are. Past the zoom at which one glyph is as wide as [`KEY_SECONDS`] of time every line shows without its
-    /// keys (the line still draws their levels), and they are back when the view zooms in.
+    /// they are. Past the zoom at which one glyph is as wide as the time the host lets a key cover
+    /// ([`ValueLineInfo::key_cover`]) the line shows without its keys (it still draws their levels), and they are back
+    /// when the view zooms in. A host that names no time shows them at every zoom.
     fn keys_fit(&self, axis: &TimeAxis, look: &ValueLineLook) -> bool {
+        let Some(cover) = self.info.key_cover else { return true };
         let points_per_second = axis.x_of(Tick::from_seconds_f64(1.0), 0.0) - axis.x_of(Tick::ZERO, 0.0);
-        points_per_second * KEY_SECONDS >= look.glyph
+        points_per_second * cover >= look.glyph
     }
 
     /// Whether a key's glyph shows in the band.
