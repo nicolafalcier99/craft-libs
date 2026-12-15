@@ -591,6 +591,84 @@ fn a_level_drag_is_cancelled_when_its_line_goes_away() {
     }
 }
 
+/// Zoomed far out, a key's glyph covers seconds of time: keys stand on one another and over clips narrower than they
+/// are. Past a zoom the line then shows without its keys, and they are back when the view zooms in. The line itself
+/// stays, and the rule is the zoom's: a line with few keys hides them at that zoom as one with many does.
+#[trial]
+fn the_keys_of_a_line_hide_when_zoomed_far_out_and_come_back() {
+    let (mut fixture, model, _) = panel();
+    let keys_shown = |fixture: &Fixture, count: usize| {
+        let tree = fixture.tree();
+        (0..count).filter(|n| !tree.find_key(&format!("timeline.clip.1.volume.kf.{n}")).is_empty()).count()
+    };
+    let line_shown = |fixture: &Fixture| !fixture.tree().find_key("timeline.clip.1.volume").is_empty();
+    let zoom = |fixture: &mut Fixture, points_per_second: f64| {
+        model.borrow_mut().view = TimeView::new(Tick::ZERO, points_per_second);
+        fixture.settle();
+    };
+    // five keys, half a second apart
+    {
+        let mut model = model.borrow_mut();
+        model.keys = (0..5).map(|n| ValueKey::new(seconds(3.0 + 0.5 * f64::from(n)), LEVEL)).collect();
+        model.redraw();
+    }
+    fixture.settle();
+    assert_eq!(keys_shown(&fixture, 5), 5, "premise: with room between them every key shows");
+    zoom(&mut fixture, POINTS_PER_SECOND / 20.0);
+    assert!(line_shown(&fixture), "premise: zoomed out the clip still shows its line");
+    assert_eq!(keys_shown(&fixture, 5), 0, "zoomed far out no key is shown");
+    zoom(&mut fixture, POINTS_PER_SECOND);
+    assert_eq!(keys_shown(&fixture, 5), 5, "zoomed back in they are shown again");
+    // two keys only: the zoom hides them as it hides many
+    {
+        let mut model = model.borrow_mut();
+        model.keys.truncate(2);
+        model.redraw();
+    }
+    fixture.settle();
+    assert_eq!(keys_shown(&fixture, 2), 2, "premise: the two keys show at the working zoom");
+    zoom(&mut fixture, POINTS_PER_SECOND / 20.0);
+    assert_eq!(keys_shown(&fixture, 2), 0, "zoomed far out the two keys hide too");
+}
+
+/// Why a lost level drag ends tells the host what to do with what the drag changed. A track that locks or a line that
+/// goes away is the document changing under the drag (a command ran, the clip was deleted): the host must not take that
+/// change back with the drag's own edits, so the cancel says the document moved. A change of tool is the user's own
+/// and leaves the document alone: its cancel is one the host reverts.
+#[trial]
+fn a_level_drag_lost_to_a_lock_or_a_gone_line_ends_as_the_document_having_moved() {
+    #[derive(Debug, Clone, Copy)]
+    enum Lost {
+        Locked,
+        LineGone,
+        Tool,
+    }
+    for (lost, moved) in [(Lost::Locked, true), (Lost::LineGone, true), (Lost::Tool, false)] {
+        let (mut fixture, model, seen) = panel();
+        let from = Place::of(&fixture).at(4.0);
+        let by = vec2(0.0, -12.0);
+        fixture.drag_hold_at(from, by);
+        assert!(level(&seen.borrow()).is_some(), "{lost:?}: premise, the drag runs");
+        seen.borrow_mut().edits.clear();
+        match lost {
+            Lost::Locked => model.borrow_mut().locked = true,
+            Lost::LineGone => model.borrow_mut().no_line = true,
+            Lost::Tool => seen.borrow_mut().tool = TimelineTool::Hand,
+        }
+        fixture.settle();
+        fixture.release_at(from + by);
+        let reasons: Vec<CancelReason> = line_events(&seen.borrow())
+            .iter()
+            .filter_map(|(_, event)| match event {
+                EditEvent::Cancel { reason, .. } => Some(*reason),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(reasons.len(), 1, "{lost:?}: the drag is cancelled once");
+        assert_eq!(reasons[0].document_moved(), moved, "{lost:?}: {:?}", reasons[0]);
+    }
+}
+
 /// A lane on its own whose host takes its tool away (`tool(None)`, editing off) during a level drag.
 #[trial]
 fn a_level_drag_is_cancelled_when_the_lane_stops_editing() {

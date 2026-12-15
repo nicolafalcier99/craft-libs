@@ -851,6 +851,7 @@ impl<'a, V: NumberValue + 'static> NumberField<'a, V> {
             outside_waits: self.outside_waits,
             names,
             affixes: self.affixes(env),
+            write_unit: true,
             scale: self.scale,
             value: PhantomData,
         }

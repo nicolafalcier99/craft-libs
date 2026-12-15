@@ -1002,20 +1002,27 @@ impl<'a> ClipLane<'a> {
     pub(super) fn lane_update<C: Component>(&mut self, lane: Rect, axis: &TimeAxis, look: &ClipLook, cx: &mut Cx<'_, C>) -> ClipLaneEvents {
         let mut events = ClipLaneEvents::default();
         if !self.editing {
-            events.line = value_line::cancel_lost_drag(cx, std::iter::empty());
+            // the host took the lane's tool away: a change of tool
+            events.line = value_line::cancel_lost_drag(cx, std::iter::empty(), false);
             return events;
         }
         let geometry = self.geometry(axis, lane, look);
         // The press of this pass: on a clip's parts, else on the empty lane space.
         let mut pressing = None;
-        for clip in &self.clips {
+        // The drag's preview may carry the held clip off the lane or out of view: its press still ends the drag.
+        let held = match cx.press_slot::<Pressed>() {
+            Some(Pressed { grab: Grab::Body(clip) | Grab::Edge { clip, .. }, .. }) => Some(*clip),
+            _ => None,
+        };
+        let gone = held.filter(|held| self.clips.iter().all(|clip| clip.id != *held));
+        for clip in self.clips.iter().map(|clip| clip.id).chain(gone) {
             for key in [CLIP, CLIP_START, CLIP_END] {
-                let Some(result) = cx.part_if_declared(key.at(clip.id.0)) else { continue };
+                let Some(result) = cx.part_if_declared(key.at(clip.0)) else { continue };
                 if result.press.phase.is_press() {
-                    pressing = Some((Some(clip.id), result.press));
+                    pressing = Some((Some(clip), result.press));
                 }
                 if result.press.double_pressed() {
-                    events.open = Some(clip.id);
+                    events.open = Some(clip);
                 }
             }
         }
@@ -1027,7 +1034,12 @@ impl<'a> ClipLane<'a> {
         }
         match pressing {
             Some((clip, press)) => self.run_press(cx, &geometry, clip, press, &mut events),
-            None => *cx.press_slot::<Pressed>() = None,
+            None => {
+                *cx.press_slot::<Pressed>() = None;
+                // A gesture runs while its press does: one whose press the panel took over, or that was lost, ends here,
+                // else the next press would go on with it.
+                events.step = Some(LaneStep::Cancel(PressCancel::Removed));
+            }
         }
         if !self.locked && !self.transitions.is_empty() {
             events.transitions = self.spans().update(Self::transition_row(lane, look), axis, look, cx);
@@ -1047,7 +1059,8 @@ impl<'a> ClipLane<'a> {
     /// line) ends as cancelled.
     fn run_lines<C: Component>(&self, cx: &mut Cx<'_, C>, axis: &TimeAxis, look: &ClipLook, geometry: &Lane<'_>, events: &mut ClipLaneEvents) {
         let lines = if self.locked || !self.tool.works_lines() { Vec::new() } else { self.value_lines(geometry) };
-        events.line = value_line::cancel_lost_drag(cx, lines.iter().map(|line| line.0));
+        // with a tool that works lines, a line that is gone was taken by a lock or by the host: the document moved
+        events.line = value_line::cancel_lost_drag(cx, lines.iter().map(|line| line.0), self.tool.works_lines());
         for (owner, info, band) in lines {
             let line = ValueLine::new(owner, info, band).update(axis, &look.lines, self.tool == TimelineTool::Pen, cx);
             if events.line.is_none() {
@@ -1975,8 +1988,10 @@ impl Lane<'_> {
                     let last = dragged.iter().map(|info| info.range.end()).max()?;
                     let raw = self.rate_snap(moved);
                     // The moved clips' own edges are no targets: they move with the drag.
+                    // A start that is on a target already has snapped, though it did not move: the end is tried only
+                    // where the start found none, else a cut near the end would pull the clips off it.
                     let (start, start_hit) = self.snapped(first + raw, &pressed.moving);
-                    let (offset, hit) = if start != first + raw {
+                    let (offset, hit) = if start_hit.is_some() {
                         (start - first, start_hit)
                     } else {
                         let (end, end_hit) = self.snapped(last + raw, &pressed.moving);

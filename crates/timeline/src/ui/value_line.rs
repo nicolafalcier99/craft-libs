@@ -86,6 +86,8 @@ const BAND: PartKey = PartKey::new("valueLineBand");
 const KEY: PartKey = PartKey::new("valueLineKey");
 /// Keys per line that get a part of their own: the key index packs the owner above this many places.
 const KEYS_PER_LINE: u64 = 1 << 16;
+/// The time one key's glyph may cover, in seconds: zoomed out past it the lines show without their keys.
+const KEY_SECONDS: f32 = 1.0;
 /// The points a level press moves up or down before it is a drag: less than the click distance, more than a resting hand.
 const LEVEL_SLOP: f32 = 2.0;
 
@@ -173,13 +175,20 @@ struct LineDrag {
 /// Ends the drag that runs in the lane when its line is none of `lines`, the ones the lane works in this pass: the
 /// release of its press would not reach it. Gives its owner and the `Cancel` that puts back the edit it began from. The
 /// press may still be down and come back to the line, so the slot keeps it as over.
+///
+/// `document_moved` says why the line is not worked: true when the document changed under the drag (its lane locked,
+/// the host gives no such line any more), false when the lane's tool no longer works lines. The first ends as the
+/// host having changed what the press acts on, so a host that reverts a cancelled gesture does not also take back the
+/// change that ended it ([`craft_behavior::CancelReason::document_moved`]); the second as a cancel the host reverts.
 pub(super) fn cancel_lost_drag<C: Component>(
     cx: &mut Cx<'_, C>,
     mut lines: impl Iterator<Item = LineOwner>,
+    document_moved: bool,
 ) -> Option<(LineOwner, EditEvent<ValueLineEdit>)> {
     let drag = cx.press_slot::<LineDrag>().as_mut().filter(|drag| !drag.over && lines.all(|line| line != drag.owner))?;
     drag.over = true;
-    Some((drag.owner, EditEvent::cancel(drag.id, PressCancel::Disabled.into(), Some(Mixed::Same(drag.rest.clone())))))
+    let why = if document_moved { PressCancel::Host } else { PressCancel::Disabled };
+    Some((drag.owner, EditEvent::cancel(drag.id, why.into(), Some(Mixed::Same(drag.rest.clone())))))
 }
 
 /// Whether `press` is the one whose line drag [`cancel_lost_drag`] ended.
@@ -330,6 +339,15 @@ impl<'a> ValueLine<'a> {
         Rect::from_center_size(self.key_center(axis, key), vec2(look.glyph, look.glyph))
     }
 
+    /// Whether the line shows its keys at this zoom. Zoomed far out a key's glyph covers seconds of time: the keys
+    /// stand on one another and over clips narrower than they are, and can be neither told apart nor grabbed where
+    /// they are. Past the zoom at which one glyph is as wide as [`KEY_SECONDS`] of time every line shows without its
+    /// keys (the line still draws their levels), and they are back when the view zooms in.
+    fn keys_fit(&self, axis: &TimeAxis, look: &ValueLineLook) -> bool {
+        let points_per_second = axis.x_of(Tick::from_seconds_f64(1.0), 0.0) - axis.x_of(Tick::ZERO, 0.0);
+        points_per_second * KEY_SECONDS >= look.glyph
+    }
+
     /// Whether a key's glyph shows in the band.
     fn key_shown(&self, rect: Rect) -> bool {
         rect.center().x >= self.band.left() - rect.width() / 2.0 && rect.center().x <= self.band.right() + rect.width() / 2.0
@@ -387,6 +405,9 @@ impl<'a> ValueLine<'a> {
                 .cursor(cursor)
                 .pointer_only("the host's level and keyframe commands change the line without the pointer");
         }
+        if !self.keys_fit(axis, look) {
+            return;
+        }
         for (n, key) in self.sorted().iter().enumerate().take(KEYS_PER_LINE as usize) {
             let rect = self.key_rect(axis, look, key);
             if !self.key_shown(rect) {
@@ -414,6 +435,9 @@ impl<'a> ValueLine<'a> {
             let level = first.filter(|first| values.all(|value| value == *first));
             node.numeric = Some(level.map_or_else(|| Numeric::empty(0.0..=1.0), |value| Numeric::new(f64::from(value.clamp(0.0, 1.0)), 0.0..=1.0)));
             node.full_key(self.info.key);
+        }
+        if !self.keys_fit(axis, look) {
+            return;
         }
         for (n, key) in self.sorted().iter().enumerate().take(KEYS_PER_LINE as usize) {
             if !self.key_shown(self.key_rect(axis, look, key)) {
@@ -623,6 +647,9 @@ impl<'a> ValueLine<'a> {
             let end = if self.band.right() < view { self.band.right() } else { view - look.bar };
             let at = pos2(end - look.pad - layout.size().x, self.band.top() + look.pad);
             draw.galley(at, &layout);
+        }
+        if !self.keys_fit(axis, look) {
+            return;
         }
         for (n, key) in self.sorted().iter().enumerate().take(KEYS_PER_LINE as usize) {
             let rect = self.key_rect(axis, look, key);
