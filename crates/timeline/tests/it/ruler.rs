@@ -408,6 +408,21 @@ fn a_scrub_snaps_to_a_target_in_reach_and_moves_freely_away_from_it() {
     assert!(ruler.playhead() < secs(14.0) && ruler.playhead() > cut, "a scrub far from every target follows the pointer: {:?}", ruler.playhead());
 }
 
+/// The playhead stands on frames. A scrub that snaps to a target between two frames ends on the frame nearest to the
+/// target, not on the target: a host that keeps its playhead on frames would move a time between two of them, which
+/// ends the scrub as a change of the value by the app.
+#[trial]
+fn a_scrub_that_snaps_to_a_target_between_two_frames_ends_on_the_frame_nearest_to_it() {
+    let rate = FrameRate::FPS_30;
+    let cut = secs(10.0) + Tick(rate.frame_duration().0 / 3);
+    let mut ruler = ruler_with(Setup { playhead: secs(5.0), snap: Some(cut), ..Setup::default() });
+    let y = ruler.rect().height() / 2.0;
+    let from = ruler.at(secs(12.0), y);
+    ruler.fixture.drag_hold_at(from, ruler.at(cut, y) - from + vec2(1.0, 0.0));
+    ruler.fixture.release_at(ruler.at(cut, y) + vec2(1.0, 0.0));
+    assert_eq!(ruler.playhead(), rate.snap_nearest(cut), "the scrub ends on the frame nearest to the target at {cut:?}");
+}
+
 /// A secondary click on the work-area bar reports the time under it for the ruler's menu, as one on the strip does; a
 /// primary click there reports none, and neither drags the work area.
 #[trial]
