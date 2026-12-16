@@ -1113,8 +1113,11 @@ impl Component for TrackRow<'_> {
         // bar, so the divider keeps its own hit area.
         let beyond = if self.above_divider { 0.0 } else { reach };
         let bottom = if self.beside_divider { row.bottom() - cx.style.divider_reach } else { row.bottom() };
+        // The edge is grabbed at the track's header only: over the lane a press on the line between two tracks is the
+        // clips', and changes no height.
+        let headers = self.headers();
         let drag = |part: PartKey, y: f32, beyond: f32, cx: &mut PartsCx<'_, Self>| {
-            let grab = Rect::from_min_max(Pos2::new(row.left(), y - reach), Pos2::new(row.right(), y + beyond));
+            let grab = Rect::from_min_max(Pos2::new(headers.left(), y - reach), Pos2::new(headers.right(), y + beyond));
             cx.part(part, grab)
                 .sense(Sense::DRAG)
                 .priority(HitPriority::new(HitLevel::Edge, 0))

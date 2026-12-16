@@ -712,6 +712,23 @@ fn the_last_audio_rows_bottom_edge_grabs_from_either_side_of_its_line() {
     assert!(inside.is_some_and(|(_, height)| height < from - SLACK), "dragging up from inside the line makes it shorter: {inside:?} from {from}");
 }
 
+/// A row's height edge is grabbed at its header only. Over the lane, a drag that starts on the same line (V1's just above
+/// the divider, V2's between V2 and V1) changes no height; the same drag in the header resizes the row.
+#[trial]
+fn a_height_edge_is_grabbed_at_the_header_only() {
+    for (track, name) in [(V1, "V1"), (V2, "V2")] {
+        let mut panel = panel();
+        let row = panel.row(name);
+        let edge = panel.in_row(&format!("Drag to change the height of {name}"), row);
+        // before the clips start, so the press over the lane lands on no clip
+        let lane = Pos2::new(panel.at(track, CLIP_START_SECONDS / 2.0).x, edge.center().y);
+        panel.fixture.drag_at(lane, Vec2::new(0.0, -RESIZE_TRAVEL));
+        assert!(panel.heights().is_empty(), "a drag on {name}'s line over the lane resizes no row: {:?}", panel.heights());
+        panel.fixture.drag(&edge, Vec2::new(0.0, -RESIZE_TRAVEL));
+        assert_eq!(panel.heights().last().map(|(got, _)| *got), Some(track), "the same line in the header resizes {name}");
+    }
+}
+
 /// The distance a height edge is dragged in the resize trial.
 const RESIZE_TRAVEL: f32 = 10.0;
 
