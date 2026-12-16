@@ -4,6 +4,15 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
+### craft-timeline: a clip's content can keep the end of the name band
+
+- New `ui::ClipFace::keep_name_end`. A `ClipContent` painter calls it with the left edge of what it paints at the end
+  of a clip's name band, such as a badge, and the lane ends the clip's name a pad before it, cut with an ellipsis.
+  The lane paints the name after the content, so before this a long name was drawn over such a mark
+  (storytold/filmcraft#5021). A painter that does not call it keeps the name's room as before.
+- `ui::ClipFace` holds that value in a `Cell` for one paint pass, so it is no longer `Sync`. FilmCraft uses it only
+  on the paint thread.
+
 ### craft-ui-canvas: a raster display that samples without filtering
 
 - New `RasterDisplay::unfiltered`, off by default, so existing displays are unchanged. With it on, a source picture's

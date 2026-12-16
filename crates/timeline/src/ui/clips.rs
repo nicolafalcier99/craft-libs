@@ -4,6 +4,7 @@
 //! its `update`, and paints the lane in its `paint`. The row's value is the [`ClipEdit`] the lane's drags edit, so a
 //! drag is the row's one gesture.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
@@ -331,6 +332,20 @@ pub struct ClipFace {
     /// The picture's width at the zoom the view settled at before the ease that runs ([`TimeAxis::settled_scale`]): its
     /// width now while no zoom eases. [`eased_thumbnail_tiles`] lays tiles out at it.
     pub settled_width: f32,
+    /// Where the content keeps the end of the name band for itself ([`ClipFace::keep_name_end`]); infinite while it
+    /// keeps none.
+    name_end: Cell<f32>,
+}
+
+impl ClipFace {
+    /// Keeps the name band from `left` to its end for what the [`ClipContent`] paints there, such as a badge: the lane
+    /// paints the clip's name after the content, so it ends the name a pad before `left`, cut with an ellipsis, instead
+    /// of drawing it over that mark. Called from the content painter; the leftmost `left` of a pass holds.
+    pub fn keep_name_end(&self, left: f32) {
+        if left.is_finite() {
+            self.name_end.set(self.name_end.get().min(left));
+        }
+    }
 }
 
 type ClipContentFn<'a> = Rc<dyn Fn(&ContentPainterCx<'_>, &ClipFace, Rect, &ClipInfo<'_>) + 'a>;
@@ -1511,6 +1526,8 @@ impl<'a> ClipLane<'a> {
                 } else {
                     Rect::from_min_max(pos2(body.left() + look.pad, body.top() + look.pad), pos2(body.right() - look.pad, body.bottom()))
                 };
+                // The name ends a pad before what the content kept at the end of the name band.
+                let room = Rect::from_min_max(room.min, pos2(room.right().min(face.name_end.get() - look.pad), room.bottom()));
                 if room.width() > 0.0 {
                     let name_color = if self.output_off && self.fill == ClipFill::Caption {
                         cx.resolve(&Stateful::new(name_look.off.disabled))
@@ -1924,10 +1941,10 @@ impl Lane<'_> {
         if self.splits(whole.height()) {
             let name_band = top_band(whole);
             let picture = Rect::from_min_max(pos2(whole.left(), name_band.bottom()), whole.max);
-            ClipFace { fill, name_band, picture, settled_width: picture.width() * scale }
+            ClipFace { fill, name_band, picture, settled_width: picture.width() * scale, name_end: Cell::new(f32::INFINITY) }
         } else {
             let picture = whole.shrink(hairline);
-            ClipFace { fill, name_band: top_band(picture), picture, settled_width: picture.width() * scale }
+            ClipFace { fill, name_band: top_band(picture), picture, settled_width: picture.width() * scale, name_end: Cell::new(f32::INFINITY) }
         }
     }
 

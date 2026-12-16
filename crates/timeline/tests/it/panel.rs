@@ -98,6 +98,8 @@ struct Sequence {
     span_drops: bool,
     /// Where the panel's content painter records the faces it is handed.
     faces: Option<Faces>,
+    /// The x from which the panel's content painter keeps the end of every clip's name band, as a host's badge does.
+    kept_name_end: Option<f32>,
     /// Where the panel's transition painter records what it is handed; `None` leaves the panel's own boxes.
     places: Option<Places>,
     /// The host's own automation parts for switch columns (`Timeline::switch_parts`).
@@ -239,6 +241,7 @@ fn show(sequence: &RefCell<Sequence>, ui: &mut Ui) {
             .show(ui);
     }
     let (tool, no_modifier_trims, drops, faces) = (sequence.tool, sequence.no_modifier_trims, sequence.drops, sequence.faces.clone());
+    let kept_name_end = sequence.kept_name_end;
     let (switch_parts, places) = (sequence.switch_parts.clone(), sequence.places.clone());
     let (lead, span_drops, snap, snap_playhead) = (sequence.lead, sequence.span_drops, sequence.snap, sequence.snap_playhead);
     // Keyed as a host keys it, so each track row carries its track key.
@@ -249,8 +252,15 @@ fn show(sequence: &RefCell<Sequence>, ui: &mut Ui) {
         .tool(tool)
         .no_modifier_trims(no_modifier_trims)
         .switch_parts(switch_parts);
-    if let Some(faces) = faces {
-        timeline = timeline.content(move |_, face, _, clip| faces.borrow_mut().push((clip.id, face.clone())));
+    if faces.is_some() || kept_name_end.is_some() {
+        timeline = timeline.content(move |_, face, _, clip| {
+            if let Some(left) = kept_name_end {
+                face.keep_name_end(left);
+            }
+            if let Some(faces) = &faces {
+                faces.borrow_mut().push((clip.id, face.clone()));
+            }
+        });
     }
     if let Some(places) = places {
         timeline = timeline.transition_content(move |_, place, info| places.borrow_mut().push((*place, info.clone())));
@@ -342,6 +352,7 @@ fn panel_with(tracks: Vec<(TrackId, TrackKind, String)>, master: Option<f32>) ->
         drops: false,
         span_drops: false,
         faces: None,
+        kept_name_end: None,
         places: None,
         switch_parts: Vec::new(),
         rows: Vec::new(),
@@ -2473,6 +2484,26 @@ fn a_clips_name_sits_in_its_body_or_in_the_video_looks_top_band() {
     let video_inset = video.top() - row.top();
     assert!(video_inset < standard_inset - 2.0, "the video name stands higher in its clip: {video_inset} against {standard_inset}");
     assert!(video.center().y < row.top() + row.height() / 3.0, "in the clip's top band: {video:?} in {row:?}");
+}
+
+/// What a clip's content keeps at the end of the name band, such as a host's badge, the clip's name ends before, cut
+/// with an ellipsis: the lane paints the name after the content, so a name drawn whole would lie over it.
+#[trial]
+fn a_clips_name_ends_before_what_its_content_keeps_at_the_end_of_the_name_band() {
+    let mut panel = panel();
+    let name = |panel: &Panel| {
+        let row = panel.shown_row(V1).rect;
+        panel.fixture.texts().iter().find(|run| run.text == "Clip" && row.contains(run.rect.center())).cloned()
+    };
+    let whole = name(&panel).expect("V1's clip name is painted");
+    assert!(!whole.elided, "premise: the name fits its clip: {whole:?}");
+
+    // The content keeps the band from just inside the name's end.
+    let kept = whole.rect.right() - 1.0;
+    panel.set(|sequence| sequence.kept_name_end = Some(kept));
+    let cut = name(&panel).expect("the cut name is still painted");
+    assert!(cut.rect.right() <= kept + SLACK, "the name ends before what the content kept from {kept}: {cut:?}");
+    assert!(cut.elided, "the name is cut: {cut:?}");
 }
 
 /// A locked track's clips take no press: a click does not pick one. Under `LockedClips::Pickable` the click still
