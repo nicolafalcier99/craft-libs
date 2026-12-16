@@ -37,6 +37,8 @@ struct Model {
     no_line: bool,
     /// What the host says about how much time a key may cover before the keys hide; `None`: it says nothing.
     key_cover: Option<Option<f32>>,
+    /// The host's words for the clip line's level, when it gives them.
+    text: Option<String>,
 }
 
 impl Model {
@@ -102,6 +104,10 @@ impl TimelineModel for Model {
     fn clip_line(&self, clip: ClipId) -> Option<ValueLineInfo<'_>> {
         (clip == ALPHA && !self.on_track && !self.no_line).then(|| {
             let line = ValueLineInfo::new(&self.points, &self.keys, "timeline.clip.1.volume").name("Volume");
+            let line = match self.text.as_deref() {
+                Some(text) => line.text(text),
+                None => line,
+            };
             self.key_cover.map_or(line.clone(), |cover| line.keys_hide_past(cover))
         })
     }
@@ -130,6 +136,7 @@ fn panel() -> (Fixture, Rc<RefCell<Model>>, Rc<RefCell<Seen>>) {
         locked: false,
         no_line: false,
         key_cover: None,
+        text: None,
     };
     model.redraw();
     let model = Rc::new(RefCell::new(model));
@@ -453,10 +460,14 @@ fn a_pen_click_near_a_line_end_between_frames_adds_its_key_on_the_line() {
             model.keys.clear();
             model.points = vec![(first, LEVEL), (last, LEVEL)];
         }
-        fixture.settle();
+        // the zoom eases in: let it finish before the click is aimed
+        fixture.settle().advance(1.0).settle();
         seen.borrow_mut().edits.clear();
         let place = Place::of(&fixture);
-        let x = place.clip.left() + ((inside - seconds(CLIP_START)).seconds() * points_per_second) as f32;
+        // where the line is drawn, from its first point to its last
+        let line = fixture.by_label("Volume").expect("the clip's line is shown").rect;
+        let share = ((inside - first).seconds() / (last - first).seconds()) as f32;
+        let x = line.left() + share * line.width();
         fixture.click_at(pos2(x, place.line_y));
         match sets(&seen.borrow()).as_slice() {
             [ValueLineEdit::AddKey { at, .. }] => {
@@ -475,6 +486,48 @@ fn level(seen: &Seen) -> Option<f32> {
         | EditEvent::Commit { after: ValueLineEdit::Level { position, .. }, .. } => Some(position),
         _ => None,
     })
+}
+
+/// Regression: a flat line's node was its points' bounds, 0 tall, so a press aimed at its rect (an assistive press, a
+/// script) had no place to land. The node spans the band a press takes the line in: it has a height, and a press inside
+/// it, near its top or near its bottom, drags the level.
+#[trial]
+fn a_flat_value_line_has_bounds_as_tall_as_its_hit_band() {
+    let (mut fixture, _, seen) = panel();
+    let place = Place::of(&fixture);
+    let line = fixture.by_label("Volume").expect("the clip's line is shown").rect;
+    assert!(line.height() > 0.0, "the line's node has a height: {line:?}");
+    for y in [line.top() + 0.5, line.bottom() - 0.5] {
+        seen.borrow_mut().edits.clear();
+        let from = pos2(place.at(4.0).x, y);
+        fixture.drag_hold_at(from, vec2(0.0, -3.0));
+        fixture.release_at(from + vec2(0.0, -3.0));
+        assert!(committed(&seen.borrow()).is_some(), "a press at {from:?}, inside the line's node {line:?}, drags its level");
+    }
+}
+
+/// Regression: a line read its bare 0 to 1 position, so a Volume line at 0 dB read as "60%". The node reads the host's
+/// words for the level, follows them when they change, and a line that does not stand at one level reads no words.
+#[trial]
+fn a_value_line_reads_the_hosts_words_for_its_level() {
+    let (mut fixture, model, _) = panel();
+    let read = |fixture: &Fixture| {
+        let node = fixture.by_label("Volume").expect("the clip's line is shown").node;
+        fixture.tree().numeric_of(node).expect("the line has a numeric value")
+    };
+    for words in ["-6.0 dB", "-3.0 dB"] {
+        model.borrow_mut().text = Some(words.to_owned());
+        fixture.settle();
+        assert_eq!(read(&fixture).text.as_deref(), Some(words), "the line reads the host's words");
+    }
+    {
+        let mut model = model.borrow_mut();
+        model.keys[0].position = LEVEL / 2.0;
+        model.redraw();
+    }
+    fixture.settle();
+    let bent = read(&fixture);
+    assert!(bent.value.is_none() && bent.text.is_none(), "a line at no one level reads neither a position nor words: {bent:?}");
 }
 
 #[trial]

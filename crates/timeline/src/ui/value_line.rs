@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use craft_behavior::hit::LINE_REACH;
 use craft_behavior::{
     CursorIcon, EditEvent, GestureId, Granularity, HitLevel, HitPriority, HitShape, Intent, Mixed, PartKey, PartRef, PointerButton, PressCancel,
     PressPhase, PressStart, Sense,
@@ -427,13 +428,27 @@ impl<'a> ValueLine<'a> {
         if !self.shown(look) {
             return;
         }
-        if !self.screen_points(axis).is_empty() {
+        let points = self.screen_points(axis);
+        if !points.is_empty() {
             let node = access.node(self.line_part(), Role::SLIDER);
             node.name = Name::Text(self.name().to_owned());
+            // The node spans the band a press takes the line in, as far above and below it as the line's hit reaches: a
+            // flat line's points alone are 0 tall, and a press aimed at the node would find no place on it.
+            node.bounds(Rect::from_points(&points).expand2(vec2(0.0, LINE_REACH)));
             let mut values = self.info.points.iter().map(|(_, value)| *value);
             let first = values.next().filter(|value| value.is_finite());
             let level = first.filter(|first| values.all(|value| value == *first));
-            node.numeric = Some(level.map_or_else(|| Numeric::empty(0.0..=1.0), |value| Numeric::new(f64::from(value.clamp(0.0, 1.0)), 0.0..=1.0)));
+            node.numeric = Some(match level {
+                Some(value) => {
+                    let numeric = Numeric::new(f64::from(value.clamp(0.0, 1.0)), 0.0..=1.0);
+                    // the host's words for the level ("-6.0 dB"), read in place of the bare position
+                    match self.info.text {
+                        Some(text) => numeric.text(text),
+                        None => numeric,
+                    }
+                }
+                None => Numeric::empty(0.0..=1.0),
+            });
             node.full_key(self.info.key);
         }
         if !self.keys_fit(axis, look) {

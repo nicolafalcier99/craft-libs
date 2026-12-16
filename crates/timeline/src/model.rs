@@ -217,6 +217,9 @@ pub struct ValueLineInfo<'a> {
     pub keys: &'a [ValueKey],
     /// The line's accessible name.
     pub name: Option<&'a str>,
+    /// The line's level in the host's words ("-6.0 dB"), which assistive technology reads in place of its 0 to 1
+    /// position while the line stands at one level. `None` reads the position.
+    pub text: Option<&'a str>,
     /// The line's automation key.
     pub key: &'a str,
     /// The time one key's glyph may cover, in seconds: zoomed out past it the line shows without its keys. `None`
@@ -230,7 +233,7 @@ impl<'a> ValueLineInfo<'a> {
 
     /// A line through `points` with `keys`, automation key `key`.
     pub const fn new(points: &'a [(Tick, f32)], keys: &'a [ValueKey], key: &'a str) -> Self {
-        ValueLineInfo { points, keys, name: None, key, key_cover: Some(Self::KEY_COVER) }
+        ValueLineInfo { points, keys, name: None, text: None, key, key_cover: Some(Self::KEY_COVER) }
     }
 
     /// Zoomed out until one key's glyph covers more than `seconds` of time the line shows without its keys; `None`
@@ -243,6 +246,12 @@ impl<'a> ValueLineInfo<'a> {
     /// The line's accessible name.
     pub const fn name(mut self, name: &'a str) -> Self {
         self.name = Some(name);
+        self
+    }
+
+    /// The line's level in the host's words, read while the line stands at one level.
+    pub const fn text(mut self, text: &'a str) -> Self {
+        self.text = Some(text);
         self
     }
 }
