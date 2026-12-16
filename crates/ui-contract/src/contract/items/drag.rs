@@ -19,6 +19,7 @@ use crate::runtime::drag;
 use crate::runtime::egui::areas;
 use crate::runtime::env::Label;
 use crate::runtime::toggle_sweep::{self, Segment, Travel};
+use crate::style::scroll_bar_thickness;
 use craft_behavior::{
     Axis, CancelReason, ColumnKey, CopyKeys, DropOperation, EditEvent, Flow, GestureId, ItemLayout, Mixed, NavShape, Outline, PointerButton,
     PressPhase, ScrollPos,
@@ -789,6 +790,7 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
             else {
                 continue;
             };
+            let mark = self.in_sight(cx, place, mark);
             if !own {
                 self.edge_scroll(cx, layout, rect.height(), Self::logical(layout, rect, rtl, point).y);
             }
@@ -922,7 +924,8 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
                 };
                 let copy = rule.copy;
                 let ordinal = drag::next_ordinal(&cx.core.ctx, cx.core.id);
-                if let Some(landed) = cx.drop_target::<ListDrag<C::Key>, _>(&RowDrop { spot, copy }) {
+                let shown = spot.map(|spot| Spot { mark: self.in_sight(cx, (rect, offset, rtl), spot.mark), ..spot });
+                if let Some(landed) = cx.drop_target::<ListDrag<C::Key>, _>(&RowDrop { spot: shown, copy }) {
                     self.land(cx, &payload, landed, groups);
                 } else if let Some(spot) = spot
                     && drag::winning(&cx.core.ctx, cx.core.id, ordinal)
@@ -983,6 +986,18 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
         let before = ReorderMove::new(key.clone(), keys.clone(), from, false).in_group(held);
         let after = ReorderMove::new(key, keys, to, false).in_group(parent);
         self.events.push(CollectionEvent::Reorder(EditEvent::set(Mixed::Same(before), after, cx.core.label_arc(), None)));
+    }
+
+    /// `mark` cut to the rows in sight: inside the rows' rect and clear of the scroll bar while it shows. A row runs
+    /// on under the columns scrolled out of sight, and its outline would run on past the collection and over its bar.
+    fn in_sight(&self, cx: &Cx<'_, C>, (rect, _, rtl): (Rect, ScrollPos, bool), mark: DropMark) -> DropMark {
+        let view = self.on_screen_rect(self.clear_of_bar(rect, scroll_bar_thickness(&cx.core.env.shared_tokens()), rtl));
+        let clamp = |point: Pos2| view.clamp(point);
+        match mark {
+            DropMark::Line { from, to } => DropMark::Line { from: clamp(from), to: clamp(to) },
+            DropMark::Into(target) => DropMark::Into(target.intersect(view)),
+            DropMark::Region { area, line } => DropMark::Region { area: area.intersect(view), line: line.map(|line| line.map(clamp)) },
+        }
     }
 
     fn on_screen_rect(&self, rect: Rect) -> Rect {

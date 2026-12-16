@@ -190,3 +190,31 @@ fn a_drop_below_the_last_row_lands_at_the_end() {
     let places: Vec<DropAt<usize>> = target.drops::<ListDrag<usize>>().into_iter().map(|(at, _)| at).collect();
     assert_eq!(places, vec![DropAt::gap(Some(1), 2)]);
 }
+
+/// Over rows that scroll, the `Into` mark of the row under the pointer stays inside the rows and clear of the scroll
+/// bar along their end: the bar stays readable and takes its presses under a held drag.
+#[trial]
+fn the_into_mark_stays_clear_of_the_scroll_bar() {
+    const MANY: [&str; 30] = [
+        "r00", "r01", "r02", "r03", "r04", "r05", "r06", "r07", "r08", "r09", "r10", "r11", "r12", "r13", "r14", "r15", "r16", "r17", "r18", "r19",
+        "r20", "r21", "r22", "r23", "r24", "r25", "r26", "r27", "r28", "r29",
+    ];
+    let (few, many) = (Words::flat(&["a", "b"]), Words::flat(&MANY));
+    let (source, target) = (Run::default(), Run::default());
+    let region = Rect::from_min_size(Pos2::new(200.0, 10.0), SIZE);
+    let mut frames = Frames::new();
+    let mut show = |ui: &mut Ui| {
+        let from = List::new(SelectMode::Single).drag_payload(|drag: &ListDrag<usize>| Some(Photo(drag.grabbed)));
+        show(ui, from, "source", Pos2::new(10.0, 10.0), &few, &source);
+        let onto = DropKind::new(DropPlace::Onto, |_: &Photo, _: &DropAt<usize>| true);
+        show(ui, List::new(SelectMode::Single).takes_drop(onto), "target", region.min, &many, &target);
+    };
+    frames.idle(3, &mut show);
+    let row = target.row(1);
+    drag_to(&mut frames, source.row(0).center(), row.center(), &mut show);
+    let Some(DropMark::Into(mark)) = drag::mark(&frames.ctx) else { panic!("the row under the pointer is outlined") };
+    assert!(mark.contains(row.center()), "the mark is the row's: {mark:?} {row:?}");
+    assert!(region.contains_rect(mark), "inside the rows: {mark:?} in {region:?}");
+    assert!(mark.max.x <= region.max.x - 4.0, "clear of the scroll bar: {mark:?} in {region:?}");
+    release_at(&mut frames, row.center(), &mut show);
+}
