@@ -614,6 +614,7 @@ pub struct MediaBin<'a, K: TextureKey, M: ?Sized> {
     rename: Option<K>,
     root_label: Option<Label>,
     search_actions: Vec<(IconId, CommandRef)>,
+    back: Option<CommandRef>,
     open_how: Option<Box<dyn Fn(craft_keymap::Mods) -> OpenHow + 'a>>,
     payload: Option<DragPayload>,
     header_commands: Vec<CommandRef>,
@@ -653,6 +654,7 @@ where
             rename: None,
             root_label: None,
             search_actions: Vec::new(),
+            back: None,
             open_how: None,
             payload: None,
             header_commands: Vec::new(),
@@ -757,6 +759,12 @@ where
     /// the command.
     pub fn search_actions(mut self, actions: impl IntoIterator<Item = (IconId, CommandRef)>) -> Self {
         self.search_actions = actions.into_iter().collect();
+        self
+    }
+
+    /// A Back button before Up that runs `command`: a host shows one while it can return the bin to where it was.
+    pub fn back_command(mut self, command: CommandRef) -> Self {
+        self.back = Some(command);
         self
     }
 
@@ -912,6 +920,7 @@ where
             rename,
             root_label,
             search_actions,
+            back,
             open_how,
             payload,
             header_commands,
@@ -1000,6 +1009,11 @@ where
                 let header_bar = if tight { header_bar.pad_edges(PadEdges::Inline) } else { header_bar };
                 let _ = header_bar.show(ui, |ui, _| {
                     Row::new().fill_width().show(ui, |ui, _| {
+                        if let Some(command) = &back {
+                            let button = IconButton::command(IconId::new("chevron_left"), command.clone());
+                            let button = if let Some(key) = key(prefix.as_deref(), "back") { button.automation_key(key) } else { button };
+                            button.show(ui);
+                        }
                         // The suite's one glyph for going up to the parent folder, as the file browsers draw it.
                         let up = IconButton::new(IconId::new("arrow_up")).label(words.up.clone()).enabled(shown.is_some());
                         let up = if let Some(key) = key(prefix.as_deref(), "up") { up.automation_key(key) } else { up };
