@@ -225,6 +225,10 @@ pub struct ValueLineInfo<'a> {
     /// The time one key's glyph may cover, in seconds: zoomed out past it the line shows without its keys. `None`
     /// shows the keys at every zoom.
     pub key_cover: Option<f32>,
+    /// Shift held during a drag of one of the line's keys keeps the key to one axis, its time or its value, as the
+    /// pointer first goes further across or up and down. `false` leaves Shift to a host that gives it a meaning of its
+    /// own on this line (moving the level of several lines together): the key then moves both ways.
+    pub shift_locks_axis: bool,
 }
 
 impl<'a> ValueLineInfo<'a> {
@@ -233,7 +237,13 @@ impl<'a> ValueLineInfo<'a> {
 
     /// A line through `points` with `keys`, automation key `key`.
     pub const fn new(points: &'a [(Tick, f32)], keys: &'a [ValueKey], key: &'a str) -> Self {
-        ValueLineInfo { points, keys, name: None, text: None, key, key_cover: Some(Self::KEY_COVER) }
+        ValueLineInfo { points, keys, name: None, text: None, key, key_cover: Some(Self::KEY_COVER), shift_locks_axis: true }
+    }
+
+    /// Whether Shift keeps a dragged key to one axis (the default); `false` leaves Shift to the host on this line.
+    pub const fn shift_locks_axis(mut self, locks: bool) -> Self {
+        self.shift_locks_axis = locks;
+        self
     }
 
     /// Zoomed out until one key's glyph covers more than `seconds` of time the line shows without its keys; `None`

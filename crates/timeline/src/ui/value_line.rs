@@ -89,6 +89,9 @@ const KEY: PartKey = PartKey::new("valueLineKey");
 const KEYS_PER_LINE: u64 = 1 << 16;
 /// The points a level press moves up or down before it is a drag: less than the click distance, more than a resting hand.
 const LEVEL_SLOP: f32 = 2.0;
+/// The points a key drag with Shift held goes from its press before Shift picks the one axis the key moves on; until
+/// then the key stays where it was.
+const AXIS_SLOP: f32 = 4.0;
 
 /// The line ranks over the clip body (`Body, 2`) and under clip edges and keys, so an edge or a key at the same point
 /// wins the press.
@@ -169,6 +172,25 @@ struct LineDrag {
     press: PressStart,
     /// The drag was cancelled while its press is still down: the rest of that press does nothing.
     over: bool,
+    /// The one axis a key drag with Shift held moves its key on, once the pointer has shown which; `None` while Shift
+    /// is up, which frees the key again.
+    axis: Option<Axis>,
+}
+
+/// The one axis a key dragged with Shift held moves on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Axis {
+    /// In time: the key keeps its value.
+    Time,
+    /// In value: the key keeps its time.
+    Value,
+}
+
+impl Axis {
+    /// The axis the pointer went further along by `moved` since the press, once it has gone [`AXIS_SLOP`].
+    fn of(moved: Vec2) -> Option<Axis> {
+        (moved.x.abs().max(moved.y.abs()) >= AXIS_SLOP).then_some(if moved.x.abs() >= moved.y.abs() { Axis::Time } else { Axis::Value })
+    }
 }
 
 /// Ends the drag that runs in the lane when its line is none of `lines`, the ones the lane works in this pass: the
@@ -207,7 +229,20 @@ impl Default for LineDrag {
             now: rest,
             press: PressStart::new(Pos2::ZERO, PointerButton::Primary, 0.0, 1),
             over: false,
+            axis: None,
         }
+    }
+}
+
+/// Key move `now` held as [`ValueLine::shift_axis`] says (`held`): to its time or its value, or to where it was (`rest`).
+fn on_axis(now: ValueLineEdit, rest: &ValueLineEdit, held: Option<Option<Axis>>) -> ValueLineEdit {
+    match (now, rest, held) {
+        (ValueLineEdit::MoveKey { from, to, .. }, ValueLineEdit::MoveKey { position, .. }, Some(Some(Axis::Time))) => {
+            ValueLineEdit::MoveKey { from, to, position: *position }
+        }
+        (ValueLineEdit::MoveKey { from, position, .. }, _, Some(Some(Axis::Value))) => ValueLineEdit::MoveKey { from, to: from, position },
+        (ValueLineEdit::MoveKey { .. }, rest, Some(None)) => rest.clone(),
+        (now, _, _) => now,
     }
 }
 
@@ -249,6 +284,8 @@ fn key_index(owner: LineOwner, n: usize) -> u64 {
 /// - A click with no drag changes nothing, except a primary click on the line while `adding`, which adds a key.
 /// - The phases come from the host's press, one per pass; a second pass in a frame gets no new input, so it reports no
 ///   new press or release, and a drag reports an `Update` only when its edit changes: a resting drag reports nothing.
+/// - With Shift held a key drag moves the key in time only or in value only: the axis the pointer first goes further
+///   along from the press, kept until Shift comes up ([`ValueLineInfo::shift_locks_axis`] turns this off for a line).
 pub struct ValueLine<'a> {
     owner: LineOwner,
     info: ValueLineInfo<'a>,
@@ -506,12 +543,21 @@ impl<'a> ValueLine<'a> {
             if press.phase.start().is_none_or(|start| start.button != PointerButton::Primary) || press_is_over(cx, press.phase) {
                 continue;
             }
-            if let PressPhase::DragStart { start, .. } = press.phase {
+            if let PressPhase::DragStart { start, pos, .. } = press.phase {
                 let (lo, hi) = self.key_limits(&keys, n, self.rate(axis).frame_duration());
                 let grab = Grab::Key { n, from: key.at, offset: start.origin - self.key_center(axis, key), lo, hi };
                 let rest = ValueLineEdit::MoveKey { from: key.at, to: key.at, position: key.position };
                 events.edit = Some(self.begin(cx, start, grab, rest, label.clone()));
-            } else if let Some(edit) = self.follow(cx, press.phase, axis, |grab| matches!(grab, Grab::Key { n: held, .. } if held == n)) {
+                // the press's first move past the click distance may already show the axis Shift keeps the key to
+                if press.mods.shift
+                    && self.info.shift_locks_axis
+                    && let Some(slot) = cx.press_slot::<LineDrag>().as_mut()
+                {
+                    slot.axis = Axis::of(pos - start.origin);
+                }
+            } else if let Some(edit) =
+                self.follow(cx, press.phase, press.mods.shift, axis, |grab| matches!(grab, Grab::Key { n: held, .. } if held == n))
+            {
                 events.edit = Some(edit);
             }
         }
@@ -553,7 +599,7 @@ impl<'a> ValueLine<'a> {
                     // the level with Shift held does not take the clip out of the selection.
                     PressPhase::Release { start, click: true, .. } if !adding || level_held => {
                         events.passed = (!adding && !(level_held && press.mods.shift)).then_some((press.mods, start.origin));
-                        events.edit = self.follow(cx, press.phase, axis, |grab| matches!(grab, Grab::Level { .. }));
+                        events.edit = self.follow(cx, press.phase, press.mods.shift, axis, |grab| matches!(grab, Grab::Level { .. }));
                     }
                     PressPhase::Release { start, click: true, .. } => {
                         let at = self.added_at(axis, start.origin.x);
@@ -562,7 +608,7 @@ impl<'a> ValueLine<'a> {
                         events.edit = Some(EditEvent::set(Mixed::Same(before), ValueLineEdit::AddKey { at, position }, label, None));
                     }
                     phase => {
-                        if let Some(edit) = self.follow(cx, phase, axis, |grab| matches!(grab, Grab::Level { .. })) {
+                        if let Some(edit) = self.follow(cx, phase, press.mods.shift, axis, |grab| matches!(grab, Grab::Level { .. })) {
                             events.edit = Some(edit);
                         }
                     }
@@ -616,23 +662,30 @@ impl<'a> ValueLine<'a> {
         label: Arc<str>,
     ) -> EditEvent<ValueLineEdit> {
         let id = next_gesture_id(&cx.response.ctx);
-        *cx.press_slot::<LineDrag>() = Some(LineDrag { owner: self.owner, grab, id, rest: rest.clone(), now: rest.clone(), press, over: false });
+        *cx.press_slot::<LineDrag>() =
+            Some(LineDrag { owner: self.owner, grab, id, rest: rest.clone(), now: rest.clone(), press, over: false, axis: None });
         EditEvent::begin(id, Mixed::Same(rest), label, None)
     }
 
-    /// The drag this line holds, when `mine` says its grab is the pressed part's, through `phase`: the update of a
-    /// move, the commit of a release, the cancel of a cancel (Escape restores the edit the drag began from).
+    /// The drag this line holds, when `mine` says its grab is the pressed part's, through `phase` with Shift held or not
+    /// (`shift`): the update of a move, the commit of a release, the cancel of a cancel (Escape restores the edit the drag
+    /// began from).
     fn follow<C: Component>(
         &self,
         cx: &mut Cx<'_, C>,
         phase: PressPhase,
+        shift: bool,
         axis: &TimeAxis,
         mine: impl Fn(Grab) -> bool,
     ) -> Option<EditEvent<ValueLineEdit>> {
         let drag = cx.press_slot::<LineDrag>().clone().filter(|drag| !drag.over && drag.owner == self.owner && mine(drag.grab))?;
         match phase {
             PressPhase::Drag { pos, .. } | PressPhase::Held { pos, .. } | PressPhase::DragStart { pos, .. } => {
-                let now = self.edit_at(drag.grab, pos, axis);
+                let held = self.shift_axis(&drag, shift, pos);
+                if let Some(slot) = cx.press_slot::<LineDrag>().as_mut() {
+                    slot.axis = held.flatten();
+                }
+                let now = on_axis(self.edit_at(drag.grab, pos, axis), &drag.rest, held);
                 // A drag at rest proposes the edit it already reached: the host is told an edit only when it changes,
                 // so a still drag doesn't redraw the host (or ask for another pass) every frame.
                 if now == drag.now {
@@ -646,7 +699,7 @@ impl<'a> ValueLine<'a> {
             PressPhase::Release { pos, click, .. } => {
                 *cx.press_slot::<LineDrag>() = None;
                 // A level drag short enough to count as a click may have had no pass since it last moved.
-                let now = if click { self.edit_at(drag.grab, pos, axis) } else { drag.now };
+                let now = if click { on_axis(self.edit_at(drag.grab, pos, axis), &drag.rest, self.shift_axis(&drag, shift, pos)) } else { drag.now };
                 Some(EditEvent::commit(drag.id, Mixed::Same(drag.rest), now))
             }
             PressPhase::Cancel { reason, .. } => {
@@ -655,6 +708,14 @@ impl<'a> ValueLine<'a> {
             }
             _ => None,
         }
+    }
+
+    /// What Shift (`shift`) holds a drag to with the pointer at `pos`: `None` frees it (Shift up, a level drag, or a line
+    /// whose host keeps Shift for itself); `Some(None)` keeps its key where it was until the pointer shows an axis;
+    /// `Some(Some(axis))` that axis, the one the drag already picked if it has.
+    fn shift_axis(&self, drag: &LineDrag, shift: bool, pos: Pos2) -> Option<Option<Axis>> {
+        (shift && self.info.shift_locks_axis && matches!(drag.grab, Grab::Key { .. }))
+            .then(|| drag.axis.or_else(|| Axis::of(pos - drag.press.origin)))
     }
 
     /// The edit of a drag of `grab` with the pointer at `pos`.
