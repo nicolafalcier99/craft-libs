@@ -24,7 +24,7 @@ use egui::{CornerRadius, Pos2, Rect, Response, Vec2, pos2, vec2};
 
 use super::clips::context_menu;
 use super::{TimeAxis, time_axis};
-use crate::time::{TICKS_PER_SECOND, Tick, TimeRange};
+use crate::time::{FrameRate, TICKS_PER_SECOND, Tick, TimeRange};
 use crate::timecode::format_time;
 
 /// A keyframe's id, the app's.
@@ -207,8 +207,8 @@ struct Seen {
 ///   lane sweeps a marquee ([`MarqueeSelect`]: Shift adds, Cmd/Ctrl toggles, Alt subtracts). A lane on its own draws
 ///   the marquee and reports the selection it covers; a lane in a [`KeyGroup`] only reports the marquee
 ///   ([`KeyframeLaneOutput::marquee`]), which the group's owner resolves over all its lanes and draws.
-/// - Dragging a selected key moves every selected key by the same delta, snapped to frames and kept inside
-///   the group's bounds; with Shift it snaps to the group's playhead and the other keys within the
+/// - Dragging a selected key moves every selected key by the same delta, snapped to frames (or the group's
+///   [`grid`](KeyGroup::grid)) and kept inside the group's bounds; with Shift it snaps to the group's playhead and the other keys within the
 ///   snap reach. The delta is the lane's value: one gesture from press to release, Esc cancels. The lane draws the
 ///   selected keys moved by the delta, so the app applies the delta at the commit and keeps passing the keys as they
 ///   were.
@@ -282,12 +282,12 @@ impl<'a> KeyframeLane<'a> {
         sorted
     }
 
-    /// The delta of a drag that has reached screen `x`: on the frame grid and inside the bounds; with `snapping` on
-    /// the playhead or an unmoved key when one is near enough.
+    /// The delta of a drag that has reached screen `x`: on the frame grid (or the group's [`grid`](KeyGroup::grid)) and
+    /// inside the bounds; with `snapping` on the playhead or an unmoved key when one is near enough.
     fn delta_at(group: &KeyGroup<'_>, drag: &Drag, x: f32, snapping: bool, axis: &TimeAxis, reach: f32) -> (Tick, Option<Tick>) {
         let (low, high) = group.limits_of(&drag.group);
         let raw = Tick((f64::from(x - drag.press_x) * TICKS_PER_SECOND as f64 / axis.view.points_per_second).round() as i64);
-        let requested = axis.format.rate.snap_nearest(drag.anchor + raw) - drag.anchor;
+        let requested = group.grid.unwrap_or(axis.format.rate).snap_nearest(drag.anchor + raw) - drag.anchor;
         let mut delta = Tick(requested.0.clamp(low.0, high.0));
         let mut snapped_at = None;
         if snapping {
@@ -678,12 +678,21 @@ pub struct KeyGroup<'a> {
     playhead: Option<Tick>,
     lanes: Vec<(&'a [KeyframeMark], Option<TimeRange>)>,
     shown: Tick,
+    grid: Option<FrameRate>,
 }
 
 impl<'a> KeyGroup<'a> {
     /// A group over the keys selected in `selection`; Shift-drags snap to `playhead`.
     pub fn new(selection: &'a Selection<KeyframeId>, playhead: Tick) -> Self {
-        Self { selection, playhead: Some(playhead), lanes: Vec::new(), shown: Tick::ZERO }
+        Self { selection, playhead: Some(playhead), lanes: Vec::new(), shown: Tick::ZERO, grid: None }
+    }
+
+    /// The grid the group's dragged keys land on, in place of the axis's frames: the audio samples of keys a host edits
+    /// between frames. `None`, the default, keeps the frames. A keyboard nudge still moves the keys by one frame.
+    #[must_use]
+    pub fn grid(mut self, grid: Option<FrameRate>) -> Self {
+        self.grid = grid;
+        self
     }
 
     /// Adds one lane's keys and the range they may be dragged in; a disabled row is not added.

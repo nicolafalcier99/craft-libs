@@ -1071,7 +1071,8 @@ impl<'a> ClipLane<'a> {
         // with a tool that works lines, a line that is gone was taken by a lock or by the host: the document moved
         events.line = value_line::cancel_lost_drag(cx, lines.iter().map(|line| line.0), self.tool.works_lines());
         for (owner, info, band) in lines {
-            let line = ValueLine::new(owner, info, band).update(axis, &look.lines, self.tool == TimelineTool::Pen, cx);
+            // the keys land where the lane's clip drags do: on its grid while its audio is edited between frames
+            let line = ValueLine::new(owner, info, band).grid(self.grid).update(axis, &look.lines, self.tool == TimelineTool::Pen, cx);
             if events.line.is_none() {
                 events.line = line.edit.map(|edit| (owner, edit));
             }
