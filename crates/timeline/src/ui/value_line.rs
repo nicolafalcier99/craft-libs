@@ -526,11 +526,18 @@ impl<'a> ValueLine<'a> {
             if press.phase.start().is_none_or(|start| start.button != PointerButton::Primary) || press_is_over(cx, press.phase) {
                 continue;
             }
-            if let PressPhase::DragStart { start, .. } = press.phase {
+            if let PressPhase::DragStart { start, pos, .. } = press.phase {
                 let (lo, hi) = self.key_limits(&keys, n, axis.frame());
                 let grab = Grab::Key { n, from: key.at, offset: start.origin - self.key_center(axis, key), lo, hi };
                 let rest = ValueLineEdit::MoveKey { from: key.at, to: key.at, position: key.position };
                 events.edit = Some(self.begin(cx, start, grab, rest, label.clone()));
+                // the press's first move past the click distance may already show the axis Shift keeps the key to
+                if press.mods.shift
+                    && self.info.shift_locks_axis
+                    && let Some(slot) = cx.press_slot::<LineDrag>().as_mut()
+                {
+                    slot.axis = Axis::of(pos - start.origin);
+                }
             } else if let Some(edit) =
                 self.follow(cx, press.phase, press.mods.shift, axis, |grab| matches!(grab, Grab::Key { n: held, .. } if held == n))
             {
