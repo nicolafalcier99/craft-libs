@@ -39,6 +39,8 @@ struct Model {
     key_cover: Option<Option<f32>>,
     /// The host's words for the clip line's level, when it gives them.
     text: Option<String>,
+    /// The host gives Shift on the clip line's keys a meaning of its own.
+    shift_taken: bool,
 }
 
 impl Model {
@@ -108,6 +110,7 @@ impl TimelineModel for Model {
                 Some(text) => line.text(text),
                 None => line,
             };
+            let line = line.shift_locks_axis(!self.shift_taken);
             self.key_cover.map_or(line.clone(), |cover| line.keys_hide_past(cover))
         })
     }
@@ -137,6 +140,7 @@ fn panel() -> (Fixture, Rc<RefCell<Model>>, Rc<RefCell<Seen>>) {
         no_line: false,
         key_cover: None,
         text: None,
+        shift_taken: false,
     };
     model.redraw();
     let model = Rc::new(RefCell::new(model));
@@ -436,6 +440,78 @@ fn value_line_drags_levels_keys_and_ranks_between_body_and_edges() {
         "Delete removes the focused key: {deleted:?}"
     );
     assert!(model.borrow().keys.iter().all(|key| key.at != seconds(5.0)), "the host removed it");
+}
+
+/// The key move a drag of the key at 3 s by `by` commits with `held` down the whole way.
+fn key_drag(fixture: &mut Fixture, seen: &Rc<RefCell<Seen>>, held: Modifiers, by: egui::Vec2) -> (Tick, Tick, f32) {
+    seen.borrow_mut().edits.clear();
+    let from = Place::of(fixture).at(3.0);
+    fixture.hold(held);
+    fixture.drag_hold_at(from, by);
+    fixture.release_at(from + by);
+    fixture.hold(Modifiers::NONE);
+    fixture.settle();
+    match committed(&seen.borrow()) {
+        Some(ValueLineEdit::MoveKey { from, to, position, .. }) => (from, to, position),
+        other => panic!("a drag on a key by {by:?} with {held:?} commits a key move: {other:?}"),
+    }
+}
+
+/// With Shift held a key drag moves the key in time only or in value only, whichever way the pointer went further from
+/// the press, so it can be placed precisely; without Shift a diagonal drag moves it both ways.
+#[trial]
+fn a_shift_key_drag_moves_the_key_in_time_or_in_value_only() {
+    let (mut fixture, _, seen) = panel();
+    let (from, to, position) = key_drag(&mut fixture, &seen, Modifiers::NONE, vec2(30.0, -12.0));
+    assert!(to > from && position > LEVEL, "premise: a diagonal drag moves the key in time and value: {to:?} {position}");
+
+    let (from, to, position) = key_drag(&mut fixture, &seen, Modifiers::SHIFT, vec2(30.0, -12.0));
+    assert!(to > from, "mostly across: the key moves in time: {to:?}");
+    assert_eq!(position, LEVEL, "mostly across: the key keeps its value");
+
+    let (from, to, position) = key_drag(&mut fixture, &seen, Modifiers::SHIFT, vec2(12.0, -30.0));
+    assert_eq!(to, from, "mostly up: the key keeps its time");
+    assert!(position > LEVEL, "mostly up: the key moves in value: {position}");
+}
+
+/// The axis Shift picks holds for the rest of the drag, though the pointer then goes further the other way; letting go
+/// of Shift frees the key to move both ways again.
+#[trial]
+fn a_shift_key_drag_keeps_its_axis_until_shift_is_let_go() {
+    let (mut fixture, _, seen) = panel();
+    let from = Place::of(&fixture).at(3.0);
+    for (let_go, both) in [(false, false), (true, true)] {
+        seen.borrow_mut().edits.clear();
+        fixture.hold(Modifiers::SHIFT);
+        fixture.drag_hold_at(from, vec2(30.0, -2.0));
+        if let_go {
+            fixture.hold(Modifiers::NONE);
+        }
+        let end = from + vec2(30.0, -40.0);
+        fixture.frame(vec![pointer::moved(end)]);
+        fixture.frame(Vec::new());
+        fixture.release_at(end);
+        fixture.hold(Modifiers::NONE);
+        fixture.settle();
+        match committed(&seen.borrow()) {
+            Some(ValueLineEdit::MoveKey { from, to, position, .. }) => {
+                assert!(to > from, "Shift let go {let_go}: the key moved in time: {to:?}");
+                assert_eq!(position > LEVEL, both, "Shift let go {let_go}: the key moved in value: {position}");
+            }
+            other => panic!("the drag commits a key move: {other:?}"),
+        }
+    }
+}
+
+/// A host that gives Shift on a line's keys a meaning of its own turns the axis lock off for that line: a Shift drag
+/// moves the key both ways, as the host's own handling expects.
+#[trial]
+fn a_host_can_keep_shift_on_a_lines_keys_for_itself() {
+    let (mut fixture, model, seen) = panel();
+    model.borrow_mut().shift_taken = true;
+    fixture.settle();
+    let (from, to, position) = key_drag(&mut fixture, &seen, Modifiers::SHIFT, vec2(30.0, -12.0));
+    assert!(to > from && position > LEVEL, "the key moved both ways: {to:?} {position}");
 }
 
 /// Regression: an audio clip edited on samples starts or ends between two frames, and a Pen click on its line within
