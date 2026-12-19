@@ -1186,7 +1186,8 @@ impl<'a> ClipLane<'a> {
             return;
         }
         for (owner, info, band) in self.value_lines(geometry) {
-            let line = ValueLine::new(owner, info, band).update(axis, &look.lines, self.tool == TimelineTool::Pen, cx);
+            // the keys land where the lane's clip drags do: on its grid while its audio is edited between frames
+            let line = ValueLine::new(owner, info, band).grid(self.grid).update(axis, &look.lines, self.tool == TimelineTool::Pen, cx);
             if events.line.is_none() {
                 events.line = line.edit.map(|edit| (owner, edit));
             }

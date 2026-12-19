@@ -19,7 +19,7 @@ use super::clips::{LineOwner, context_menu};
 use super::keyframes::{KeyframeInterpolation, keyframe_icon};
 use super::view::TimeAxis;
 use crate::model::{ClipId, TrackId, ValueKey, ValueLineInfo};
-use crate::time::Tick;
+use crate::time::{FrameRate, Tick};
 use crate::timecode::append_time;
 
 /// What a drag of a value line or its keys reports.
@@ -256,8 +256,8 @@ fn tiny_volume_paths_keep_endpoints_and_turns() {
     assert_eq!(alternating, original);
 }
 
-/// One value line: a click with `adding` adds a frame-snapped key, a line drag moves the level, a key drag moves it in
-/// time and value, Delete removes the focused key and Escape cancels.
+/// One value line: a click with `adding` adds a key snapped to the frames (or to the lane's [`grid`](Self::grid)), a line
+/// drag moves the level, a key drag moves it in time and value, Delete removes the focused key and Escape cancels.
 ///
 /// - The line ranks `Body, 3`: over the clip body, under the clip edges (`Edge`) and the keys (`Handle, 0`).
 /// - A secondary click on the line is not the line's: the line takes no context click, so it reaches the clip under
@@ -271,6 +271,7 @@ pub struct ValueLine<'a> {
     owner: LineOwner,
     info: ValueLineInfo<'a>,
     band: Rect,
+    grid: Option<FrameRate>,
 }
 
 impl<'a> ValueLine<'a> {
@@ -280,7 +281,23 @@ impl<'a> ValueLine<'a> {
     // The signature carries no lane rect, so `band` must be lane-wide for the times to land; a clip's band is the
     // lane's width over the clip's line height.
     pub fn new(owner: LineOwner, info: ValueLineInfo<'a>, band: Rect) -> Self {
-        ValueLine { owner, info, band }
+        ValueLine { owner, info, band, grid: None }
+    }
+
+    /// The grid the line's keys land on when they are added or dragged, in place of the axis's frames: the lane's
+    /// [`TimelineModel::edit_grid`], an audio track's samples while its audio is edited between frames. `None`, the
+    /// default, keeps the frames.
+    ///
+    /// [`TimelineModel::edit_grid`]: crate::TimelineModel::edit_grid
+    #[must_use]
+    pub fn grid(mut self, grid: Option<FrameRate>) -> Self {
+        self.grid = grid;
+        self
+    }
+
+    /// The rate the keys land on: the [`grid`](Self::grid), else the axis's frames.
+    fn rate(&self, axis: &TimeAxis) -> FrameRate {
+        self.grid.unwrap_or(axis.format.rate)
     }
 
     /// The keys in time order.
@@ -499,7 +516,7 @@ impl<'a> ValueLine<'a> {
                 continue;
             }
             if let PressPhase::DragStart { start, .. } = press.phase {
-                let (lo, hi) = self.key_limits(&keys, n, axis.frame());
+                let (lo, hi) = self.key_limits(&keys, n, self.rate(axis).frame_duration());
                 let grab = Grab::Key { n, from: key.at, offset: start.origin - self.key_center(axis, key), lo, hi };
                 let rest = ValueLineEdit::MoveKey { from: key.at, to: key.at, position: key.position };
                 events.edit = Some(self.begin(cx, grab, rest, label()));
@@ -511,7 +528,7 @@ impl<'a> ValueLine<'a> {
             && let PressPhase::Release { start, click: true, .. } = press.phase
             && start.button == PointerButton::Primary
         {
-            let at = axis.format.rate.snap_nearest(axis.tick_at(start.origin.x, self.band.left()));
+            let at = self.rate(axis).snap_nearest(axis.tick_at(start.origin.x, self.band.left()));
             // A click near a key can snap to its frame. DeleteKey is only a valid inverse if this edit creates a new key.
             if keys.binary_search_by_key(&at, |key| key.at).is_err() {
                 let position = self.position_of(start.origin.y);
@@ -534,7 +551,7 @@ impl<'a> ValueLine<'a> {
                 }
                 PressPhase::Release { start, click: true, .. } if !add_key => events.passed = Some((press.mods, start.origin)),
                 PressPhase::Release { start, click: true, .. } => {
-                    let at = axis.format.rate.snap_nearest(axis.tick_at(start.origin.x, self.band.left()));
+                    let at = self.rate(axis).snap_nearest(axis.tick_at(start.origin.x, self.band.left()));
                     // At high zoom a click outside the handle can still snap to its frame.
                     // DeleteKey is only a valid inverse if this edit creates a new key.
                     if keys.binary_search_by_key(&at, |key| key.at).is_ok() {
@@ -554,8 +571,9 @@ impl<'a> ValueLine<'a> {
         events
     }
 
-    /// The times key `n` may move to: a frame after the key before it and a frame before the key after it, so it never
-    /// reaches or passes a neighbour; the line's ends where a side has no key.
+    /// The times key `n` may move to: a step (`frame`, a frame or a step of the [`grid`](Self::grid)) after the key before
+    /// it and a step before the key after it, so it never reaches or passes a neighbour; the line's ends where a side has
+    /// no key.
     fn key_limits(&self, keys: &[ValueKey], n: usize, frame: Tick) -> (Option<Tick>, Option<Tick>) {
         let lo = match n.checked_sub(1).and_then(|before| keys.get(before)) {
             Some(before) => Some(before.at + frame),
@@ -619,7 +637,7 @@ impl<'a> ValueLine<'a> {
             }
             Grab::Key { from, offset, lo, hi, .. } => {
                 let at = pos - offset;
-                let wanted = axis.format.rate.snap_nearest(axis.tick_at(at.x, self.band.left()));
+                let wanted = self.rate(axis).snap_nearest(axis.tick_at(at.x, self.band.left()));
                 let to = match (lo, hi) {
                     (Some(lo), Some(hi)) if lo > hi => from,
                     (lo, hi) => wanted.max(lo.unwrap_or(wanted)).min(hi.unwrap_or(wanted)),

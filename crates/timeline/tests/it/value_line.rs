@@ -36,6 +36,8 @@ struct Model {
     over: Option<(f64, f64)>,
     /// A third clip, without a line, listed after the second, over this time.
     next: Option<(f64, f64)>,
+    /// The grid A1's drags land on in place of the frames ([`TimelineModel::edit_grid`]): its audio samples.
+    grid: Option<FrameRate>,
 }
 
 impl Model {
@@ -108,6 +110,10 @@ impl TimelineModel for Model {
     fn track_line(&self, track: TrackId) -> Option<ValueLineInfo<'_>> {
         (track == A1 && self.on_track).then(|| ValueLineInfo::new(&self.points, &self.keys, "timeline.track.1.volume").name("Track volume"))
     }
+
+    fn edit_grid(&self, track: TrackId) -> Option<FrameRate> {
+        self.grid.filter(|_| track == A1)
+    }
 }
 
 #[derive(Default)]
@@ -132,6 +138,7 @@ fn panel_at(view: TimeView) -> (Fixture, Rc<RefCell<Model>>, Rc<RefCell<Seen>>) 
         height: None,
         over: None,
         next: None,
+        grid: None,
     };
     model.redraw();
     let model = Rc::new(RefCell::new(model));
@@ -571,4 +578,59 @@ fn a_pen_click_beside_a_track_key_does_not_add_a_second_key_on_the_same_frame() 
     let edits = sets(&seen.borrow());
     assert!(matches!(edits.as_slice(), [ValueLineEdit::AddKey { at, .. }] if *at == seconds(7.0) + FrameRate::FPS_24.tick_of(1)), "{edits:?}");
     assert_eq!(model.borrow().keys.len(), 4);
+}
+
+/// Edit Audio Between Frames: a track whose drags land on its audio samples ([`TimelineModel::edit_grid`]) gives its
+/// value lines the same grid. A key dragged on a clip's line, a key the Pen adds on it and a key the Pen adds in the
+/// track's own line all land on a sample between two frames, where the pointer is, not on the nearest frame.
+#[trial]
+fn on_a_track_edited_on_samples_keys_land_between_frames() {
+    let frames = FrameRate::FPS_24;
+    let samples = FrameRate::new(48_000, 1);
+    let on_grids = |t: Tick| (frames.snap_nearest(t) == t, samples.snap_nearest(t) == t);
+    let (mut fixture, model, seen) = panel();
+    model.borrow_mut().grid = Some(samples);
+    fixture.settle();
+    let place = Place::of(&fixture);
+    let points = |frames: f64| (frames / 24.0 * POINTS_PER_SECOND) as f32;
+
+    // The key at 3 s, dragged twenty frames and two fifths to the right.
+    let key = seconds(3.0);
+    seen.borrow_mut().edits.clear();
+    fixture.drag_at(place.at(3.0), vec2(points(20.4), 0.0));
+    match committed(&seen.borrow()) {
+        Some(ValueLineEdit::MoveKey { from, to, .. }) => {
+            assert_eq!(from, key, "the press moved the key");
+            assert!(to > key + frames.tick_of(19) && to < key + frames.tick_of(22), "the key went where the pointer did: {to:?}");
+            assert_eq!(on_grids(to), (false, true), "the key landed on a sample between two frames: {to:?}");
+        }
+        other => panic!("a drag on a key commits a key move: {other:?}"),
+    }
+
+    // The Pen on the clip's line, between the keys.
+    seen.borrow_mut().tool = TimelineTool::Pen;
+    fixture.settle();
+    seen.borrow_mut().edits.clear();
+    let wanted = 4.3;
+    fixture.click_at(place.at(wanted));
+    match sets(&seen.borrow()).as_slice() {
+        [ValueLineEdit::AddKey { at, .. }] => {
+            assert!((at.seconds() - wanted).abs() < 0.05, "the key is where the click was: {at:?}, {wanted} s");
+            assert_eq!(on_grids(*at), (false, true), "the Pen's key is on a sample between two frames: {at:?}");
+        }
+        other => panic!("the Pen's click adds one key: {other:?}"),
+    }
+
+    // The Pen in the track's own line, away from the key the host just added there.
+    model.borrow_mut().on_track = true;
+    fixture.settle();
+    seen.borrow_mut().edits.clear();
+    let line = fixture.by_label("Track volume").expect("the track's line is shown").rect.center().y;
+    fixture.click_at(pos2(place.at(3.7).x, line));
+    match sets(&seen.borrow()).as_slice() {
+        [ValueLineEdit::AddKey { at, .. }] => {
+            assert_eq!(on_grids(*at), (false, true), "the track's key is on a sample between two frames: {at:?}");
+        }
+        other => panic!("the Pen's click in the track's line adds one key: {other:?}"),
+    }
 }

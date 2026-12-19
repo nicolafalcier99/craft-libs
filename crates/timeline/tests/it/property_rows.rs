@@ -51,6 +51,8 @@ struct Seen {
     rows: Vec<SeenRow>,
     /// Each output's open context menu key; a key's menu hangs from its opener while it is reported.
     opener: Vec<Option<u64>>,
+    /// The grid the rows' key drags land on in place of the frames.
+    grid: Option<FrameRate>,
 }
 
 impl Seen {
@@ -64,6 +66,7 @@ impl Seen {
             events: Vec::new(),
             rows: Vec::new(),
             opener: Vec::new(),
+            grid: None,
         }
     }
 
@@ -119,8 +122,10 @@ fn rows_with(specs: Vec<Spec>, selected: &[u64], detail_height: f32, off: Rc<std
             })
             .collect();
         let selection = seen.selection.clone();
+        let grid = seen.grid;
         let out = PropertyRows::new("Rows", &rows, &selection, Bind::bound(&mut seen.key_drag), Bind::bound(&mut *view), format(), seconds(10.0))
             .list_width(LIST_WIDTH)
+            .grid(grid)
             .show(ui, |ui, _, cell| {
                 if matches!(cell, Cell::DetailList) {
                     ui.allocate_space(vec2(10.0, detail_height));
@@ -244,6 +249,34 @@ fn a_group_drag_moves_every_row_snaps_to_another_rows_key_and_not_beyond_the_cla
     let clamped = committed(&seen_clamped);
     assert!(clamped <= seconds(1.0), "a snap to 5 s would need 3 s: the range holds the delta to one: {clamped:?}");
     drop((fixture, fixture_snap, fixture_far, fixture_clamped));
+}
+
+/// Edit Audio Between Frames: rows whose keys the host edits on audio samples give the rows that grid. A drag of
+/// their keys moves them by a delta that lands the grabbed key on a sample between two frames, where the pointer
+/// went, not on the nearest frame. Without the grid the same drag lands on a frame.
+#[trial]
+fn a_drag_on_rows_with_a_sample_grid_lands_the_key_between_frames() {
+    let frames = FrameRate::FPS_24;
+    let samples = FrameRate::new(48_000, 1);
+    let on_grids = |t: Tick| (frames.snap_nearest(t) == t, samples.snap_nearest(t) == t);
+    // Forty frames and two fifths, in points.
+    let by = (frames.tick_of(1).seconds() * 40.4 * POINTS_PER_SECOND) as f32;
+    for grid in [None, Some(samples)] {
+        let (mut fixture, seen) = rows_in(vec![spec(1, "Volume", &[(11, 2.0)])], &[11], 0.0);
+        {
+            let mut seen = seen.borrow_mut();
+            seen.grid = grid;
+        }
+        fixture.settle();
+        let from = seen.borrow().key_at(1, 2.0);
+        fixture.drag_at(from, vec2(by, 0.0));
+        let landed = seconds(2.0) + committed(&seen);
+        assert!(landed > seconds(2.0), "the drag moved the key: {landed:?}");
+        match grid {
+            None => assert!(on_grids(landed).0, "without a grid the key lands on a frame: {landed:?}"),
+            Some(_) => assert_eq!(on_grids(landed), (false, true), "on samples the key lands between two frames: {landed:?}"),
+        }
+    }
 }
 
 /// Escape in the middle of a drag cancels it: the proposed delta goes back to zero and the next drag runs.
