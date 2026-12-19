@@ -26,7 +26,7 @@ use egui::{CornerRadius, Rect, Response, Ui, Vec2, pos2, vec2};
 use super::keyframes::{KeyGroup, KeyframeId, KeyframeLane, KeyframeLaneOutput, KeyframeMark, KeyframeWords};
 use super::stack::set_event;
 use super::view::{Overlay, TimelineView};
-use crate::time::{Tick, TimeRange, TimeView};
+use crate::time::{FrameRate, Tick, TimeRange, TimeView};
 use crate::timecode::TimeFormat;
 
 /// The list column: the twirls, names and value cells of the rows. Resizable and frozen.
@@ -270,6 +270,7 @@ pub struct PropertyRows<'a> {
     playhead: Tick,
     list_width: f32,
     divider_key: Option<&'static str>,
+    grid: Option<FrameRate>,
 }
 
 impl<'a> PropertyRows<'a> {
@@ -284,7 +285,27 @@ impl<'a> PropertyRows<'a> {
         format: TimeFormat,
         end: Tick,
     ) -> Self {
-        Self { label: label.into(), rows, selection, key_drag, view, format, end, playhead: Tick::ZERO, list_width: 260.0, divider_key: None }
+        Self {
+            label: label.into(),
+            rows,
+            selection,
+            key_drag,
+            view,
+            format,
+            end,
+            playhead: Tick::ZERO,
+            list_width: 260.0,
+            divider_key: None,
+            grid: None,
+        }
+    }
+
+    /// The grid the rows' key drags land on, in place of the frames of `format`: the audio samples of keys the host edits
+    /// between frames ([`KeyGroup::grid`]). `None`, the default, keeps the frames.
+    #[must_use]
+    pub fn grid(mut self, grid: Option<FrameRate>) -> Self {
+        self.grid = grid;
+        self
     }
 
     /// The playhead time, for the navigators.
@@ -317,7 +338,7 @@ impl<'a> PropertyRows<'a> {
     /// glyph places; a row scrolled out of view has no glyph, while its keys still count for the group's clamp and
     /// snap.
     pub fn show(self, ui: &mut Ui, mut cell: impl FnMut(&mut Ui, RowKey, Cell)) -> PropertyRowsOutput {
-        let PropertyRows { label, rows, selection, mut key_drag, view, format, end, playhead, list_width, divider_key } = self;
+        let PropertyRows { label, rows, selection, mut key_drag, view, format, end, playhead, list_width, divider_key, grid } = self;
         let env = Env::of(ui);
         let sizes = RowSizes::of(&env.tokens);
         let sizes = sizes.column(sizes.value_column(list_width));
@@ -363,7 +384,7 @@ impl<'a> PropertyRows<'a> {
         for row in rows.iter().filter(|row| row.enabled && matches!(row.kind, RowKind::Property { .. })) {
             group.lane(row.keys, row.bounds);
         }
-        let group = group.shown(dragged);
+        let group = group.shown(dragged).grid(grid);
 
         let overlay = Overlay::keyed(None);
         // The lanes stand on the view's lane surface down to the foot and show the host's view of the clip: no zoom

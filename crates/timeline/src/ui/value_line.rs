@@ -19,7 +19,7 @@ use super::clips::{LineOwner, context_menu};
 use super::keyframes::{KeyframeInterpolation, keyframe_icon};
 use super::view::TimeAxis;
 use crate::model::{ClipId, TrackId, ValueKey, ValueLineInfo};
-use crate::time::Tick;
+use crate::time::{FrameRate, Tick};
 use crate::timecode::format_time;
 
 /// What a drag of a value line or its keys reports.
@@ -238,8 +238,8 @@ fn key_index(owner: LineOwner, n: usize) -> u64 {
     owner_index(owner).wrapping_mul(KEYS_PER_LINE).wrapping_add(n as u64)
 }
 
-/// One value line: a click with `adding` adds a frame-snapped key, a line drag moves the level, a key drag moves it in
-/// time and value, Delete removes the focused key and Escape cancels.
+/// One value line: a click with `adding` adds a key snapped to the frames (or to the lane's [`grid`](Self::grid)), a line
+/// drag moves the level, a key drag moves it in time and value, Delete removes the focused key and Escape cancels.
 ///
 /// - The line ranks `Body, 3`: over the clip body, under the clip edges (`Edge`) and the keys (`Handle, 0`).
 /// - A secondary click on the line is not the line's: the line takes no context click, so it reaches the clip under
@@ -253,6 +253,7 @@ pub struct ValueLine<'a> {
     owner: LineOwner,
     info: ValueLineInfo<'a>,
     band: Rect,
+    grid: Option<FrameRate>,
 }
 
 impl<'a> ValueLine<'a> {
@@ -262,7 +263,23 @@ impl<'a> ValueLine<'a> {
     // The signature carries no lane rect, so `band` must be lane-wide for the times to land; a clip's band is the
     // lane's width over the clip's line height.
     pub fn new(owner: LineOwner, info: ValueLineInfo<'a>, band: Rect) -> Self {
-        ValueLine { owner, info, band }
+        ValueLine { owner, info, band, grid: None }
+    }
+
+    /// The grid the line's keys land on when they are added or dragged, in place of the axis's frames: the lane's
+    /// [`TimelineModel::edit_grid`], an audio track's samples while its audio is edited between frames. `None`, the
+    /// default, keeps the frames.
+    ///
+    /// [`TimelineModel::edit_grid`]: crate::TimelineModel::edit_grid
+    #[must_use]
+    pub fn grid(mut self, grid: Option<FrameRate>) -> Self {
+        self.grid = grid;
+        self
+    }
+
+    /// The rate the keys land on: the [`grid`](Self::grid), else the axis's frames.
+    fn rate(&self, axis: &TimeAxis) -> FrameRate {
+        self.grid.unwrap_or(axis.format.rate)
     }
 
     /// The keys in time order.
@@ -490,7 +507,7 @@ impl<'a> ValueLine<'a> {
                 continue;
             }
             if let PressPhase::DragStart { start, .. } = press.phase {
-                let (lo, hi) = self.key_limits(&keys, n, axis.frame());
+                let (lo, hi) = self.key_limits(&keys, n, self.rate(axis).frame_duration());
                 let grab = Grab::Key { n, from: key.at, offset: start.origin - self.key_center(axis, key), lo, hi };
                 let rest = ValueLineEdit::MoveKey { from: key.at, to: key.at, position: key.position };
                 events.edit = Some(self.begin(cx, start, grab, rest, label.clone()));
@@ -502,7 +519,7 @@ impl<'a> ValueLine<'a> {
             && let PressPhase::Release { start, click: true, .. } = press.phase
             && start.button == PointerButton::Primary
         {
-            let at = axis.format.rate.snap_nearest(axis.tick_at(start.origin.x, self.band.left()));
+            let at = self.rate(axis).snap_nearest(axis.tick_at(start.origin.x, self.band.left()));
             let position = self.position_of(start.origin.y);
             events.edit =
                 Some(EditEvent::set(Mixed::Same(ValueLineEdit::DeleteKey { at }), ValueLineEdit::AddKey { at, position }, label.clone(), None));
@@ -555,12 +572,12 @@ impl<'a> ValueLine<'a> {
         events
     }
 
-    /// The time a click on the line at `x` adds a key at: the nearest frame, kept on the line. A line end between two
-    /// frames (an audio clip edited on samples) would round a click within half a frame of it to the frame outside the
-    /// line, where the host does not draw the key: the key goes to the first or last frame inside the line instead, and
-    /// to the line's start where no frame lies inside it.
+    /// The time a click on the line at `x` adds a key at: the nearest frame (or step of the [`grid`](Self::grid)), kept
+    /// on the line. A line end between two frames (an audio clip edited on samples) would round a click within half a
+    /// frame of it to the frame outside the line, where the host does not draw the key: the key goes to the first or last
+    /// frame inside the line instead, and to the line's start where no frame lies inside it.
     fn added_at(&self, axis: &TimeAxis, x: f32) -> Tick {
-        let rate = axis.format.rate;
+        let rate = self.rate(axis);
         let at = rate.snap_nearest(axis.tick_at(x, self.band.left()));
         let (Some(&(first, _)), Some(&(last, _))) = (self.info.points.first(), self.info.points.last()) else { return at };
         let lo = match rate.snap(first) {
@@ -574,8 +591,9 @@ impl<'a> ValueLine<'a> {
         at.max(lo).min(hi)
     }
 
-    /// The times key `n` may move to: a frame after the key before it and a frame before the key after it, so it never
-    /// reaches or passes a neighbour; the line's ends where a side has no key.
+    /// The times key `n` may move to: a step (`frame`, a frame or a step of the [`grid`](Self::grid)) after the key before
+    /// it and a step before the key after it, so it never reaches or passes a neighbour; the line's ends where a side has
+    /// no key.
     fn key_limits(&self, keys: &[ValueKey], n: usize, frame: Tick) -> (Option<Tick>, Option<Tick>) {
         let lo = match n.checked_sub(1).and_then(|before| keys.get(before)) {
             Some(before) => Some(before.at + frame),
@@ -648,7 +666,7 @@ impl<'a> ValueLine<'a> {
             }
             Grab::Key { from, offset, lo, hi, .. } => {
                 let at = pos - offset;
-                let wanted = axis.format.rate.snap_nearest(axis.tick_at(at.x, self.band.left()));
+                let wanted = self.rate(axis).snap_nearest(axis.tick_at(at.x, self.band.left()));
                 let to = match (lo, hi) {
                     (Some(lo), Some(hi)) if lo > hi => from,
                     (lo, hi) => wanted.max(lo.unwrap_or(wanted)).min(hi.unwrap_or(wanted)),
