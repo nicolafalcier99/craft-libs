@@ -185,3 +185,140 @@ fn the_add_button_follows_the_chips_of_every_row() {
         assert!(add.rect.left() - before < 24.0, "the add button {:?} follows its chips ({before})", add.rect);
     }
 }
+
+const ALPHA: egui::Color32 = egui::Color32::from_rgb(200, 40, 40);
+const BETA: egui::Color32 = egui::Color32::from_rgb(40, 160, 90);
+
+/// Two sections: the elliptical marquee and Save As are Beta, everything else Alpha. `M` holds one of each, and `S`
+/// one of each behind different modifiers.
+fn sectioned(options: &mut craft_menu::shortcuts::Options) {
+    options.keyboard = true;
+    options.keyboard_place = craft_menu::shortcuts::KeyboardPlace::Above;
+    options.size = Some(egui::vec2(980.0, 690.0));
+    options.record_assigns = true;
+    options.key_sections = Some(craft_menu::shortcuts::KeySections::new(vec![("Alpha".into(), ALPHA), ("Beta".into(), BETA)], |command| {
+        usize::from(matches!(command.command.id.as_str(), "tool.ellipse" | "file.saveAs"))
+    }));
+}
+
+fn sectioned_rig() -> Rig {
+    Rig::tuned(Platform::Mac, sectioned)
+}
+
+/// Every colour painted inside `rect`: rect fills and mesh vertices.
+fn colours_in(shapes: &[Shape], rect: egui::Rect) -> Vec<egui::Color32> {
+    let inside = rect.expand(0.5);
+    let mut out = Vec::new();
+    for shape in shapes {
+        match shape {
+            Shape::Rect(r) if inside.contains_rect(r.rect) => out.push(r.fill),
+            Shape::Mesh(mesh) => out.extend(mesh.vertices.iter().filter(|v| inside.contains(v.pos)).map(|v| v.color)),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn painted(rig: &Rig, text: &str) -> bool {
+    rig.fixture.texts().iter().any(|painted| painted.text.contains(text))
+}
+
+fn click_cap(rig: &mut Rig, name: &str) {
+    let target = rig
+        .fixture
+        .by_role(Role::BUTTON)
+        .into_iter()
+        .find(|node| rig.fixture.tree().name_of(node.node).is_some_and(|n| n == name || n.ends_with(&format!(": {name}"))))
+        .unwrap_or_else(|| panic!("no key {name}"));
+    rig.fixture.click(&target);
+    rig.fixture.settle();
+}
+
+#[trial]
+fn a_key_with_two_sections_is_cut_in_their_colours() {
+    let mut rig = sectioned_rig();
+    let m = rig.names_with(Role::BUTTON, "Marquee").into_iter().next().expect("the M key is named after its commands");
+    let m = cap(&rig, &m).rect;
+    let l = rig.names_with(Role::BUTTON, "Loop").into_iter().next().expect("the L key");
+    let l = cap(&rig, &l).rect;
+    let shapes = rig.fixture.frame_shapes();
+    let two = colours_in(&shapes, m);
+    assert!(two.contains(&ALPHA) && two.contains(&BETA), "M shows both sections: {two:?}");
+    let one = colours_in(&shapes, l);
+    assert!(one.contains(&ALPHA) && !one.contains(&BETA), "L shows its one section: {one:?}");
+}
+
+#[trial]
+fn the_sectioned_keyboard_has_upper_function_keys_and_a_number_pad() {
+    let rig = sectioned_rig();
+    cap(&rig, "F13");
+    cap(&rig, "F24");
+    assert_eq!(rig.names_with(Role::BUTTON, "7").iter().filter(|name| *name == "7").count(), 2, "7 and numpad 7");
+    assert!(rig.fixture.by_label("Alpha").is_some() || painted(&rig, "Alpha"), "the sections are named");
+    assert!(painted(&rig, "Beta"), "the sections are named");
+}
+
+#[trial]
+fn held_modifiers_show_what_their_combination_does() {
+    let mut rig = sectioned_rig();
+    assert!(rig.names_with(Role::BUTTON, "⇧⌘S:").is_empty(), "premise: nothing held, no key is named with ⇧⌘");
+    rig.fixture.hold(egui::Modifiers { mac_cmd: true, command: true, shift: true, ..Default::default() });
+    rig.fixture.idle(2);
+    let held = rig.names_with(Role::BUTTON, "⇧⌘S:");
+    assert!(held.iter().any(|name| name.contains("Save As")), "⇧⌘ held: S shows Save As, not {held:?}");
+}
+
+#[trial]
+fn a_clicked_key_opens_its_command() {
+    let mut rig = sectioned_rig();
+    assert!(!painted(&rig, "timeline.loop"), "premise: Loop is not selected");
+    let l = rig.names_with(Role::BUTTON, "Loop").into_iter().next().expect("the L key");
+    click_cap(&mut rig, &l);
+    assert!(painted(&rig, "timeline.loop"), "its details are shown");
+}
+
+#[trial]
+fn a_pressed_key_opens_its_command() {
+    let mut rig = sectioned_rig();
+    rig.press(egui::Modifiers::NONE, egui::Key::L);
+    assert!(painted(&rig, "timeline.loop"), "its details are shown");
+}
+
+#[trial]
+fn a_key_clicked_while_recording_becomes_the_shortcut() {
+    let mut rig = sectioned_rig();
+    let l = rig.names_with(Role::BUTTON, "Loop").into_iter().next().expect("the L key");
+    click_cap(&mut rig, &l);
+    let recorder = rig.names_with(Role::BUTTON, "New shortcut").into_iter().next().expect("the recorder");
+    rig.click(&recorder);
+    click_cap(&mut rig, "F20");
+    let keys = rig.shared.borrow().km.bindings(&craft_keymap::CommandRef::new("timeline.loop"));
+    assert!(keys.iter().any(|binding| binding.trigger.chord.key == craft_keymap::Key::F20), "F20 runs Loop: {keys:?}");
+}
+
+#[trial]
+fn a_section_in_the_legend_narrows_the_table() {
+    let mut rig = sectioned_rig();
+    assert!(!rig.names_with(Role::ROW, "Bring to Front").is_empty(), "premise: every command is listed");
+    let beta = rig.names_with(Role::BUTTON, "Beta").into_iter().next().expect("the section button");
+    rig.click(&beta);
+    assert!(rig.names_with(Role::ROW, "Bring to Front").is_empty(), "Bring to Front is not Beta: {:?}", rig.names_with(Role::ROW, ""));
+    assert!(!rig.names_with(Role::ROW, "Elliptical").is_empty(), "the Beta command is listed");
+    rig.click(&beta);
+    assert!(!rig.names_with(Role::ROW, "Bring to Front").is_empty(), "a second click lists all again");
+}
+
+/// With nothing held a key shows every section that uses it with any modifiers; a held combination shows its own.
+#[trial]
+fn a_key_shows_every_section_until_modifiers_are_held() {
+    let mut rig = sectioned_rig();
+    let s = cap(&rig, "S").rect;
+    let all = colours_in(&rig.fixture.frame_shapes(), s);
+    assert!(all.contains(&ALPHA) && all.contains(&BETA), "⌘S and ⇧⌘S are of two sections: {all:?}");
+    rig.fixture.hold(egui::Modifiers { mac_cmd: true, command: true, ..Default::default() });
+    rig.fixture.idle(2);
+    let save = rig.names_with(Role::BUTTON, "⌘S:").into_iter().next().expect("the S key with ⌘");
+    let s = cap(&rig, &save).rect;
+    let held = colours_in(&rig.fixture.frame_shapes(), s);
+    assert!(held.contains(&ALPHA) && !held.contains(&BETA), "⌘S alone: {held:?}");
+}

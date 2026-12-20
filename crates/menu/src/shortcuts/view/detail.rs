@@ -132,8 +132,10 @@ fn of_command(ui: &mut Ui, now: f64, env: &mut Env<'_>, state: &mut DialogState,
             } else if let Some(out) = out {
                 let response = &out.response;
                 let bounds = ui.ctx().layer_transform_to_global(response.layer_id).map_or(response.interact_rect, |map| map * response.interact_rect);
+                // A press on the sectioned keyboard is part of recording: it picks a key or a modifier.
+                let on_keys = state.keyboard.pressed(ui);
                 let pressed_elsewhere = craft_ui::runtime::pointer::frame(ui.ctx()).press.is_some_and(|press| !bounds.contains(press.origin));
-                if out.chords.contains(&Chord::plain(Key::Escape)) || pressed_elsewhere || (started && !out.response.has_focus()) {
+                if out.chords.contains(&Chord::plain(Key::Escape)) || (!on_keys && (pressed_elsewhere || (started && !out.response.has_focus()))) {
                     state.stop_recording();
                 } else {
                     if !started {
@@ -260,7 +262,7 @@ fn receive_recorded_keys(env: &mut Env<'_>, state: &mut DialogState, now: f64, o
     }
     if !out.chords.is_empty() {
         state.feed(env, &out.chords, now);
-    } else if out.response.lost_focus() {
+    } else if out.response.lost_focus() && !state.keyboard.pressed_at(out.response.ctx.input(|i| i.pointer.press_origin())) {
         state.stop_recording();
     }
 }

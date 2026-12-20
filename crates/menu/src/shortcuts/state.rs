@@ -339,6 +339,8 @@ pub struct DialogState {
     /// The query is a chord recorded by Search by key, so it finds bindings even with Match Case ticked.
     pub(crate) query_by_key: bool,
     pub(crate) collapsed: BTreeSet<String>,
+    /// The one section of [`Options::key_sections`] the table lists.
+    pub(crate) section: Option<usize>,
     /// The detail pane's Context: `None` is the command's home scope.
     pub(crate) context: Option<Scope>,
     pub(crate) recording: Option<Recording>,
@@ -402,6 +404,7 @@ impl DialogState {
             match_case: false,
             query_by_key: false,
             collapsed: BTreeSet::new(),
+            section: None,
             context: None,
             recording: None,
             pending: None,
@@ -545,6 +548,7 @@ impl DialogState {
             area: &self.area,
             filter: self.filter,
             collapsed: &self.collapsed,
+            section: self.section,
         };
         self.rows.get(env.keymap, env.options, env.text, &view)
     }
@@ -597,6 +601,11 @@ impl DialogState {
         self.query_by_key = false;
         self.filter = Filter::All;
         self.collapsed.clear();
+        // With sections, the table opens on the command's own.
+        if let Some(sections) = &env.options.key_sections {
+            self.area = AreaId::All;
+            self.section = env.keymap.bindable(command).map(|b| (sections.of)(b));
+        }
         self.reveal = true;
     }
 
@@ -740,7 +749,12 @@ impl DialogState {
             Target::Cell { command, old } => self.commit_cell(env, &command, old, trigger),
             // A double press held is the same hold: the cell takes the chord alone.
             Target::HoldCell { command, old } => self.commit_cell(env, &command, old, Trigger::hold(trigger.chord)),
-            Target::Field { command } => self.set_field(env, command, trigger),
+            Target::Field { command } => {
+                self.set_field(env, command, trigger);
+                if env.options.record_assigns {
+                    self.assign_field(env);
+                }
+            }
             Target::Code { code } => {
                 if trigger.chord.mods.is_none() {
                     self.answer_code(env, code, Some(trigger.chord.key.name().to_owned()));

@@ -166,6 +166,8 @@ pub(crate) struct View<'a> {
     pub area: &'a AreaId,
     pub filter: Filter,
     pub collapsed: &'a BTreeSet<String>,
+    /// The one section of [`Options::key_sections`] listed.
+    pub section: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -176,6 +178,7 @@ struct Key {
     area: AreaId,
     filter: Filter,
     collapsed: BTreeSet<String>,
+    section: Option<usize>,
     overrides: Overrides,
     platform: Platform,
     /// The keymap's holds: the switch changes the bindings without changing the overrides.
@@ -198,6 +201,7 @@ impl RowCache {
                 && k.area == *view.area
                 && k.filter == view.filter
                 && k.collapsed == *view.collapsed
+                && k.section == view.section
                 && k.platform == keymap.platform()
                 && k.overrides == *keymap.overrides()
                 && k.holds == keymap.holds()
@@ -211,6 +215,7 @@ impl RowCache {
                 area: view.area.clone(),
                 filter: view.filter,
                 collapsed: view.collapsed.clone(),
+                section: view.section,
                 overrides: keymap.overrides().clone(),
                 platform: keymap.platform(),
                 holds: keymap.holds(),
@@ -460,7 +465,8 @@ fn build(keymap: &Keymap, options: &Options, text: &Say, view: &View) -> Built {
     let mut groups: Vec<(u8, Option<String>, Vec<Row>)> = Vec::new();
     for (index, (b, list)) in catalog.iter().zip(&bindings).enumerate() {
         let hidden = options.visible.is_some_and(|f| !f(b));
-        if hidden || !in_area(view.area, b, options) || !query.matches(b, list, text, keymap.scopes(), platform) {
+        let other_section = view.section.is_some_and(|s| options.key_sections.as_ref().is_some_and(|k| (k.of)(b) != s));
+        if hidden || other_section || !in_area(view.area, b, options) || !query.matches(b, list, text, keymap.scopes(), platform) {
             continue;
         }
         let key = b.command.key();

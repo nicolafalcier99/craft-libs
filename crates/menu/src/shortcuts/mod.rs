@@ -233,6 +233,23 @@ pub enum CellEdit {
     Pending,
 }
 
+/// Sections of commands the keyboard pane colours its keys by ([`Options::key_sections`]).
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct KeySections {
+    /// Each section's name, already translated, and the colour of its keys. White text reads on the colour.
+    pub list: Vec<(String, egui::Color32)>,
+    /// The section of a catalog entry, as an index into [`list`](Self::list); one past its end has no colour.
+    pub of: fn(&CommandDef) -> usize,
+}
+
+impl KeySections {
+    /// The sections of `list`, with `of` giving each command its index there.
+    pub fn new(list: Vec<(String, egui::Color32)>, of: fn(&CommandDef) -> usize) -> Self {
+        KeySections { list, of }
+    }
+}
+
 /// An app's own Show entry.
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
@@ -406,6 +423,13 @@ pub struct Options {
     pub visible: Option<fn(&CommandDef) -> bool>,
     /// false: the on-screen keyboard pane.
     pub keyboard: bool,
+    /// `None`: keys are coloured by where their shortcuts work. Otherwise the keyboard pane is the whole keyboard
+    /// (F13 to F24 and a number pad too) with each key cut into the colours of the sections that use it. Modifiers
+    /// and keys held on the real keyboard light up; a key clicked or pressed opens its command, and one clicked while
+    /// a shortcut is being recorded is recorded. A section's name over the keys narrows the table to it.
+    pub key_sections: Option<KeySections>,
+    /// false: a shortcut recorded in New Shortcut waits for Assign. true: it is assigned at once.
+    pub record_assigns: bool,
     /// [`KeyboardPlace::Below`]: where the keyboard pane sits.
     pub keyboard_place: KeyboardPlace,
     /// [`DialogFit::Content`]: how large the editable dialog opens when [`size`](Self::size) gives no size.
@@ -466,6 +490,8 @@ impl Default for Options {
             scope_areas: false,
             visible: None,
             keyboard: false,
+            key_sections: None,
+            record_assigns: false,
             keyboard_place: KeyboardPlace::Below,
             fit: DialogFit::Content,
             cap_names: CapNames::Elided,
