@@ -698,6 +698,10 @@ pub struct ClipLane<'a> {
     /// Premiere's Trim setting "Allow Selection tool to choose Roll and Ripple trims without modifier key".
     #[prop]
     no_modifier_trims: bool,
+    /// With the Selection tool, a clip narrower than [`SHORT_CLIP_ZONES`] edge zones has no edge handles: a press
+    /// anywhere on it picks it up, so a zoomed out timeline still moves clips.
+    #[prop]
+    move_short_clips: bool,
     /// The grid the lane's clip drags land on, in place of the view's frames ([`TimelineModel::edit_grid`]).
     ///
     /// [`TimelineModel::edit_grid`]: crate::TimelineModel::edit_grid
@@ -776,6 +780,7 @@ impl<'a> ClipLane<'a> {
             track: None,
             tool: TimelineTool::Selection,
             no_modifier_trims: false,
+            move_short_clips: false,
             grid: None,
             snap: None,
             locked: false,
@@ -827,6 +832,7 @@ impl<'a> ClipLane<'a> {
             lane,
             zones: look.zones,
             no_modifier_trims: self.no_modifier_trims,
+            move_short_clips: self.move_short_clips,
             grid: self.grid,
             tool: self.tool,
             snap: self.snap,
@@ -903,6 +909,10 @@ impl<'a> ClipLane<'a> {
                 part.selected();
             }
             if !trims || self.locked {
+                continue;
+            }
+            let one_frame = clip.range.duration <= axis.format.rate.frame_duration();
+            if too_short_for_edges(self.tool, self.move_short_clips, body.width(), &look.zones, one_frame) {
                 continue;
             }
             let Some(zone) = edge_zone(body.width(), &look.zones) else { continue };
@@ -1624,6 +1634,14 @@ impl Outcome for ClipLaneOutput {
     }
 }
 
+/// How many edge zones wide a clip has to be on screen to keep its edge handles under `move_short_clips`.
+const SHORT_CLIP_ZONES: f32 = 4.0;
+
+/// Whether a clip `width` points wide is picked up whole. Only the Selection tool gives the handles up, so the trim
+/// tools still reach the edges of the shortest clip. A clip of one frame keeps them too: it is short, not zoomed out.
+fn too_short_for_edges(tool: TimelineTool, move_short_clips: bool, width: f32, zones: &EdgeZones, one_frame: bool) -> bool {
+    move_short_clips && tool == TimelineTool::Selection && !one_frame && width < zones.edge * SHORT_CLIP_ZONES
+}
 impl Component for ClipLane<'_> {
     const ROLE: Role = Role::GROUP;
     type Style = ClipLaneStyle;
@@ -1750,6 +1768,7 @@ struct Lane<'a> {
     lane: Rect,
     zones: EdgeZones,
     no_modifier_trims: bool,
+    move_short_clips: bool,
     /// The grid drags land on, when not the view's frames.
     grid: Option<FrameRate>,
     tool: TimelineTool,
@@ -1826,7 +1845,16 @@ impl Lane<'_> {
 
     /// The clip edge a pointer at `x` reaches ([`edge_at`] over the lane's clips).
     fn edge_hit(&self, x: f32) -> Option<EdgeHit> {
-        let ranges: Vec<_> = self.clips.iter().map(|clip| (clip.id, clip.range)).collect();
+        let width = |range: TimeRange| self.axis.view.x_of(range.end(), 0.0) - self.axis.view.x_of(range.start, 0.0);
+        let ranges: Vec<_> = self
+            .clips
+            .iter()
+            .filter(|clip| {
+                let one_frame = clip.range.duration <= self.axis.format.rate.frame_duration();
+                !too_short_for_edges(self.tool, self.move_short_clips, width(clip.range), &self.zones, one_frame)
+            })
+            .map(|clip| (clip.id, clip.range))
+            .collect();
         edge_at(&ranges, &self.axis.view, self.lane.left(), x, &self.zones)
     }
 

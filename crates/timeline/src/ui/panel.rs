@@ -314,6 +314,9 @@ pub struct Timeline<'a, M: TimelineModel> {
     /// Allow the Selection tool to choose Roll and Ripple trims without a modifier key.
     #[prop]
     no_modifier_trims: bool,
+    /// With the Selection tool, a clip too narrow for edge handles is picked up whole ([`ClipLane::move_short_clips`]).
+    #[prop]
+    move_short_clips: bool,
     follow: FollowMode,
     playing: bool,
     /// The headers' whole width the user dragged to ([`TimelineEdit::HeaderWidth`]), kept by the app.
@@ -404,6 +407,7 @@ impl<'a, M: TimelineModel> Timeline<'a, M> {
             snap_playhead: true,
             linked_selection: true,
             no_modifier_trims: false,
+            move_short_clips: false,
             follow: FollowMode::Page,
             playing: false,
             header_width: None,
@@ -959,6 +963,7 @@ struct Panes<'p, 'a> {
     scrub_targets: (&'p SnapTargets, bool),
     tool: TimelineTool,
     no_modifier_trims: bool,
+    move_short_clips: bool,
     content: Option<&'p ClipContent<'a>>,
     /// The clips of each of the model's tracks, by its place in the model's tracks.
     clips: &'p [Vec<ClipInfo<'p>>],
@@ -1024,6 +1029,7 @@ impl Panes<'_, '_> {
                 .track(track.id)
                 .tool(self.tool)
                 .no_modifier_trims(self.no_modifier_trims)
+                .move_short_clips(self.move_short_clips)
                 .snap(self.targets)
                 .locked(track.locked.unwrap_or(false))
                 .selection(self.selection)
@@ -1346,6 +1352,7 @@ impl<M: TimelineModel> Timeline<'_, M> {
             snap_playhead,
             linked_selection,
             no_modifier_trims,
+            move_short_clips,
             follow,
             playing,
             header_width,
@@ -1462,6 +1469,7 @@ impl<M: TimelineModel> Timeline<'_, M> {
                     scrub_targets: (&all_targets, snap && snap_playhead),
                     tool,
                     no_modifier_trims,
+                    move_short_clips,
                     content: content.as_ref(),
                     clips: &clips,
                     transitions: &transitions,
