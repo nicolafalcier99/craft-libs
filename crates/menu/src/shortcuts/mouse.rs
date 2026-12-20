@@ -4,12 +4,12 @@
 
 use std::collections::BTreeMap;
 
-use craft_behavior::IconId;
+use craft_behavior::{ColumnWidth, IconId};
 use craft_keymap::{CommandRef, Mods};
 use craft_ui::buttons::{Button, ToggleButton};
 use craft_ui::contract::{Bind, Props, Show as _, ShowContainer as _, Sizing, clicked};
 use craft_ui::display::{Icon, Shade, Text};
-use craft_ui::layout_components::Row;
+use craft_ui::layout_components::{Grid, Row, Stack};
 use craft_ui::primitives::IconSpec;
 use craft_ui::runtime::access::part_key;
 use craft_ui::runtime::env::Env as UiEnv;
@@ -248,8 +248,10 @@ pub(crate) fn panel(ui: &mut Ui, env: &Env<'_>, state: &mut DialogState, mods: M
     } else {
         words.mouse_search.as_str().to_owned()
     };
-    Text::new(heading).show(ui);
+    Text::new(heading).role(TypeRole::Heading).id_salt("shortcuts.mouse.heading").show(ui);
     drawing(ui);
+    let mut rows = 0;
+    Text::new(words.side_buttons.clone()).role(TypeRole::BodyStrong).id_salt("shortcuts.mouse.sides").show(ui);
     let selected = state.selected.clone().filter(|c| env.keymap.bindable(c).is_some());
     for (setting, name, plain, assign, reset) in [
         ("back", &words.back_button, &words.go_back_folders, &words.assign_to_back, &words.reset_back),
@@ -257,32 +259,38 @@ pub(crate) fn panel(ui: &mut Ui, env: &Env<'_>, state: &mut DialogState, mods: M
     ] {
         let command = values.get(setting).filter(|command| !command.is_empty()).cloned();
         let job = command.as_ref().map_or_else(|| plain.as_str().to_owned(), |c| say.label_of(env.keymap, &CommandRef::from(c.as_str())));
-        let line = words.side_button_does.fill(&[("button", name.as_str()), ("action", job.as_str())]);
-        Text::new(line).id_salt(("shortcuts.mouse.side", setting)).sizing(Sizing::FillWidth).show(ui);
-        Row::new().wrap(true).wrap_width(craft_ui::contract::WrapWidth::Room).show(ui, |ui, _| {
-            let give = keyed(
-                Button::new(assign.clone()).id_salt(("shortcuts.mouse.assign", setting)).enabled(selected.is_some()),
-                env,
-                format!("assign.{setting}"),
-            );
-            let give = if selected.is_none() { give.tooltip(words.select_a_command_first.as_str().to_owned()) } else { give };
-            if clicked(&give.show(ui))
-                && let Some(chosen) = &selected
-            {
-                values.insert(setting.to_owned(), chosen.id.to_string());
-            }
-            if clicked(
-                &keyed(
-                    Button::new(reset.clone()).id_salt(("shortcuts.mouse.reset", setting)).enabled(command.is_some()),
+        rows += 1;
+        line(
+            ui,
+            rows % 2 == 0,
+            |ui| {
+                Text::new(name.clone()).shade(Shade::Muted).id_salt(("shortcuts.mouse.sideName", setting)).show(ui);
+            },
+            |ui| {
+                Text::new(job.clone()).id_salt(("shortcuts.mouse.side", setting)).sizing(Sizing::FillWidth).show(ui);
+                let give = keyed(
+                    Button::new(assign.clone()).id_salt(("shortcuts.mouse.assign", setting)).enabled(selected.is_some()),
                     env,
-                    format!("reset.{setting}"),
-                )
-                .show(ui),
-            ) {
-                values.insert(setting.to_owned(), String::new());
-            }
-        });
+                    format!("assign.{setting}"),
+                );
+                let give = if selected.is_none() { give.tooltip(words.select_a_command_first.as_str().to_owned()) } else { give };
+                if clicked(&give.show(ui))
+                    && let Some(chosen) = &selected
+                {
+                    values.insert(setting.to_owned(), chosen.id.to_string());
+                }
+                if command.is_some()
+                    && clicked(
+                        &keyed(Button::new(reset.clone()).id_salt(("shortcuts.mouse.reset", setting)), env, format!("reset.{setting}")).show(ui),
+                    )
+                {
+                    values.insert(setting.to_owned(), String::new());
+                }
+            },
+        );
     }
+    Text::new(words.mouse_gestures.clone()).role(TypeRole::BodyStrong).id_salt("shortcuts.mouse.gestures").show(ui);
+    rows = 0;
     let key_names = [super::keyboard::shift_name(say, platform), super::keyboard::alt_name(say, platform), super::keyboard::cmd_name(say, platform)];
     for gesture in found {
         let mut title = gesture.name.clone();
@@ -294,18 +302,25 @@ pub(crate) fn panel(ui: &mut Ui, env: &Env<'_>, state: &mut DialogState, mods: M
         let job = gesture.job(held, &values);
         let picking = !gesture.jobs.is_empty() && !gesture.read_only;
         let open = picking && state.mouse.open.as_deref() == Some(gesture.id.as_str());
-        // the gesture and what it does on one line, wrapping where the two do not fit
-        Row::new().wrap(true).wrap_width(craft_ui::contract::WrapWidth::Room).show(ui, |ui, _| {
-            Text::new(title.clone()).shade(Shade::Muted).id_salt(("shortcuts.mouse.name", gesture.id.as_str())).show(ui);
-            if !picking {
-                Text::new(job.clone()).id_salt(("shortcuts.mouse.job", gesture.id.as_str())).show(ui);
-                return;
-            }
-            let button = Button::new(job.clone()).id_salt(("shortcuts.mouse.open", gesture.id.as_str()));
-            if clicked(&keyed(button, env, format!("open.{}", gesture.id)).show(ui)) {
-                state.mouse.open = (!open).then(|| gesture.id.clone());
-            }
-        });
+        // the gesture in one column, what it does in the other: a button where another job can be picked
+        rows += 1;
+        line(
+            ui,
+            rows % 2 == 0,
+            |ui| {
+                Text::new(title.clone()).shade(Shade::Muted).id_salt(("shortcuts.mouse.name", gesture.id.as_str())).show(ui);
+            },
+            |ui| {
+                if !picking {
+                    Text::new(job.clone()).id_salt(("shortcuts.mouse.job", gesture.id.as_str())).show(ui);
+                    return;
+                }
+                let button = Button::new(job.clone()).id_salt(("shortcuts.mouse.open", gesture.id.as_str()));
+                if clicked(&keyed(button, env, format!("open.{}", gesture.id)).show(ui)) {
+                    state.mouse.open = (!open).then(|| gesture.id.clone());
+                }
+            },
+        );
         if !open {
             continue;
         }
@@ -340,6 +355,28 @@ pub(crate) fn panel(ui: &mut Ui, env: &Env<'_>, state: &mut DialogState, mods: M
         values.clone_from(&mouse.defaults);
     }
     state.mouse.values = Some(values);
+}
+
+/// The panel's two columns: what is done with the mouse, and what that does.
+const COLUMNS: [ColumnWidth; 2] = [ColumnWidth::fill(0.5), ColumnWidth::fill(0.5)];
+
+/// One line of the panel's table: `name` beside `job`, ruled under, and tinted on every second line.
+pub(super) fn line(ui: &mut Ui, tinted: bool, mut name: impl FnMut(&mut Ui), mut job: impl FnMut(&mut Ui)) {
+    let env = UiEnv::of(ui);
+    let cx = StyleCx::of_env(ui.ctx(), &env);
+    let tint = cx.color(cx.tokens.color.state.hover).0;
+    let rule = Stroke::new(cx.tokens.stroke.thin, cx.color(cx.tokens.color.line.divider).0);
+    // the tint goes under what is drawn next, once the line's height is known
+    let under = ui.painter().add(egui::Shape::Noop);
+    let drawn = Grid::new(&COLUMNS).fill_width().show(ui, |ui, _| {
+        Stack::new().fill_width().show(ui, |ui, _| name(ui));
+        Stack::new().fill_width().show(ui, |ui, _| job(ui));
+    });
+    let rect = drawn.output.rect.expand2(vec2(0.0, ui.spacing().item_spacing.y / 2.0));
+    if tinted {
+        ui.painter().set(under, egui::Shape::rect_filled(rect, CornerRadius::ZERO, tint));
+    }
+    ui.painter().hline(rect.x_range(), rect.bottom(), rule);
 }
 
 /// The mouse seen from above, with its two side buttons.

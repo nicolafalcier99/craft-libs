@@ -398,3 +398,19 @@ fn each_theme_paints_its_own_section_colours_with_white_text_on_all_of_them() {
     let inks = inks_in(&shapes, beta);
     assert!(!inks.is_empty() && inks.iter().all(|c| *c == egui::Color32::WHITE), "white on its light colour: {inks:?}");
 }
+
+/// Narrowing the table to one section and back leaves its columns where they were.
+#[trial]
+fn narrowing_to_a_section_keeps_the_shortcut_column_in_place() {
+    let mut rig = sectioned_rig();
+    let column = |rig: &Rig| {
+        rig.fixture.texts().iter().find(|painted| painted.text == "Shortcut").map(|painted| painted.rect.left()).expect("the column's header")
+    };
+    let all = column(&rig);
+    for section in ["Alpha", "Beta"] {
+        let name = rig.names_with(Role::BUTTON, section).into_iter().next().expect("the section over the keys");
+        rig.click(&name);
+        assert!((column(&rig) - all).abs() < 0.5, "{section}: {} beside {all}", column(&rig));
+        rig.click(&name);
+    }
+}

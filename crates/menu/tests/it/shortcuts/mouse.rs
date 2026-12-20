@@ -24,7 +24,7 @@ fn with_a_mouse(options: &mut Options) {
             ("inPlace", "Stay in place"),
             ("ripple", "Ripple"),
         ]),
-        MouseGesture::new("again", "Drag it again", "Trim")
+        MouseGesture::new("again", "Drag that same end a second time over", "Trim")
             .tools(["tool.marquee"])
             .of_setting("end")
             .jobs([("same", "Trim"), ("inPlace", "Stays too"), ("ripple", "Trim")])
@@ -116,4 +116,18 @@ fn a_side_button_takes_the_selected_command() {
     assert_eq!(value(&rig, "back").as_deref(), Some("file.save"));
     rig.click("Reset Back");
     assert_eq!(value(&rig, "back").as_deref(), Some(""));
+}
+
+/// What the gestures do reads as one column beside their names, however long each name is.
+#[trial]
+fn what_the_gestures_do_lines_up_in_a_column() {
+    let mut rig = rig();
+    hold_shift(&mut rig);
+    let left = |text: &str| rig.fixture.texts().iter().find(|painted| painted.text == text).map(|painted| painted.rect).expect(text);
+    let (short, long) = (left("Drag an end"), left("Drag that same end a second time over"));
+    let (picked, told) = (left("Stay in place"), left("Stays too"));
+    assert!(picked.left() >= short.right() && told.left() >= long.right(), "beside the name");
+    // a button's words stand in by its padding
+    assert!((picked.left() - told.left()).abs() < 24.0, "{} beside {}", picked.left(), told.left());
+    assert!(told.top() > picked.bottom(), "a line each");
 }

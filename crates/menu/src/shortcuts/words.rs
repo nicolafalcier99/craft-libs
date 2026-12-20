@@ -18,7 +18,8 @@ craft_ui::words! {
         reset_back: "keyboardShortcuts.resetBack" = "Reset Back";
         reset_forward: "keyboardShortcuts.resetForward" = "Reset Forward";
         reset_mouse: "keyboardShortcuts.resetMouse" = "Reset Mouse";
-        side_button_does: template "keyboardShortcuts.sideButtonDoes" = "{button}: {action}";
+        side_buttons: "keyboardShortcuts.sideButtons" = "Side buttons";
+        mouse_gestures: "keyboardShortcuts.mouseGestures" = "What the mouse does";
         ok: "keyboardShortcuts.ok" = "OK";
         cancel: "keyboardShortcuts.cancel" = "Cancel";
         close: "keyboardShortcuts.close" = "Close";

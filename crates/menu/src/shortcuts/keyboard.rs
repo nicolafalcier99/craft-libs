@@ -1164,7 +1164,14 @@ fn key_list(ui: &mut Ui, env: &Env<'_>, state: &DialogState, index: &Index, mods
         Text::new(words.click_a_key_to_see_its.clone()).shade(craft_ui::display::Shade::Muted).sizing(Sizing::FillWidth).show(ui);
         return;
     };
-    Text::new(words.key_key.fill(&[("key", say.key_word(key, platform).as_str())])).show(ui);
+    let title = Text::new(words.key_key.fill(&[("key", say.key_word(key, platform).as_str())]));
+    // beside the mouse's table, the key's shortcuts are one too
+    let tabled = env.options.mouse.is_some();
+    if tabled {
+        title.role(craft_ui::style::TypeRole::Heading).id_salt("shortcuts.keyTitle").show(ui)
+    } else {
+        title.show(ui)
+    };
     if env.options.editable {
         let chord = say.trigger(&Trigger::single(Chord { mods, key }), platform);
         let selected = state.selected.clone().filter(|c| env.keymap.bindable(c).is_some());
@@ -1190,13 +1197,23 @@ fn key_list(ui: &mut Ui, env: &Env<'_>, state: &DialogState, index: &Index, mods
     }
     let current = Chord { mods, key }.effective(platform);
     for (at, (chord, holder)) in entries.iter().enumerate() {
-        Row::new().show(ui, |ui, _| {
-            let text = say.trigger(&holder.holder.binding.trigger, platform);
-            let shade = if *chord == current { craft_ui::display::Shade::Normal } else { craft_ui::display::Shade::Muted };
-            Text::new(text).shade(shade).id_salt(("shortcuts.keyChord", at)).show(ui);
+        let text = say.trigger(&holder.holder.binding.trigger, platform);
+        let shade = if *chord == current { craft_ui::display::Shade::Normal } else { craft_ui::display::Shade::Muted };
+        let keys = |ui: &mut Ui| {
+            Text::new(text.clone()).shade(shade).id_salt(("shortcuts.keyChord", at)).show(ui);
+        };
+        let mut command = |ui: &mut Ui| {
             if clicked(&craft_ui::buttons::Link::new(holder_text(say, env.keymap, holder)).id_salt(("shortcuts.keyHolder", at)).show(ui)) {
                 *go = Some(holder.holder.command.clone());
             }
-        });
+        };
+        if tabled {
+            super::mouse::line(ui, at % 2 == 1, keys, command);
+        } else {
+            Row::new().show(ui, |ui, _| {
+                keys(ui);
+                command(ui);
+            });
+        }
     }
 }

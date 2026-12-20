@@ -21,10 +21,10 @@ use craft_ui::contract::{
 use craft_ui::controls::disclosure::Disclosure;
 use craft_ui::display::{Elide, Icon, Kbd, Shade, Text};
 use craft_ui::list::{ListRow, ListRowStyle};
-use craft_ui::primitives::{IconSpec, Span, TextRun};
+use craft_ui::primitives::{IconSpec, PaintShape, RectSide, RuleKind, Span, TextRun};
 use craft_ui::runtime::env::Label;
 use craft_ui::style::FocusLook;
-use craft_ui::style::{ComponentStyle, Ink, Stateful, StyleCx, TextLook, TypeRole};
+use craft_ui::style::{ComponentStyle, Ink, Stateful, StyleColor, StyleCx, SurfaceKind, TextLook, TypeRole};
 use egui::{Pos2, Rect, Response, Ui, Vec2};
 
 use crate::shortcuts::recorder::{ChordRecorder, RecorderOutput};
@@ -35,6 +35,9 @@ use crate::shortcuts::view::{area_key, recording_text};
 const COMMAND: ColumnKey = ColumnKey::new("command");
 const SHORTCUT: ColumnKey = ColumnKey::new("shortcut");
 const HOLD: ColumnKey = ColumnKey::new("hold");
+/// The shortcut and hold columns' shares beside the command's 1, where their widths are set.
+const SHORTCUT_SHARE: f32 = 0.45;
+const HOLD_SHARE: f32 = 0.3;
 /// The most of the table the shortcut column takes; it is as wide as its widest row of chips with the add and restore
 /// buttons, and the command column takes the rest.
 const SHORTCUT_MOST: f32 = 0.4;
@@ -121,6 +124,8 @@ pub(crate) struct ShortcutTableStyle {
 struct PlacedHeader {
     /// The header's line.
     at: usize,
+    /// Where it shows.
+    rect: Rect,
     /// The header row has a disclosure column.
     disclosure: bool,
 }
@@ -153,6 +158,8 @@ pub(crate) struct ShortcutTable<'a> {
     headers: Vec<PlacedHeader>,
     /// Where the rows show this pass: the headers paint inside it, clear of the column header.
     rows_view: Option<Rect>,
+    /// Sets the group headers on a band, apart from the rows.
+    banded: bool,
 }
 
 impl<'a> ShortcutTable<'a> {
@@ -166,6 +173,7 @@ impl<'a> ShortcutTable<'a> {
             lines,
             headers: Vec::new(),
             rows_view: None,
+            banded: false,
         }
         .label(label)
     }
@@ -194,7 +202,7 @@ impl Component for ShortcutTable<'_> {
             if let Some(column) = column {
                 cx.part(HEADER_DISCLOSURE.at(at as u64), column).sense(Sense::empty()).over();
             }
-            self.headers.push(PlacedHeader { at, disclosure: column.is_some() });
+            self.headers.push(PlacedHeader { at, rect, disclosure: column.is_some() });
         }
     }
 
@@ -211,11 +219,14 @@ impl Component for ShortcutTable<'_> {
     /// Each group header in view: a heading row, emphasized while it holds the lead, with its disclosure triangle.
     fn paint_over(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {
         let lead = if cx.is_focused() { cx.collection_lead() } else { None };
-        let (lines, headers) = (self.lines, &self.headers);
+        let (lines, headers, banded) = (self.lines, &self.headers, self.banded);
         ui.clipped(self.rows_view.unwrap_or(cx.rect), |ui| {
             for header in headers {
                 let Some(Line::Header { name, collapsed }) = lines.get(header.at) else { continue };
                 let state = RowState { emphasized: lead == Some(header.at), ..RowState::default() };
+                if banded {
+                    ui.draw().surface(header.rect, SurfaceKind::Raised, craft_ui::style::Corners::All);
+                }
                 ui.face(HEADER.at(header.at as u64), header_row(name, !*collapsed).state(state));
                 if header.disclosure {
                     let disclosure = Disclosure::new(Bind::given(!*collapsed)).node(false).label(name.clone());
@@ -271,6 +282,10 @@ pub(crate) struct CommandRowStyle {
     height: f32,
     pad: f32,
     gap: f32,
+    /// The tint of every second row of a striped table.
+    stripe: StyleColor,
+    /// The selected row's fill, where rows are ruled.
+    selected: StyleColor,
     /// The side of the conflict mark.
     icon: f32,
 }
@@ -303,6 +318,8 @@ pub(crate) struct RowEnv<'r> {
     editable: bool,
     /// The Hold column is shown.
     holds: bool,
+    /// Rows are ruled apart.
+    ruled: bool,
     /// The cell the recorder replaces: the row's command, the chip it replaces (`None` adds one) and the text it
     /// shows.
     recording: Option<(&'r Target, String)>,
@@ -331,6 +348,10 @@ pub(crate) struct CommandRow<'r> {
     /// cannot lay out).
     widths: std::collections::BTreeMap<(Shown, String), f32>,
     act: Option<RowAct>,
+    /// A tinted row of a striped table.
+    tinted: bool,
+    /// The selected row.
+    chosen: bool,
 }
 
 /// What the shortcut cell shows a text as.
@@ -342,6 +363,12 @@ enum Shown {
 }
 
 impl<'r> CommandRow<'r> {
+    /// Tints the row as every second one, or fills it as the selected one.
+    fn marked(mut self, tinted: bool, chosen: bool) -> Self {
+        (self.tinted, self.chosen) = (tinted, chosen);
+        self
+    }
+
     fn new(line: &'r Line, env: &'r RowEnv<'r>, cells: &[(ColumnKey, Rect)]) -> Self {
         let words = env.words;
         let name = match line {
@@ -362,7 +389,16 @@ impl<'r> CommandRow<'r> {
             Line::Header { name, .. } => name.clone(),
         };
         let conflict = matches!(line, Line::Row(row) if row.conflict);
-        let mut row = CommandRow { common: Common::new(), line, env, cells: cells.to_vec(), widths: std::collections::BTreeMap::new(), act: None };
+        let mut row = CommandRow {
+            common: Common::new(),
+            line,
+            env,
+            cells: cells.to_vec(),
+            widths: std::collections::BTreeMap::new(),
+            act: None,
+            tinted: false,
+            chosen: false,
+        };
         if let (Line::Row(line), Some(rows)) = (line, env.rows_key.as_deref()) {
             row = row.automation_key(craft_ui::runtime::access::part_key(rows, &line.key));
         }
@@ -427,6 +463,8 @@ impl Component for CommandRow<'_> {
             height: cx.control().height,
             pad: cx.control().pad_x,
             gap: cx.tokens.space.gap.inline,
+            stripe: cx.color(cx.tokens.color.state.hover),
+            selected: cx.color(cx.tokens.color.accent.soft),
             icon: cx.control().icon,
         }
     }
@@ -471,6 +509,14 @@ impl Component for CommandRow<'_> {
     fn paint(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {
         let rtl = cx.env.direction().is_rtl();
         let command = Flow::new(self.cell(COMMAND), rtl).inset(Insets::horizontal(cx.style.pad));
+        // lines told apart: a tint on every second one and a rule under each
+        if self.env.ruled && !matches!(self.line, Line::Header { .. }) {
+            let fill = if self.chosen { Some(cx.style.selected) } else { self.tinted.then_some(cx.style.stripe) };
+            if let Some(fill) = fill {
+                ui.draw().fill(&PaintShape::Rect(cx.rect, egui::CornerRadius::ZERO), fill);
+            }
+            ui.draw().edge_rule(RuleKind::Divider, cx.rect, RectSide::Bottom);
+        }
         match self.line {
             Line::Row(line) => {
                 self.paint_label(ui, cx, command, line);
@@ -672,6 +718,8 @@ pub(super) fn show(ui: &mut Ui, now: f64, env: &mut Env<'_>, state: &mut DialogS
     let shown = recording_text(env, state);
     let start = state.recording.as_ref().is_some_and(|recording| !recording.started);
     let holds = env.holds.as_deref().is_some_and(|setting| setting.on);
+    // Narrowing to a section changes which keys are listed, so beside the sections the columns keep a set share.
+    let sectioned = env.options.key_sections.is_some();
     // A chord waiting in a cell keeps the cell open after its recording ended.
     let target = state.recording.as_ref().map(|recording| &recording.target).or(state.pending.as_ref().map(|pending| &pending.target));
     let focus = state.recording.is_some();
@@ -682,15 +730,17 @@ pub(super) fn show(ui: &mut Ui, now: f64, env: &mut Env<'_>, state: &mut DialogS
         focus,
         start,
         words,
+        ruled: sectioned,
         rows_key: env.part_key("row"),
         cells_key: env.part_key("cell"),
     };
+    let keys_width = |share: f32| if sectioned { ColumnWidth::fill(share) } else { ColumnWidth::Content };
     let mut columns = vec![
         ColumnSpec::new(COMMAND, words.command.clone(), ColumnWidth::fill(1.0)),
-        ColumnSpec::new(SHORTCUT, words.shortcut.clone(), ColumnWidth::Content).at_most(SHORTCUT_MOST),
+        ColumnSpec::new(SHORTCUT, words.shortcut.clone(), keys_width(SHORTCUT_SHARE)).at_most(SHORTCUT_MOST),
     ];
     if holds {
-        columns.push(ColumnSpec::new(HOLD, words.hold_column.clone(), ColumnWidth::Content).at_most(HOLD_MOST));
+        columns.push(ColumnSpec::new(HOLD, words.hold_column.clone(), keys_width(HOLD_SHARE)).at_most(HOLD_MOST));
     }
     let mut selection = Selection::new(position.into_iter().collect(), position, position);
     let reveal = if state.reveal { position } else { None };
@@ -701,11 +751,15 @@ pub(super) fn show(ui: &mut Ui, now: f64, env: &mut Env<'_>, state: &mut DialogS
         .selection(Bind::bound(&mut selection))
         .empty(words.no_matching_commands.clone())
         .rows_stamp(stamp)
+        .striped(sectioned)
         .deletable(editable);
+    table.banded = sectioned;
     if let Some(at) = reveal {
         table = table.reveal(at);
     }
-    let out = table.show_items(ui, &source, &mut |key, icx| CommandRow::new(&built.lines[*key], &row_env, icx.cells()));
+    let out = table.show_items(ui, &source, &mut |key, icx| {
+        CommandRow::new(&built.lines[*key], &row_env, icx.cells()).marked(icx.row.striped, icx.row.selected)
+    });
     apply(env, state, now, &built.lines, out);
 }
 

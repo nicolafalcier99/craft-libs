@@ -611,7 +611,6 @@ impl DialogState {
         self.collapsed.clear();
         // With sections, the table opens on the command's own.
         if let Some(sections) = &env.options.key_sections {
-            self.area = AreaId::All;
             self.section = env.keymap.bindable(command).map(|b| (sections.of)(b));
         }
         self.reveal = true;
