@@ -95,11 +95,6 @@ const AXIS_SLOP: f32 = 4.0;
 /// How far a Shift drag must swipe across its axis, further than it went along it, to take the other axis: enough that
 /// the wobble of a hand does not turn it.
 const TURN_SLOP: f32 = 14.0;
-/// How long a press rests on the line before it adds a key there, in seconds.
-const HOLD_SECONDS: f64 = 0.5;
-/// A pointer that moves further than this while it presses the line has not rested yet: the hold starts over. Under half
-/// a point, so that one pixel of a slow drag counts.
-const REST_SLOP: f32 = 0.4;
 
 /// The line ranks over the clip body (`Body, 2`) and under clip edges and keys, so an edge or a key at the same point
 /// wins the press.
@@ -158,7 +153,7 @@ impl ValueLineLook {
 /// What a press on the line grabbed, worked out when its drag started.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Grab {
-    /// A key this press added at `at` by resting on the line: moving the pointer now takes hold of it.
+    /// A key this press added at `at` with Option held: moving the pointer now takes hold of it.
     Added { at: Tick },
     /// The line's level, pressed at `y` where the line stood at `position`.
     Level { between: Option<(Tick, Tick)>, position: f32, y: f32 },
@@ -187,14 +182,6 @@ struct LineDrag {
     axis: Option<Axis>,
     /// Where the pointer last went on along that axis: a swipe the other way is measured from here.
     turn: Pos2,
-}
-
-/// Where a press on the line last came to rest, and since when; in the host's press slot.
-#[derive(Clone, Copy, Debug, Default)]
-struct LineRest {
-    press: Option<PressStart>,
-    at: Pos2,
-    since: f64,
 }
 
 /// The one axis a key dragged with Shift held moves on.
@@ -243,7 +230,7 @@ pub(super) fn cancel_lost_drag<C: Component>(
 ) -> Option<(LineOwner, EditEvent<ValueLineEdit>)> {
     let drag = cx.press_slot::<LineDrag>().as_mut().filter(|drag| !drag.over && lines.all(|line| line != drag.owner))?;
     drag.over = true;
-    // a key added by a hold has no gesture running until it moves
+    // a key added with Option has no gesture running until it moves
     if matches!(drag.grab, Grab::Added { .. }) {
         return None;
     }
@@ -322,6 +309,7 @@ fn key_index(owner: LineOwner, n: usize) -> u64 {
 /// - A drag is one gesture (`Begin`, `Update`, `Commit`, or `Cancel` with the edit it began from); an added or a
 ///   deleted key is one `Set` whose `before` is the inverse edit.
 /// - A click with no drag changes nothing, except a primary click on the line while `adding`, which adds a key.
+/// - A press on the line with Option (Alt) held adds a key there, which the same press drags.
 /// - The phases come from the host's press, one per pass; a second pass in a frame gets no new input, so it reports no
 ///   new press or release, and a drag reports an `Update` only when its edit changes: a resting drag reports nothing.
 /// - With Shift held a key drag moves the key in time only or in value only: the axis the pointer goes along from the
@@ -626,7 +614,7 @@ impl<'a> ValueLine<'a> {
                 Grab::Added { at } => Some(at),
                 _ => None,
             });
-            // A press resting on the line adds a key there; the pointer then drags that key.
+            // The pointer drags the key this press added.
             if let Some(at) = added {
                 match press.phase {
                     PressPhase::DragStart { start, pos, .. } | PressPhase::Drag { start, pos, .. } => {
@@ -647,35 +635,25 @@ impl<'a> ValueLine<'a> {
                 }
                 return events;
             }
-            if let PressPhase::Held { start, pos, .. } = press.phase
-                && !adding
-                && cx.press_slot::<LineDrag>().as_ref().is_none_or(|drag| drag.press != start)
-            {
-                let now = cx.response.ctx.input(|input| input.time);
-                let mut rest = cx.press_slot::<LineRest>().filter(|rest| rest.press == Some(start)).unwrap_or(LineRest {
-                    press: Some(start),
-                    at: start.origin,
-                    since: start.time,
-                });
-                if pos.distance(rest.at) > REST_SLOP {
-                    (rest.at, rest.since) = (pos, now);
-                }
-                *cx.press_slot::<LineRest>() = Some(rest);
-                let left = HOLD_SECONDS - (now - rest.since);
+            // Option (Alt) on the line adds a key there, which the same press drags.
+            let asked = match press.phase {
+                PressPhase::Down { start, .. } => Some(start),
+                // a click so short that no pass saw the button go down
+                PressPhase::Release { start, click: true, .. } => Some(start),
+                _ => None,
+            };
+            if let Some(start) = asked.filter(|_| press.mods.alt) {
                 let at = self.added_at(axis, start.origin.x);
-                if left > 0.0 {
-                    cx.response.ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
-                } else if !keys.iter().any(|key| key.at == at) {
+                if !keys.iter().any(|key| key.at == at) {
                     let position = self.position_at(at).unwrap_or_else(|| self.position_of(start.origin.y));
                     let before = ValueLineEdit::DeleteKey { at };
-                    events.edit = Some(EditEvent::set(Mixed::Same(before), ValueLineEdit::AddKey { at, position }, label, None));
-                    let rest = ValueLineEdit::DeleteKey { at };
-                    *cx.press_slot::<LineDrag>() = Some(LineDrag {
+                    events.edit = Some(EditEvent::set(Mixed::Same(before.clone()), ValueLineEdit::AddKey { at, position }, label, None));
+                    *cx.press_slot::<LineDrag>() = matches!(press.phase, PressPhase::Down { .. }).then(|| LineDrag {
                         owner: self.owner,
                         grab: Grab::Added { at },
                         id: GestureId::default(),
-                        rest: rest.clone(),
-                        now: rest,
+                        rest: before.clone(),
+                        now: before,
                         press: start,
                         over: false,
                         axis: None,

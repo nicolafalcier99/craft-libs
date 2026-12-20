@@ -1030,34 +1030,39 @@ fn added(seen: &Seen) -> Vec<(Tick, f32)> {
         .collect()
 }
 
-/// A press held still on the line adds one key there, after a moment: a click adds none, and the release after the key
-/// neither changes anything more nor selects the clip under the line.
+/// Option (Alt) and a click on the line add one key there; the release changes nothing more and selects nothing under
+/// the line. Without Option the same click adds none.
 #[trial]
-fn a_press_held_still_on_the_line_adds_a_key() {
+fn an_option_click_on_the_line_adds_a_key() {
     let (mut fixture, _, seen) = panel();
-    let from = press_line(&mut fixture, 4.0, 6);
-    assert!(added(&seen.borrow()).is_empty(), "a short press is not a hold");
-    for _ in 0..60 {
-        fixture.frame(Vec::new());
-    }
-    assert_eq!(added(&seen.borrow()), vec![(seconds(4.0), LEVEL)], "one key, where the line was held");
+    let from = press_line(&mut fixture, 4.0, 1);
     fixture.release_at(from);
     fixture.settle();
-    assert_eq!(line_events(&seen.borrow()).len(), 1, "the release changes nothing more");
-    assert!(!seen.borrow().edits.iter().any(|edit| matches!(edit, TimelineEdit::Select { .. })), "and selects nothing");
+    assert!(added(&seen.borrow()).is_empty(), "a plain click adds no key");
+    seen.borrow_mut().edits.clear();
+    fixture.hold(Modifiers::ALT);
+    let from = press_line(&mut fixture, 4.0, 1);
+    fixture.release_at(from);
+    fixture.hold(Modifiers::NONE);
+    fixture.settle();
+    assert_eq!(added(&seen.borrow()), vec![(seconds(4.0), LEVEL)], "one key, where the line was clicked");
+    assert_eq!(line_events(&seen.borrow()).len(), 1, "nothing but the added key");
+    assert!(!seen.borrow().edits.iter().any(|edit| matches!(edit, TimelineEdit::Select { .. })), "and nothing is selected");
 }
 
-/// The key a hold adds follows the pointer while the button stays down.
+/// The key an Option press adds follows the pointer while the button stays down.
 #[trial]
-fn the_key_a_hold_adds_can_be_dragged_in_the_same_press() {
+fn the_key_an_option_press_adds_can_be_dragged_in_the_same_press() {
     let (mut fixture, _, seen) = panel();
-    let from = press_line(&mut fixture, 4.0, 60);
-    assert_eq!(added(&seen.borrow()).len(), 1, "premise: the hold added a key");
+    fixture.hold(Modifiers::ALT);
+    let from = press_line(&mut fixture, 4.0, 1);
+    assert_eq!(added(&seen.borrow()).len(), 1, "premise: the press added a key");
     let end = from + vec2(20.0, -20.0);
     fixture.frame(vec![pointer::moved(from + vec2(10.0, -10.0))]);
     fixture.frame(vec![pointer::moved(end)]);
     fixture.frame(Vec::new());
     fixture.release_at(end);
+    fixture.hold(Modifiers::NONE);
     fixture.settle();
     match committed(&seen.borrow()) {
         Some(ValueLineEdit::MoveKey { from, to, position }) => {
@@ -1068,22 +1073,17 @@ fn the_key_a_hold_adds_can_be_dragged_in_the_same_press() {
     }
 }
 
-/// A press that moves the line before the hold is up stays a level drag, however long it lasts.
+/// Holding the button still on the line, with no Option, adds nothing.
 #[trial]
-fn a_level_drag_held_long_adds_no_key() {
+fn a_press_held_still_on_the_line_adds_no_key() {
     let (mut fixture, _, seen) = panel();
-    let from = Place::of(&fixture).at(4.0);
-    fixture.drag_hold_at(from, vec2(0.0, -12.0));
-    for _ in 0..60 {
-        fixture.frame(Vec::new());
-    }
-    fixture.release_at(from + vec2(0.0, -12.0));
+    let from = press_line(&mut fixture, 4.0, 90);
+    fixture.release_at(from);
+    fixture.settle();
     assert!(added(&seen.borrow()).is_empty(), "no key");
-    assert!(matches!(committed(&seen.borrow()), Some(ValueLineEdit::Level { .. })), "the level moved");
 }
 
-/// A slow, precise drag of the line is not a hold: the pointer never rests long enough, though it stays close to where
-/// it pressed for longer than a hold takes.
+/// A slow, precise drag of the line moves its level and adds no key, though it stays close to where it pressed.
 #[trial]
 fn a_slow_level_drag_adds_no_key() {
     let (mut fixture, _, seen) = panel();
