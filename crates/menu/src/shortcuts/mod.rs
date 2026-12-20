@@ -237,8 +237,8 @@ pub enum CellEdit {
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct KeySections {
-    /// Each section's name, already translated, and the colour of its keys in a dark theme. Text on a key is white
-    /// where that reads at 3:1 or better, else near black.
+    /// Each section's name, already translated, and the colour of its keys in a dark theme. Text on them is white, so
+    /// give colours white reads on.
     pub list: Vec<(String, egui::Color32)>,
     /// The colours in a light theme, in the order of [`list`](Self::list); a section past the end keeps its colour.
     pub light: Vec<egui::Color32>,

@@ -54,6 +54,9 @@ const WHOLE_COLUMNS: [ColumnWidth; 2] = [ColumnWidth::fill(0.82), ColumnWidth::f
 /// How many passes after opening the whole keyboard watches for a field that took the focus by itself.
 const OPENING_PASSES: u8 = 4;
 
+/// The text colour on every section's colour: one for all of them.
+const SECTION_INK: Color32 = Color32::WHITE;
+
 const KEY: PartKey = PartKey::new("key");
 const PAD: PartKey = PartKey::new("pad");
 const SECTION: PartKey = PartKey::new("section");
@@ -571,7 +574,7 @@ impl Component for KeyCaps {
                 }
                 let inner = cell.shrink2(vec2(4.0, 1.0));
                 let lines = if inner.height() >= 2.0 * style.line { 2 } else { 1 };
-                let words = StyleColor(ink_on(&view.colours));
+                let words = StyleColor(SECTION_INK);
                 draw.text(inner, &TextRun::new(view.legend.as_str()).role(style.text.role).color(words).wrap(Wrap::Clamp(lines)));
                 continue;
             }
@@ -609,7 +612,7 @@ impl Component for KeyCaps {
             let pad = (unit * 0.1).clamp(2.0, 4.0);
             let inner = cell.shrink2(vec2(pad, pad * 0.5));
             // A section colour picks its own text colour; outlines stay as they were.
-            let ink = if view.lit || view.colours.is_empty() { ink } else { StyleColor(ink_on(&view.colours)) };
+            let ink = if view.lit || view.colours.is_empty() { ink } else { StyleColor(SECTION_INK) };
             match self.names {
                 CapNames::Elided => {
                     let (top, bottom) = inner.split_top_bottom_at_fraction(0.5);
@@ -636,26 +639,6 @@ impl Component for KeyCaps {
     fn finish(self, cx: Cx<'_, Self>) -> PaneOutput {
         PaneOutput { response: cx.response.clone(), key: self.key, toggled: self.toggled, section: self.section }
     }
-}
-
-/// The text colour on a key filled with `colours`: white where it reads at 3:1 or better on every one of them, else
-/// white or near black, whichever reads better on the worst of them.
-fn ink_on(colours: &[Color32]) -> Color32 {
-    let luminance = |colour: Color32| {
-        let linear = egui::Rgba::from(colour);
-        0.2126 * linear.r() + 0.7152 * linear.g() + 0.0722 * linear.b()
-    };
-    let worst = |ink: Color32| {
-        let ink = luminance(ink) + 0.05;
-        colours
-            .iter()
-            .map(|&c| luminance(c) + 0.05)
-            .map(|ground| if ink > ground { ink / ground } else { ground / ink })
-            .fold(f32::INFINITY, f32::min)
-    };
-    let dark = Color32::from_rgb(18, 18, 18);
-    let white = worst(Color32::WHITE);
-    if white >= 3.0 || white >= worst(dark) { Color32::WHITE } else { dark }
 }
 
 /// Where the slices of a key of half size `half` start and end, in radians clockwise from twelve o'clock: one more

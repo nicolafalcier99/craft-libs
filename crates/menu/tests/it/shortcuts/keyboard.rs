@@ -371,9 +371,8 @@ fn inks_in(shapes: &[Shape], rect: egui::Rect) -> Vec<egui::Color32> {
 }
 
 #[trial]
-fn each_theme_paints_its_own_section_colours_and_text_that_reads_on_them() {
+fn each_theme_paints_its_own_section_colours_with_white_text_on_all_of_them() {
     let mut rig = themed_rig();
-    let dark_ink = egui::Color32::from_rgb(18, 18, 18);
     for (mode, loop_key, ink) in
         [(Mode::Dark, BETA, egui::Color32::WHITE), (Mode::Light, DEEP, egui::Color32::WHITE), (Mode::Dark, BETA, egui::Color32::WHITE)]
     {
@@ -384,13 +383,13 @@ fn each_theme_paints_its_own_section_colours_and_text_that_reads_on_them() {
         let fills = colours_in(&shapes, l);
         assert!(fills.contains(&loop_key), "{mode:?}: L wears Alpha's colour of this theme: {fills:?}");
         let inks = inks_in(&shapes, l);
-        assert!(!inks.is_empty() && inks.iter().all(|c| *c == ink), "{mode:?}: white reads on it: {inks:?}");
+        assert!(!inks.is_empty() && inks.iter().all(|c| *c == ink), "{mode:?}: white text: {inks:?}");
     }
-    // Beta's dark-theme colour is too pale for white text.
+    // One text colour for every section, also on Beta's pale dark-theme colour.
     let beta = rig.names_with(Role::BUTTON, "Beta").into_iter().next().expect("Beta's strip");
     let beta = cap(&rig, &beta).rect;
     let inks = inks_in(&rig.fixture.frame_shapes(), beta);
-    assert!(!inks.is_empty() && inks.iter().all(|c| *c == dark_ink), "dark text on the pale colour: {inks:?}");
+    assert!(!inks.is_empty() && inks.iter().all(|c| *c == egui::Color32::WHITE), "white on the pale colour too: {inks:?}");
     rig.fixture.theme(Mode::Light, Contrast::Standard).settle();
     let beta = rig.names_with(Role::BUTTON, "Beta").into_iter().next().expect("Beta's strip");
     let beta = cap(&rig, &beta).rect;
