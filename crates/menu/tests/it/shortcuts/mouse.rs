@@ -66,6 +66,17 @@ fn the_panel_says_what_each_gesture_does_with_the_keys_held() {
     assert!(shows(&rig, "Keep round"), "a fixed gesture says what the held key does");
 }
 
+/// With two keys held, one that only does the plain job adds no words to what the other does.
+#[trial]
+fn a_key_with_the_plain_job_adds_nothing_to_the_others() {
+    let mut rig = rig();
+    hold_shift(&mut rig);
+    let alt = rig.named("Alt", Role::BUTTON);
+    rig.fixture.click(&alt);
+    rig.pass();
+    assert!(shows(&rig, "Stay in place"), "Shift's job alone: Alt is set to the same trim");
+}
+
 /// A held key is given another job by picking it, and the dialog hands the jobs back.
 #[trial]
 fn a_held_key_is_given_another_job_by_picking_it() {

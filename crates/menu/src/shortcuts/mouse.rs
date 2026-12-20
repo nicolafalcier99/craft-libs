@@ -112,7 +112,9 @@ impl MouseGesture {
             } else {
                 values.get(&format!("{}.{key}", self.id)).map(|value| self.job_name(value))
             };
+            // a key that only does the plain job adds nothing to the others
             if let Some(job) = job
+                && job != self.plain
                 && !jobs.contains(&job)
             {
                 jobs.push(job);
