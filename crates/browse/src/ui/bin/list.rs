@@ -131,10 +131,10 @@ where
         request_rename(ui.ctx(), id, &key);
     }
 
-    let accepts = |drag: &ListDrag<K>, over: Option<&K>, _insert: usize| {
-        // Over an empty bin the drop goes into the bin shown.
-        user_order || over.is_none_or(|over| model.is_bin(over) && !inside_any(model, over, &drag.keys))
-    };
+    // The table takes its own rows anywhere, so its line shows where they land: a drag it refused would fall to the
+    // view's background, which moves the rows out of their bin though they were let go inside it. `reorder_event`
+    // makes nothing of a drop that changes no bin and keeps no order.
+    let accepts = |_: &ListDrag<K>, _: Option<&K>, _insert: usize| true;
     // A drag from elsewhere drops into a bin, or into the bin shown when the view is empty.
     let into_bin = |drag: &ListDrag<K>, at: &DropAt<K>| match at {
         DropAt::Onto(bin) => model.is_bin(bin) && !inside_any(model, bin, &drag.keys),

@@ -207,6 +207,103 @@ fn a_foreign_drop_off_the_bins_goes_into_the_shown_bin() {
     }
 }
 
+/// The root holds bin 1 and the items 30 and 31; bin 1 holds the items 10 and 11.
+struct Folder;
+
+impl BinModel<u32> for Folder {
+    fn children(&self, parent: Option<&u32>, out: &mut Vec<BinEntry<u32>>) {
+        match parent {
+            None => out.extend([BinEntry::Bin(1), BinEntry::Item(30), BinEntry::Item(31)]),
+            Some(1) => out.extend([BinEntry::Item(10), BinEntry::Item(11)]),
+            _ => {}
+        }
+    }
+
+    fn item(&self, key: &u32, item: &mut BinItem) {
+        item.name = match key {
+            1 => "Footage",
+            10 => "Beach.mov",
+            11 => "Dune.mov",
+            30 => "Title.png",
+            _ => "Voice.wav",
+        }
+        .to_owned();
+    }
+
+    fn cell(&self, _: &u32, _: &ColumnKey) -> String {
+        String::new()
+    }
+
+    fn is_bin(&self, key: &u32) -> bool {
+        *key == 1
+    }
+
+    fn parent(&self, key: &u32) -> Option<u32> {
+        matches!(key, 10 | 11).then_some(1)
+    }
+
+    fn count(&self, _: &u32) -> usize {
+        2
+    }
+}
+
+/// Drags the row `from` of the List view with bin 1 open to the row `to` (`None`: the empty background) and `by` from
+/// its centre, under the sort `sort` (`None`: User Order), and gives the drops reported.
+fn folder_drag(sort: Option<ColumnSort>, from: &str, to: Option<&str>, by: egui::Vec2) -> Vec<(Vec<u32>, Option<u32>)> {
+    let seen: Rc<RefCell<Vec<BinEvent<u32>>>> = Rc::default();
+    let events = seen.clone();
+    let mut state = BinState::<u32>::default();
+    state.settings.sort = sort;
+    state.expanded.set(&1, true);
+    let mut fixture = Fixture::new(move |ui| {
+        events.borrow_mut().extend(MediaBin::new("Project", Bind::bound(&mut state), &Folder).show(ui).events);
+    });
+    fixture.room(vec2(600.0, 700.0)).settle();
+    let start = fixture.by_label(from).expect("the dragged row").center();
+    let end = match to {
+        Some(to) => fixture.by_label(to).expect("the row dropped on").center(),
+        None => start + vec2(0.0, 300.0),
+    } + by;
+    fixture.drag_at(start, end - start).settle();
+    let seen = seen.borrow();
+    seen.iter()
+        .filter_map(|event| match event {
+            BinEvent::Drop { items, into } => Some((items.clone(), *into)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn sorts() -> [Option<ColumnSort>; 2] {
+    [None, Some(ColumnSort::new(ColumnKey::new("name"), false))]
+}
+
+/// A file of an open folder held and let go where it is, or over another file of that folder, stays in the folder.
+#[trial]
+fn a_file_let_go_within_its_folder_stays_in_it() {
+    for sort in sorts() {
+        for (to, by, place) in [("Beach.mov", vec2(20.0, 6.0), "itself"), ("Dune.mov", vec2(0.0, 0.0), "the file under it")] {
+            let drops = folder_drag(sort.clone(), "Beach.mov", Some(to), by);
+            assert!(drops.is_empty(), "sorted {}: let go on {place}: {drops:?}", sort.is_some());
+        }
+    }
+}
+
+/// Dragged out of the folder, onto a file beside it or the empty background, the file leaves; dragged among a folder's
+/// files, a file from outside goes into that folder.
+#[trial]
+fn a_file_moves_where_it_is_let_go() {
+    for sort in sorts() {
+        let sorted = sort.is_some();
+        for (to, place) in [(Some("Voice.wav"), "a file outside"), (None, "the empty background")] {
+            let drops = folder_drag(sort.clone(), "Beach.mov", to, vec2(0.0, 0.0));
+            assert!(matches!(drops.as_slice(), [(items, None)] if items == &[10]), "sorted {sorted}: let go on {place}: {drops:?}");
+        }
+        let drops = folder_drag(sort.clone(), "Voice.wav", Some("Dune.mov"), vec2(0.0, 0.0));
+        assert!(matches!(drops.as_slice(), [(items, Some(1))] if items == &[31]), "sorted {sorted}: let go among the folder's files: {drops:?}");
+    }
+}
+
 /// A drag in the Icon view begun in the space beside the first tile selects the tiles its rectangle sweeps, and only
 /// those.
 #[trial]
