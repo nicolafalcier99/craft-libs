@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 use craft_behavior::{ColumnKey, EditEvent, IconId, SelectionChange};
 use craft_timeline::ui::{
-    ClipFace, ContextTarget, DropPreview, TimeAxis, Timeline, TimelineDrop, TimelineEdit, TimelineRow, TimelineTool, TrackSwitch,
+    BodyDrag, ClipFace, ContextTarget, DropPreview, EndDrag, GestureKeys, TimeAxis, Timeline, TimelineDrop, TimelineEdit, TimelineRow, TimelineTool,
+    TrackSwitch,
 };
 use craft_timeline::ui::{HeaderLayout, SwitchFaces, stack};
 use craft_timeline::{ActionId, ActionKind, ClipEdge, ClipEdit, ClipId, ClipInfo, MasterVolume, SourcePatch, TimeRange, TimelineModel, TrackAction};
@@ -83,6 +84,7 @@ struct Sequence {
     refused: Vec<ClipId>,
     tool: TimelineTool,
     no_modifier_trims: bool,
+    keys: GestureKeys,
     /// Whether the panes take drops of items and of files, with a bin's item to drag shown over the panel.
     drops: bool,
     /// Whether an item dragged over a row previews a transition's span over its time, not a placeholder.
@@ -230,6 +232,7 @@ fn show(sequence: &RefCell<Sequence>, ui: &mut Ui) {
     }
     let (tool, no_modifier_trims, drops, faces) = (sequence.tool, sequence.no_modifier_trims, sequence.drops, sequence.faces.clone());
     let switch_parts = sequence.switch_parts.clone();
+    let keys = sequence.keys;
     let (lead, span_drops, snap) = (sequence.lead, sequence.span_drops, sequence.snap);
     // Keyed as a host keys it, so each track row carries its track key.
     let mut timeline = Timeline::new("Timeline", &mut *sequence)
@@ -237,6 +240,7 @@ fn show(sequence: &RefCell<Sequence>, ui: &mut Ui) {
         .snap(snap)
         .tool(tool)
         .no_modifier_trims(no_modifier_trims)
+        .gesture_keys(keys)
         .switch_parts(switch_parts);
     if let Some(faces) = faces {
         timeline = timeline.content(move |_, face, _, clip| faces.borrow_mut().push((clip.id, face.clone())));
@@ -319,6 +323,7 @@ fn panel_with(tracks: Vec<(TrackId, TrackKind, String)>, master: Option<f32>) ->
         refused: Vec::new(),
         tool: TimelineTool::Selection,
         no_modifier_trims: false,
+        keys: GestureKeys::default(),
         drops: false,
         span_drops: false,
         faces: None,
@@ -1121,6 +1126,48 @@ fn each_tool_starts_its_trim_at_an_edge() {
         let got = panel.clip_events().iter().find_map(|event| event.value().and_then(started));
         assert_eq!(got, Some(want), "{tool:?} with {mods:?} at {at:?}");
     }
+}
+
+/// The host says what each held key does: here Shift on a clip's end trims it in place, which keeps its start and stops
+/// at the next clip, Alt ripples, and Shift on a clip's body copies it. A Shift-click still picks a plain edit point.
+#[trial]
+fn held_keys_do_what_the_host_sets() {
+    let mut panel = panel();
+    let keys = GestureKeys::default().with_end([EndDrag::InPlace, EndDrag::Ripple, EndDrag::OneSide]).with_body([
+        BodyDrag::Copy,
+        BodyDrag::TrackOnly,
+        BodyDrag::Insert,
+    ]);
+    panel.set(|sequence| {
+        sequence.clips = vec![(ClipId(1), V1, span(2.0, 6.0)), (ClipId(3), V1, span(7.0, 10.0))];
+        sequence.keys = keys;
+    });
+    let lone_in = panel.at(V1, 2.0) + Vec2::new(EDGE_INSET, 0.0);
+    let room = panel.at(V1, 2.0).x - panel.at(V1, 6.0).x;
+    let held_drag = |panel: &mut Panel, mods: Modifiers, at: Pos2, by: Vec2| -> ClipEdit {
+        panel.clear();
+        panel.fixture.hold(mods);
+        panel.fixture.drag_at(at, by);
+        panel.fixture.hold(Modifiers::NONE);
+        panel.clip_events().iter().filter_map(|event| event.value().cloned()).next_back().expect("an edit")
+    };
+    // the left end dragged far left: it grows rightwards only as far as the next clip, one second away
+    let grown = held_drag(&mut panel, Modifiers::SHIFT, lone_in, Vec2::new(room, 0.0));
+    let ClipEdit::Trim { kind: TrimKind::InPlace, delta, .. } = grown else { panic!("a trim in place: {grown:?}") };
+    assert!(delta < Tick::ZERO && delta >= secs(-1.0), "grows up to the next clip: {delta:?}");
+    let rippled = held_drag(&mut panel, Modifiers::ALT, lone_in, Vec2::new(TRIM_TRAVEL, 0.0));
+    assert!(matches!(rippled, ClipEdit::Trim { kind: TrimKind::Ripple, .. }), "{rippled:?}");
+    let body = panel.at(V1, 4.0);
+    let copied = held_drag(&mut panel, Modifiers::SHIFT, body, Vec2::new(TRIM_TRAVEL, 0.0));
+    assert!(matches!(copied, ClipEdit::Move { copy: true, insert: false, delta, .. } if delta > Tick::ZERO), "{copied:?}");
+
+    panel.clear();
+    panel.fixture.hold(Modifiers::SHIFT);
+    panel.fixture.click_at(lone_in);
+    panel.fixture.hold(Modifiers::NONE);
+    let kinds: Vec<TrimKind> =
+        panel.edits().into_iter().filter_map(|edit| if let TimelineEdit::EditPoint { point, .. } = edit { Some(point.kind) } else { None }).collect();
+    assert_eq!(kinds, vec![TrimKind::Trim], "a click picks an edit point, which has no in-place kind");
 }
 
 /// A track whose model gives an edit grid finer than the frames (an audio track edited in audio time units) lands

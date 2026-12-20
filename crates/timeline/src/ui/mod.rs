@@ -30,6 +30,7 @@
 pub mod angles;
 pub mod clips;
 pub mod drops;
+mod gestures;
 pub mod graph;
 pub mod keyframes;
 pub mod markers;
@@ -53,9 +54,10 @@ pub mod waveform;
 pub use angles::{AngleCell, AngleGrid, AngleGridOutput, AngleSecondary, AngleWords};
 pub use clips::{
     ClipContent, ClipEdges, ClipFace, ClipFill, ClipLane, ClipLaneEvents, ClipLaneOutput, ClipLaneStyle, ClipLook, ContextTarget, LineOwner,
-    LockedClips, ThumbnailMode, TimelineTool, eased_thumbnail_tiles, edge_trim, thumbnail_tiles,
+    LockedClips, ThumbnailMode, TimelineTool, eased_thumbnail_tiles, edge_trim, edge_trim_with, thumbnail_tiles,
 };
 pub use drops::{DropBand, DropHover, DropPreview, TimelineDrop};
+pub use gestures::{BodyDrag, ClipClick, EndDrag, GestureKeys};
 pub use graph::{
     GraphAction, GraphCurve, GraphEditor, GraphEditorOutput, GraphInks, GraphKey, GraphKeyDrag, GraphKeyMove, GraphLayout, GraphMode, GraphRange,
     GraphScale, HandleMove, HandleSide, auto_range, nice_step,

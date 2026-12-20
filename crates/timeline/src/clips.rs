@@ -45,6 +45,8 @@ pub enum TrimKind {
     Stretch,
     /// The Remix tool's Out-edge trim, with no media limit.
     Remix,
+    /// An edge moved with the clip keeping its start: no other clip moves.
+    InPlace,
 }
 
 /// The clip edge a pointer grabs.

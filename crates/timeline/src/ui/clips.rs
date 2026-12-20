@@ -11,6 +11,7 @@ use std::sync::Arc;
 #[cfg(feature = "suite")]
 pub(crate) mod stories;
 
+use super::gestures::{BodyDrag, EndDrag, GestureKeys};
 use craft_behavior::{
     Axis, CursorIcon, CursorPriority, EditEvent, GestureId, HitLevel, HitPriority, MarqueeMode, MarqueeSelect, Metrics, Mixed, PartKey, PartRef,
     PointerButton, PressCancel, PressPhase, PressState, SelectionChange, Sense,
@@ -264,6 +265,29 @@ pub fn edge_trim(
     };
     // Nothing to roll against: a regular trim.
     Some(if kind == TrimKind::Roll && !has_partner { TrimKind::Trim } else { kind })
+}
+
+/// [`edge_trim`] with the host's keys: the Selection tool's trim at an edge is the job of the held key. Cmd with Shift
+/// rolls whatever the keys are set to.
+pub fn edge_trim_with(
+    keys: &GestureKeys,
+    tool: TimelineTool,
+    mods: craft_keymap::Mods,
+    no_modifier: bool,
+    distance: f32,
+    has_partner: bool,
+    zones: &EdgeZones,
+) -> Option<TrimKind> {
+    if tool != TimelineTool::Selection || (mods.cmd && mods.shift) {
+        return edge_trim(tool, mods.cmd, mods.shift, no_modifier, distance, has_partner, zones);
+    }
+    if keys.end_has(mods, EndDrag::Ripple) {
+        return Some(TrimKind::Ripple);
+    }
+    if keys.end_has(mods, EndDrag::InPlace) {
+        return Some(TrimKind::InPlace);
+    }
+    edge_trim(tool, false, false, no_modifier, distance, has_partner, zones)
 }
 
 /// How a video clip's thumbnails are laid out (Premiere's Video Thumbnails display setting). The variant names are the
@@ -609,6 +633,7 @@ pub(super) struct MoveStart {
     pressed: Pressed,
     pub origin: Pos2,
     tool: TimelineTool,
+    keys: GestureKeys,
     /// The grid of the lane the move began in: the move lands on it whatever rows the pointer crosses.
     grid: Option<FrameRate>,
 }
@@ -627,7 +652,7 @@ impl MoveStart {
         x: f32,
         mods: craft_keymap::Mods,
     ) -> Option<(ClipEdit, Option<Tick>)> {
-        let clip_lane = ClipLane::new(&[]).tool(self.tool).snap(snap).grid(self.grid);
+        let clip_lane = ClipLane::new(&[]).tool(self.tool).gesture_keys(self.keys).snap(snap).grid(self.grid);
         clip_lane.geometry(axis, lane, look).edit(&self.pressed, x, mods)
     }
 }
@@ -698,6 +723,10 @@ pub struct ClipLane<'a> {
     /// Premiere's Trim setting "Allow Selection tool to choose Roll and Ripple trims without modifier key".
     #[prop]
     no_modifier_trims: bool,
+    /// The job of each held key on clips. The default: Shift adds to the selection and keeps a move's time, Alt copies
+    /// and takes one side of a link, Cmd inserts and ripples.
+    #[prop]
+    gesture_keys: GestureKeys,
     /// With the Selection tool, a clip narrower than [`SHORT_CLIP_ZONES`] edge zones has no edge handles: a press
     /// anywhere on it picks it up, so a zoomed out timeline still moves clips.
     #[prop]
@@ -780,6 +809,7 @@ impl<'a> ClipLane<'a> {
             track: None,
             tool: TimelineTool::Selection,
             no_modifier_trims: false,
+            gesture_keys: GestureKeys::default(),
             move_short_clips: false,
             grid: None,
             snap: None,
@@ -832,6 +862,7 @@ impl<'a> ClipLane<'a> {
             lane,
             zones: look.zones,
             no_modifier_trims: self.no_modifier_trims,
+            keys: self.gesture_keys,
             move_short_clips: self.move_short_clips,
             grid: self.grid,
             tool: self.tool,
@@ -1141,7 +1172,7 @@ impl<'a> ClipLane<'a> {
         }
         if self.tool == TimelineTool::Zoom {
             if let PressPhase::Release { pos, click: true, .. } = phase {
-                events.zoom = Some((geometry.axis.tick_at(pos.x, geometry.lane.left()), mods.alt));
+                events.zoom = Some((geometry.axis.tick_at(pos.x, geometry.lane.left()), geometry.keys.zooms_out(mods)));
             }
             return;
         }
@@ -1168,7 +1199,7 @@ impl<'a> ClipLane<'a> {
                 let Some(clip) = clip else { return };
                 let (at, snapped) = geometry.snapped(geometry.rate_snap(from), &[]);
                 events.snapped_at = snapped;
-                events.step = Some(LaneStep::Set(ClipEdit::Cut { clip, at, all_tracks: mods.shift }));
+                events.step = Some(LaneStep::Set(ClipEdit::Cut { clip, at, all_tracks: geometry.keys.razor_cuts_all(mods) }));
                 return;
             }
             let grab = match track_select {
@@ -1186,7 +1217,7 @@ impl<'a> ClipLane<'a> {
                 _ => Vec::new(),
             };
             let held = geometry.clips.iter().map(|info| Held { id: info.id, range: info.range, source: info.source }).collect();
-            *cx.press_slot::<Pressed>() = Some(Pressed { grab, from, moving, linked: !mods.alt, held });
+            *cx.press_slot::<Pressed>() = Some(Pressed { grab, from, moving, linked: !geometry.keys.end_has(mods, EndDrag::OneSide), held });
         }
         let Some(pressed) = cx.press_slot::<Pressed>().clone() else { return };
         let Some(rest) = geometry.rest(&pressed) else { return };
@@ -1204,11 +1235,12 @@ impl<'a> ClipLane<'a> {
         match phase {
             PressPhase::DragStart { .. } => {
                 if matches!(rest, ClipEdit::Move { .. }) {
-                    events.move_start = Some(MoveStart { pressed: pressed.clone(), origin: start.origin, tool: self.tool, grid: self.grid });
+                    events.move_start =
+                        Some(MoveStart { pressed: pressed.clone(), origin: start.origin, tool: self.tool, keys: self.gesture_keys, grid: self.grid });
                 }
-                // With Shift held a drag leaves the selection alone: only a click changes it.
+                // With the key that adds to the selection held, a drag leaves it alone: only a click changes it.
                 if let Grab::Body(clip) = pressed.grab
-                    && !mods.shift
+                    && !self.gesture_keys.keeps_selection(mods)
                     && !self.selection.contains(&clip)
                 {
                     events.select = Some(SelectionChange::Set(vec![clip]));
@@ -1317,6 +1349,8 @@ impl<'a> ClipLane<'a> {
             if let Some(start) = press.phase.start()
                 && let Grab::Edge { clip, edge, kind, .. } = geometry.grab(start.origin.x, press.mods)
             {
+                // A click picks an edit point, and there is no in-place kind of one.
+                let kind = if kind == TrimKind::InPlace { TrimKind::Trim } else { kind };
                 events.edit_point = Some((EditPointInfo::new(clip, edge, kind), press.mods.shift));
             }
             return;
@@ -1768,6 +1802,7 @@ struct Lane<'a> {
     lane: Rect,
     zones: EdgeZones,
     no_modifier_trims: bool,
+    keys: GestureKeys,
     move_short_clips: bool,
     /// The grid drags land on, when not the view's frames.
     grid: Option<FrameRate>,
@@ -1886,7 +1921,7 @@ impl Lane<'_> {
             return body_at();
         }
         let partner = self.partner(hit.clip, hit.edge);
-        let trim = edge_trim(self.tool, mods.cmd, mods.shift, self.no_modifier_trims, hit.distance, partner.is_some(), &self.zones);
+        let trim = edge_trim_with(&self.keys, self.tool, mods, self.no_modifier_trims, hit.distance, partner.is_some(), &self.zones);
         match trim {
             Some(_) if !self.tool.trims_edge(hit.edge) => Grab::Body(hit.clip),
             Some(kind) => Grab::Edge { clip: hit.clip, edge: hit.edge, kind, partner },
@@ -1949,11 +1984,10 @@ impl Lane<'_> {
         }
     }
 
-    /// The selection change of a click on `clip` and whether the linked partners stay out: Shift and Cmd/Ctrl toggle,
-    /// Cmd/Ctrl and Alt leave the partners out (as Alt does for a trim), else replace.
+    /// The selection change of a click on `clip` and whether the linked partners stay out, as the held keys say.
     fn pick(&self, clip: ClipId, mods: craft_keymap::Mods) -> (Option<SelectionChange<ClipId>>, bool) {
-        let unlinked = mods.cmd || mods.alt;
-        if mods.shift || mods.cmd { (Some(SelectionChange::Toggle(clip)), unlinked) } else { (Some(SelectionChange::Set(vec![clip])), unlinked) }
+        let (toggle, unlinked) = self.keys.click_does(mods);
+        if toggle { (Some(SelectionChange::Toggle(clip)), unlinked) } else { (Some(SelectionChange::Set(vec![clip])), unlinked) }
     }
 
     /// The edit a drag reports before it moves: the gesture's start value.
@@ -2008,8 +2042,8 @@ impl Lane<'_> {
                     delta: self.rate_snap(moved),
                     track_delta: 0,
                     new_track: false,
-                    copy: mods.alt,
-                    insert: mods.cmd,
+                    copy: self.keys.body_has(mods, BodyDrag::Copy),
+                    insert: self.keys.body_has(mods, BodyDrag::Insert),
                 };
                 Some((edit, None))
             }
@@ -2040,9 +2074,10 @@ impl Lane<'_> {
                         (end - last, end_hit)
                     };
                     // Shift moves to another track only: the clips keep their time, and nothing snaps.
-                    let (delta, hit) = if mods.shift { (Tick::ZERO, None) } else { (offset.max(-first), hit) };
-                    let edit =
-                        ClipEdit::Move { clips: pressed.moving.clone(), delta, track_delta: 0, new_track: false, copy: mods.alt, insert: mods.cmd };
+                    let (delta, hit) = if self.keys.body_has(mods, BodyDrag::TrackOnly) { (Tick::ZERO, None) } else { (offset.max(-first), hit) };
+                    let copy = self.keys.body_has(mods, BodyDrag::Copy);
+                    let insert = self.keys.body_has(mods, BodyDrag::Insert);
+                    let edit = ClipEdit::Move { clips: pressed.moving.clone(), delta, track_delta: 0, new_track: false, copy, insert };
                     Some((edit, hit))
                 }
                 _ => None,
@@ -2062,6 +2097,20 @@ impl Lane<'_> {
                 let delta = (target - cut).clamp(lowest, highest);
                 let hit = hit.filter(|_| delta == target - cut);
                 Some((ClipEdit::Roll { left: left.id, right: right.id, delta }, hit))
+            }
+            // The clip keeps its start, so its end is what moves: a drag of the In edge right pulls the end left.
+            Grab::Edge { clip, edge: ClipEdge::In, kind: TrimKind::InPlace, .. } => {
+                let info = held(clip)?;
+                let end = info.range.end();
+                let (target, hit) = self.snapped(self.rate_snap(end - moved), &[clip]);
+                let next = self.clips.iter().filter(|other| other.id != clip && other.range.start >= end).map(|other| other.range.start).min();
+                let mut lowest = next.map_or(Tick::MIN, |next| end - next);
+                if let Some(source) = info.source {
+                    lowest = lowest.max(source.start - info.range.start);
+                }
+                let delta = (end - target).clamp(lowest, info.range.duration - frame);
+                let hit = hit.filter(|_| delta == end - target);
+                Some((ClipEdit::Trim { clip, edge: ClipEdge::In, kind: TrimKind::InPlace, delta, linked: pressed.linked }, hit))
             }
             Grab::Edge { clip, edge, kind, .. } => {
                 let info = held(clip)?;

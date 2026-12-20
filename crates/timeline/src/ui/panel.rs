@@ -2,6 +2,7 @@
 //! caption, video and audio panes as three [`TrackStack`]s in one [`TimelineView`], over the app's [`TimelineModel`].
 //! Every change the user makes comes out as a [`TimelineEdit`].
 
+use super::gestures::GestureKeys;
 use std::any::Any;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -314,6 +315,9 @@ pub struct Timeline<'a, M: TimelineModel> {
     /// Allow the Selection tool to choose Roll and Ripple trims without a modifier key.
     #[prop]
     no_modifier_trims: bool,
+    /// The job of each held key on clips ([`ClipLane::gesture_keys`]).
+    #[prop]
+    gesture_keys: GestureKeys,
     /// With the Selection tool, a clip too narrow for edge handles is picked up whole ([`ClipLane::move_short_clips`]).
     #[prop]
     move_short_clips: bool,
@@ -407,6 +411,7 @@ impl<'a, M: TimelineModel> Timeline<'a, M> {
             snap_playhead: true,
             linked_selection: true,
             no_modifier_trims: false,
+            gesture_keys: GestureKeys::default(),
             move_short_clips: false,
             follow: FollowMode::Page,
             playing: false,
@@ -963,6 +968,7 @@ struct Panes<'p, 'a> {
     scrub_targets: (&'p SnapTargets, bool),
     tool: TimelineTool,
     no_modifier_trims: bool,
+    gesture_keys: GestureKeys,
     move_short_clips: bool,
     content: Option<&'p ClipContent<'a>>,
     /// The clips of each of the model's tracks, by its place in the model's tracks.
@@ -1029,6 +1035,7 @@ impl Panes<'_, '_> {
                 .track(track.id)
                 .tool(self.tool)
                 .no_modifier_trims(self.no_modifier_trims)
+                .gesture_keys(self.gesture_keys)
                 .move_short_clips(self.move_short_clips)
                 .snap(self.targets)
                 .locked(track.locked.unwrap_or(false))
@@ -1352,6 +1359,7 @@ impl<M: TimelineModel> Timeline<'_, M> {
             snap_playhead,
             linked_selection,
             no_modifier_trims,
+            gesture_keys,
             move_short_clips,
             follow,
             playing,
@@ -1469,6 +1477,7 @@ impl<M: TimelineModel> Timeline<'_, M> {
                     scrub_targets: (&all_targets, snap && snap_playhead),
                     tool,
                     no_modifier_trims,
+                    gesture_keys,
                     move_short_clips,
                     content: content.as_ref(),
                     clips: &clips,
