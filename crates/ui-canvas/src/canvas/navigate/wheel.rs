@@ -188,7 +188,7 @@ impl WheelNavigation {
         }
         self.fine_zoom |= input.fingers || !(lines.is_finite() && lines.fract() == 0.0);
         let fine_zoom = self.fine_zoom;
-        let scheme = matches!(options.wheel, WheelScheme::Scroll | WheelScheme::Zoom);
+        let scheme = matches!(options.wheel, WheelScheme::Scroll | WheelScheme::Zoom) && !options.modifier_wheel_zooms;
         if !options.ctrl_wheel_sideways || !scheme || fine_zoom || input.mods.alt || !(input.mods.cmd || input.mods.ctrl) {
             return None;
         }
@@ -245,7 +245,9 @@ impl WheelNavigation {
         // Whether the modifiers zoom, the zoom factor of one line, and whether Shift turns the zoom into ladder steps.
         let (zooms, line_factor, ladder) = match options.wheel {
             WheelScheme::Scroll => (Self::alt_gesture(input.mods, input.os), Self::NOTCH, true),
-            WheelScheme::Zoom => ((plain || ctrl_zooms) && !input.mods.alt, Self::NOTCH, true),
+            WheelScheme::Zoom => {
+                (((plain || ctrl_zooms) && !input.mods.alt) || (options.modifier_wheel_zooms && (!plain || input.mods.alt)), Self::NOTCH, true)
+            }
             WheelScheme::Acrobat => (!plain, WheelScheme::ACROBAT_NOTCH, false),
             WheelScheme::Document => return self.classify_document(input, notch, scroll_finite),
         };

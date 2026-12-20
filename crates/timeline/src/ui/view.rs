@@ -433,6 +433,9 @@ pub struct TimelineView<'a> {
     /// What a plain wheel scrolls.
     #[prop]
     wheel_scroll: WheelScroll,
+    /// The wheel zooms with Alt, Ctrl or Cmd held, and never scrolls sideways under them.
+    #[prop]
+    modifier_zooms: bool,
     /// Under [`strip`](Self::strip): keeps the horizontal bar, whose thumb ends zoom.
     #[prop(flag)]
     bar: bool,
@@ -526,6 +529,7 @@ impl<'a> TimelineView<'a> {
             overlay: None,
             chrome: Chrome::Full,
             wheel_scroll: WheelScroll::Tracks,
+            modifier_zooms: false,
             bar: false,
             fitted: None,
             fit_asked: false,
@@ -776,7 +780,8 @@ impl<'a> TimelineView<'a> {
     /// Reads this pass's wheel into `next`.
     fn wheel(&mut self, wheel: Wheel, next: &mut TimeView, at: Tick, width: f32) {
         let pinched = (f64::from(wheel.zoom) - 1.0).abs() > PINCH_EPSILON;
-        if pinched || ((wheel.zooms || wheel.mods.alt) && wheel.scroll.y != 0.0) {
+        let held = self.modifier_zooms && (wheel.mods.cmd || wheel.mods.ctrl);
+        if pinched || ((wheel.zooms || wheel.mods.alt || held) && wheel.scroll.y != 0.0) {
             let factor = if pinched { f64::from(wheel.zoom) } else { wheel_zoom_factor(wheel.scroll.y) };
             if factor.is_finite() {
                 self.zoom(next, factor, at, width);
