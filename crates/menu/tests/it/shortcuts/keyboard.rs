@@ -253,7 +253,8 @@ fn the_sectioned_keyboard_has_upper_function_keys_and_a_number_pad() {
     let rig = sectioned_rig();
     cap(&rig, "F13");
     cap(&rig, "F24");
-    assert_eq!(rig.names_with(Role::BUTTON, "7").iter().filter(|name| *name == "7").count(), 2, "7 and numpad 7");
+    cap(&rig, "7");
+    cap(&rig, "Numpad7");
     assert!(rig.fixture.by_label("Alpha").is_some() || painted(&rig, "Alpha"), "the sections are named");
     assert!(painted(&rig, "Beta"), "the sections are named");
 }
@@ -321,4 +322,18 @@ fn a_key_shows_every_section_until_modifiers_are_held() {
     let s = cap(&rig, &save).rect;
     let held = colours_in(&rig.fixture.frame_shapes(), s);
     assert!(held.contains(&ALPHA) && !held.contains(&BETA), "⌘S alone: {held:?}");
+}
+
+/// The number pad's keys are recorded as themselves, apart from the number row.
+#[trial]
+fn a_pad_key_clicked_while_recording_is_the_pads_own() {
+    let mut rig = sectioned_rig();
+    let l = rig.names_with(Role::BUTTON, "Loop").into_iter().next().expect("the L key");
+    click_cap(&mut rig, &l);
+    let recorder = rig.names_with(Role::BUTTON, "New shortcut").into_iter().next().expect("the recorder");
+    rig.click(&recorder);
+    click_cap(&mut rig, "Numpad5");
+    let keys = rig.shared.borrow().km.bindings(&craft_keymap::CommandRef::new("timeline.loop"));
+    assert!(keys.iter().any(|binding| binding.trigger.chord.key == craft_keymap::Key::Numpad5), "the pad's 5 runs Loop: {keys:?}");
+    assert!(!keys.iter().any(|binding| binding.trigger.chord.key == craft_keymap::Key::Num5), "not the number row's: {keys:?}");
 }

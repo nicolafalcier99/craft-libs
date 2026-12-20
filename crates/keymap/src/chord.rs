@@ -134,6 +134,23 @@ macro_rules! keys {
             Key::Slash | Key::Questionmark => "Slash",
             Key::IntlBackslash => "IntlBackslash",
             Key::Exclamationmark => "Digit1",
+            Key::Numpad0 => "Numpad0",
+            Key::Numpad1 => "Numpad1",
+            Key::Numpad2 => "Numpad2",
+            Key::Numpad3 => "Numpad3",
+            Key::Numpad4 => "Numpad4",
+            Key::Numpad5 => "Numpad5",
+            Key::Numpad6 => "Numpad6",
+            Key::Numpad7 => "Numpad7",
+            Key::Numpad8 => "Numpad8",
+            Key::Numpad9 => "Numpad9",
+            Key::NumpadEnter => "NumpadEnter",
+            Key::NumpadAdd => "NumpadAdd",
+            Key::NumpadSubtract => "NumpadSubtract",
+            Key::NumpadMultiply => "NumpadMultiply",
+            Key::NumpadDivide => "NumpadDivide",
+            Key::NumpadDecimal => "NumpadDecimal",
+            Key::NumpadEqual => "NumpadEqual",
         }
     }
             /// Every key, in declaration order.
@@ -177,6 +194,7 @@ keys! {
     Comma => ",", Period => ".", Slash => "/", IntlBackslash => "IntlBackslash",
     Colon => ":", Pipe => "|", Questionmark => "?", Exclamationmark => "!",
     OpenCurlyBracket => "{", CloseCurlyBracket => "}",
+    Numpad0 => "Numpad0", Numpad1 => "Numpad1", Numpad2 => "Numpad2", Numpad3 => "Numpad3", Numpad4 => "Numpad4", Numpad5 => "Numpad5", Numpad6 => "Numpad6", Numpad7 => "Numpad7", Numpad8 => "Numpad8", Numpad9 => "Numpad9", NumpadEnter => "NumpadEnter", NumpadAdd => "NumpadAdd", NumpadSubtract => "NumpadSubtract", NumpadMultiply => "NumpadMultiply", NumpadDivide => "NumpadDivide", NumpadDecimal => "NumpadDecimal", NumpadEqual => "NumpadEqual",
 }
 
 /// Key aliases beyond the canonical and egui variant names. Matched without regard to ASCII case.
@@ -254,6 +272,31 @@ impl Key {
                 | Key::X
                 | Key::Y
                 | Key::Z
+        )
+    }
+
+    /// A key of the number pad. Its press also reports a main-block key as typed (`1`, Enter, `+`);
+    /// [`Layout::set_separate_numpad`](crate::Layout::set_separate_numpad) says whether that one counts.
+    pub const fn is_numpad(self) -> bool {
+        matches!(
+            self,
+            Key::Numpad0
+                | Key::Numpad1
+                | Key::Numpad2
+                | Key::Numpad3
+                | Key::Numpad4
+                | Key::Numpad5
+                | Key::Numpad6
+                | Key::Numpad7
+                | Key::Numpad8
+                | Key::Numpad9
+                | Key::NumpadEnter
+                | Key::NumpadAdd
+                | Key::NumpadSubtract
+                | Key::NumpadMultiply
+                | Key::NumpadDivide
+                | Key::NumpadDecimal
+                | Key::NumpadEqual
         )
     }
 

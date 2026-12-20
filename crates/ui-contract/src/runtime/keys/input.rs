@@ -810,6 +810,7 @@ pub(crate) fn input_hook(ctx: &Context, input: &RawInput, events: &mut Vec<Arriv
     let press_captured = crate::runtime::pointer::press_captured_in(ctx, viewport) || crate::runtime::drag::running(ctx);
     let tab_in_egui = record.tab_in_egui || focus::tab_has_no_stop(ctx, viewport);
     let latest_pointer = ctx.input_for(viewport, |state| state.pointer.latest_pos());
+    let separate_numpad = ctx.data(|data| data.get_temp(super::separate_numpad_id())).unwrap_or(false);
     let (batch, visible, later, split) = with(ctx, viewport, |stage| {
         let primary_drag_escape = stage
             .primary_drag_escape
@@ -818,6 +819,7 @@ pub(crate) fn input_hook(ctx: &Context, input: &RawInput, events: &mut Vec<Arriv
         let claims = stage_claims(&record, target_canvas.as_ref(), stage);
         let edits = |command| !record.host && keys.is_some_and(|keys| keys.edits.contains(command));
         stage.layout.set_latin(input.keyboard_layout_is_latin);
+        stage.layout.set_separate_numpad(separate_numpad);
         let strip = Strip {
             os,
             layout: &stage.layout,

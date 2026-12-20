@@ -123,6 +123,8 @@ pub struct Layout {
     letters: BTreeMap<Key, char>,
     /// See [`Layout::with_position_fallback`].
     pub(crate) position_fallback: bool,
+    /// See [`Layout::set_separate_numpad`].
+    separate_numpad: bool,
     /// A real bracket was typed ([`Layout::adjust`]): the bracket fallback would only steal keys.
     brackets: bool,
     /// A [`SYMBOL_TABLE`] layout's own symbol was seen: its keys are the brush keys, not the
@@ -138,6 +140,7 @@ impl Default for Layout {
             chars: BTreeMap::new(),
             letters: BTreeMap::new(),
             position_fallback: true,
+            separate_numpad: false,
             brackets: false,
             table_layout: false,
         }
@@ -242,6 +245,12 @@ impl Layout {
         }
     }
 
+    /// false: a number pad key runs its own binding, else the binding of the main-block key it types. true: only its
+    /// own, and the recorder records it as itself.
+    pub fn set_separate_numpad(&mut self, separate: bool) {
+        self.separate_numpad = separate;
+    }
+
     /// The character known to be typed without modifiers at the punctuation position `physical`.
     pub fn char_at(&self, physical: Key) -> Option<char> {
         self.chars.get(&physical).copied()
@@ -274,6 +283,13 @@ impl Layout {
     /// `None` when the press names no key.
     pub fn resolve(&self, input: &KeyInput) -> Option<Chord> {
         let held = input.mods;
+        if let Some(pad) = input.physical.filter(|k| k.is_numpad()) {
+            if self.separate_numpad {
+                return Some(Chord::new(held, pad));
+            }
+            // Read as the main-block key it types, as if the pad had no keys of its own.
+            return self.resolve(&KeyInput { physical: None, ..*input });
+        }
         let latin = input.latin.map(|c| Key::from_char(c).filter(|k| k.is_letter()));
         if let Some(Some(letter)) = latin {
             return Some(Chord::new(held, letter));
@@ -314,6 +330,13 @@ impl Layout {
     /// same press written as Shift with a US base key (`Shift+;` for `:`), `=` for `+` and `+`
     /// for Shift+`=`, and on the digit row the position's digit.
     pub fn candidates(&self, input: &KeyInput) -> Vec<Chord> {
+        if let Some(pad) = input.physical.filter(|k| k.is_numpad()) {
+            let mut out = vec![Chord::new(input.mods, pad)];
+            if !self.separate_numpad {
+                out.extend(self.candidates(&KeyInput { physical: None, ..*input }));
+            }
+            return out;
+        }
         let Some(first) = self.resolve(input) else { return Vec::new() };
         let mut out = Vec::with_capacity(4);
         let mut push = |chord: Chord| {
@@ -441,5 +464,32 @@ impl Layout {
             (Some(u), None) => u.to_string(),
             _ => typed.to_string(),
         })
+    }
+}
+
+#[cfg(test)]
+mod numpad_tests {
+    use super::*;
+
+    /// The pad's `1`: egui types `1` and reports the pad as the physical key.
+    fn pad_one() -> KeyInput {
+        KeyInput::new(Mods::NONE).with_typed(Key::Num1).with_physical(Key::Numpad1)
+    }
+
+    #[test]
+    fn a_pad_key_tries_its_own_chord_and_then_the_one_it_types() {
+        let layout = Layout::new();
+        assert_eq!(layout.candidates(&pad_one()), [Chord::plain(Key::Numpad1), Chord::plain(Key::Num1)]);
+        assert_eq!(layout.resolve(&pad_one()), Some(Chord::plain(Key::Num1)), "and records as before");
+    }
+
+    #[test]
+    fn a_separate_pad_key_is_only_itself() {
+        let mut layout = Layout::new();
+        layout.set_separate_numpad(true);
+        assert_eq!(layout.candidates(&pad_one()), [Chord::plain(Key::Numpad1)]);
+        assert_eq!(layout.resolve(&pad_one()), Some(Chord::plain(Key::Numpad1)));
+        let main = KeyInput::new(Mods::NONE).with_typed(Key::Num1).with_physical(Key::Num1);
+        assert_eq!(layout.candidates(&main), [Chord::plain(Key::Num1)], "the number row is untouched");
     }
 }

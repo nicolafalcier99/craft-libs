@@ -76,6 +76,17 @@ pub struct KeyRelease {
     pub presses_before: Vec<egui::Pos2>,
 }
 
+/// Where [`set_separate_numpad`] keeps its setting.
+fn separate_numpad_id() -> egui::Id {
+    egui::Id::new("craft.keys.separateNumpad")
+}
+
+/// Whether number pad keys are keys of their own ([`craft_keymap::Layout::set_separate_numpad`]); false until an app
+/// turns it on. Takes effect from the next pass.
+pub fn set_separate_numpad(ctx: &Context, separate: bool) {
+    ctx.data_mut(|data| data.insert_temp(separate_numpad_id(), separate));
+}
+
 /// Reads the first recorded release of `key` in this pass, regardless of its focus target.
 pub fn release(ctx: &Context, key: Key) -> Option<KeyRelease> {
     current(ctx, |stage| stage.releases.iter().find(|(up, _)| *up == key).map(|(_, release)| release.clone()))

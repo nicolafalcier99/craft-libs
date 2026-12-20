@@ -115,7 +115,7 @@ enum Cap {
     CapsLock,
     /// Win on Windows, Super on Linux; a Mac has none.
     System,
-    /// A number pad key: it types the same key as its twin in the main block.
+    /// A number pad key, apart from its twin in the main block.
     Pad(Key),
     /// A number pad key nothing can bind.
     Inert(&'static str),
@@ -301,6 +301,8 @@ pub(crate) struct KeyboardState {
     /// Passes since opening, up to [`OPENING_PASSES`]: until then a field focused by no press of the pointer gives the
     /// focus back, so keys pressed at once are picked, not typed.
     opening: u8,
+    /// Number pad keys held now, each with the main-block key its press typed.
+    pads: Vec<(Key, Key)>,
     /// Every binding by effective chord, rebuilt when the overrides change.
     index: Option<Arc<(Overrides, Index)>>,
 }
@@ -749,6 +751,21 @@ fn cap_legend(say: &Say, key: Key, platform: Platform) -> String {
     printed.to_owned()
 }
 
+/// What a number pad cap prints: the character it types, or the Enter key's word.
+fn pad_legend(say: &Say, key: Key, platform: Platform) -> String {
+    let printed = match key {
+        Key::NumpadEnter => return cap_legend(say, Key::Enter, platform),
+        Key::NumpadAdd => "+",
+        Key::NumpadSubtract => "-",
+        Key::NumpadMultiply => "*",
+        Key::NumpadDivide => "/",
+        Key::NumpadDecimal => ".",
+        Key::NumpadEqual => "=",
+        other => other.name().trim_start_matches("Numpad"),
+    };
+    printed.to_owned()
+}
+
 /// The holder's label, with its scope when that is not Application.
 fn holder_text(say: &Say, keymap: &Keymap, h: &KeyHolder) -> String {
     let label = say.label_of(keymap, &h.holder.command);
@@ -788,21 +805,21 @@ fn whole_layout(sections: usize, mac: bool) -> Vec<(Cap, Vec2, f32, f32)> {
     }
     let pad = |key| Cap::Pad(key);
     let first: [[Cap; 4]; 3] = [
-        [Cap::Inert("clear"), pad(Key::Equals), pad(Key::Slash), Cap::Inert("*")],
-        [pad(Key::Num7), pad(Key::Num8), pad(Key::Num9), pad(Key::Minus)],
-        [pad(Key::Num4), pad(Key::Num5), pad(Key::Num6), pad(Key::Plus)],
+        [Cap::Inert("clear"), pad(Key::NumpadEqual), pad(Key::NumpadDivide), pad(Key::NumpadMultiply)],
+        [pad(Key::Numpad7), pad(Key::Numpad8), pad(Key::Numpad9), pad(Key::NumpadSubtract)],
+        [pad(Key::Numpad4), pad(Key::Numpad5), pad(Key::Numpad6), pad(Key::NumpadAdd)],
     ];
     for (r, row) in first.into_iter().enumerate() {
         for (c, cap) in row.into_iter().enumerate() {
             placed.push((cap, vec2(PAD_AT + c as f32, main_at + r as f32), 1.0, 1.0));
         }
     }
-    for (c, key) in [Key::Num1, Key::Num2, Key::Num3].into_iter().enumerate() {
+    for (c, key) in [Key::Numpad1, Key::Numpad2, Key::Numpad3].into_iter().enumerate() {
         placed.push((pad(key), vec2(PAD_AT + c as f32, main_at + 3.0), 1.0, 1.0));
     }
-    placed.push((pad(Key::Enter), vec2(PAD_AT + 3.0, main_at + 3.0), 1.0, 2.0));
-    placed.push((pad(Key::Num0), vec2(PAD_AT, main_at + 4.0), 2.0, 1.0));
-    placed.push((pad(Key::Period), vec2(PAD_AT + 2.0, main_at + 4.0), 1.0, 1.0));
+    placed.push((pad(Key::NumpadEnter), vec2(PAD_AT + 3.0, main_at + 3.0), 1.0, 2.0));
+    placed.push((pad(Key::Numpad0), vec2(PAD_AT, main_at + 4.0), 2.0, 1.0));
+    placed.push((pad(Key::NumpadDecimal), vec2(PAD_AT + 2.0, main_at + 4.0), 1.0, 1.0));
     placed
 }
 
@@ -854,7 +871,10 @@ fn cap_views(env: &Env<'_>, state: &KeyboardState, index: &Index, mods: Mods, do
                     view.class = Class::of(holders);
                     let first = holders.iter().find(|h| h.scope.is_app()).or(holders.first());
                     view.title = first.map(|h| say.label_of(env.keymap, &h.holder.command));
-                    view.legend = cap_legend(say, key, platform);
+                    view.legend = match cap {
+                        Cap::Pad(key) => pad_legend(say, key, platform),
+                        _ => cap_legend(say, key, platform),
+                    };
                     let spoken =
                         if mods.is_none() { say.key_word(key, platform) } else { say.trigger(&Trigger::single(Chord { mods, key }), platform) };
                     let mut names: Vec<String> = Vec::new();
@@ -945,6 +965,21 @@ pub(crate) fn show(ui: &mut Ui, _cx: &mut BodyCx<'_>, env: &mut Env<'_>, state: 
         let (held, keys) = ui.input(|i| (Mods::from_egui(&i.modifiers, platform), i.keys_down.iter().copied().collect::<Vec<_>>()));
         mods = Mods { cmd: mods.cmd || held.cmd, ctrl: mods.ctrl || held.ctrl, alt: mods.alt || held.alt, shift: mods.shift || held.shift };
         down = keys.into_iter().filter_map(Key::from_egui).collect();
+        // egui lists a held pad key as the key it types; light the pad's own cap instead.
+        ui.input(|i| {
+            for event in &i.events {
+                let egui::Event::Key { key, physical_key: Some(physical), pressed, .. } = event else { continue };
+                let Some(pad) = Key::from_egui(*physical).filter(|k| k.is_numpad()) else { continue };
+                state.keyboard.pads.retain(|(held, _)| *held != pad);
+                if let Some(typed) = Key::from_egui(*key).filter(|_| *pressed) {
+                    state.keyboard.pads.push((pad, typed));
+                }
+            }
+        });
+        for &(pad, typed) in &state.keyboard.pads {
+            down.retain(|key| *key != typed);
+            down.push(pad);
+        }
         if state.keyboard.opening < OPENING_PASSES && !ui.is_sizing_pass() {
             // A field focused by the person's own press stays focused.
             let pointer = ui.input(|i| i.pointer.any_pressed() || i.pointer.any_down() || i.pointer.any_released());
@@ -964,8 +999,9 @@ pub(crate) fn show(ui: &mut Ui, _cx: &mut BodyCx<'_>, env: &mut Env<'_>, state: 
             let typing = ui.ctx().text_edit_focused();
             ui.input_mut(|i| {
                 i.events.retain(|event| {
-                    let egui::Event::Key { key, pressed: true, repeat: false, .. } = event else { return true };
-                    let Some(key) = Key::from_egui(*key) else { return true };
+                    let egui::Event::Key { key, physical_key, pressed: true, repeat: false, .. } = event else { return true };
+                    let pad = physical_key.and_then(Key::from_egui).filter(|k| k.is_numpad());
+                    let Some(key) = pad.or_else(|| Key::from_egui(*key)) else { return true };
                     let editing = matches!(key, Key::A | Key::C | Key::V | Key::X | Key::Z);
                     if matches!(key, Key::Escape | Key::Tab | Key::Enter) || (typing && (editing || !(mods.cmd || mods.ctrl))) {
                         return true;
