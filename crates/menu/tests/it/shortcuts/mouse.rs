@@ -131,3 +131,27 @@ fn what_the_gestures_do_lines_up_in_a_column() {
     assert!((picked.left() - told.left()).abs() < 24.0, "{} beside {}", picked.left(), told.left());
     assert!(told.top() > picked.bottom(), "a line each");
 }
+
+/// One long name among short ones, in a window with no room for them all in one row.
+fn with_one_long_tool(options: &mut Options) {
+    with_a_mouse(options);
+    options.size = Some(egui::vec2(1000.0, 1200.0));
+    if let Some(mouse) = options.mouse.as_mut() {
+        mouse.tools = ["tool.ellipse", "timeline.loop", "type.bold", "file.save", "file.export", "object.front"]
+            .into_iter()
+            .map(|command| MouseTool::new(command, IconId::new("select")))
+            .collect();
+    }
+}
+
+/// The tools' columns are as wide as the longest name needs: no tool's name is cut.
+#[trial]
+fn a_long_tool_name_is_not_cut() {
+    let mut rig = Rig::tuned(Platform::Windows, with_one_long_tool);
+    rig.fixture.room(egui::vec2(1100.0, 1300.0));
+    rig.pass();
+    rig.pass();
+    let names = rig.fixture.texts();
+    let long = names.iter().find(|shown| shown.text == "Elliptical Marquee Tool  M");
+    assert!(long.is_some_and(|shown| !shown.elided && shown.clip.contains_rect(shown.rect)), "the long name is cut: {long:?}");
+}

@@ -12,7 +12,7 @@ use craft_theme::Variant;
 use craft_theme::variant::{Emphasis, Tone};
 use craft_ui::buttons::{Button, ToggleButton};
 use craft_ui::contract::{
-    Access, Bind, BodyCx, Component, Cx, Input, MeasureCx, Name, NoValue, Outcome, PaintUi, PartsCx, Pointer as _, Props as _, Role, Scroll,
+    Access, Bind, BodyCx, Component, Cx, Gap, Input, MeasureCx, Name, NoValue, Outcome, PaintUi, PartsCx, Pointer as _, Props as _, Role, Scroll,
     Show as _, ShowContainer as _, Sizing, clicked,
 };
 use craft_ui::display::{Badge, Text};
@@ -22,6 +22,7 @@ use craft_ui::style::{ComponentStyle, FocusLook, StyleColor, StyleCx, SurfaceKin
 use egui::{Color32, CornerRadius, Pos2, Rect, Response, Ui, Vec2, vec2};
 
 use super::state::{DialogState, Env};
+use super::view::part;
 use super::words::Say;
 use super::{CapNames, KeyboardPlace};
 
@@ -301,6 +302,8 @@ pub(crate) struct KeyboardState {
     pub mods: Mods,
     /// The key whose shortcuts are listed.
     pub key: Option<Key>,
+    /// How tall the keys' part was drawn last: what stands beside it is as tall.
+    height: Option<f32>,
     /// Where the sectioned keyboard was drawn last, for a recorder that must not end when it is pressed.
     rect: Option<Rect>,
     /// Passes since opening, up to [`OPENING_PASSES`]: until then a field focused by no press of the pointer gives the
@@ -1044,7 +1047,7 @@ pub(crate) fn show(ui: &mut Ui, _cx: &mut BodyCx<'_>, env: &mut Env<'_>, state: 
             Badge::new(word.clone()).variant(Variant::look(Emphasis::Solid, tone)).id_salt(("shortcuts.legend", word.as_str())).show(ui);
         }
     };
-    Stack::new().fill_width().show(ui, |ui, _| {
+    let mut pane = |ui: &mut Ui| {
         if !sectioned {
             Row::new().show(ui, |ui, _| {
                 let layout = if mac { &words.keyboard_us_macos } else { &words.keyboard_us };
@@ -1064,7 +1067,7 @@ pub(crate) fn show(ui: &mut Ui, _cx: &mut BodyCx<'_>, env: &mut Env<'_>, state: 
         // The keys take most of the width; the clicked key's shortcuts the rest, under the keys' own height.
         let mouse = sectioned && env.options.mouse.is_some();
         if mouse {
-            super::mouse::tool_row(ui, env, state);
+            part(ui, true, false, |ui, _| super::mouse::tool_row(ui, env, state));
         }
         let columns = if mouse {
             &MOUSE_COLUMNS
@@ -1074,13 +1077,14 @@ pub(crate) fn show(ui: &mut Ui, _cx: &mut BodyCx<'_>, env: &mut Env<'_>, state: 
             &COLUMNS
         };
         let grid = Grid::new(columns).fill_width();
+        let grid = if sectioned { grid.gap(Gap::Section) } else { grid };
         // a mouse side taller than the keys scrolls beside them
-        let grid = match state.keyboard.rect {
-            Some(rect) if mouse => grid.room_height(rect.height()),
+        let grid = match state.keyboard.height {
+            Some(height) if mouse => grid.room_height(height),
             _ => grid,
         };
         grid.show(ui, |ui, _| {
-            Stack::new().fill_width().show(ui, |ui, _| {
+            let height = part(ui, sectioned, false, |ui, _| {
                 let caps = KeyCaps {
                     common: craft_ui::contract::Common::new(),
                     caps: cap_views(
@@ -1106,8 +1110,10 @@ pub(crate) fn show(ui: &mut Ui, _cx: &mut BodyCx<'_>, env: &mut Env<'_>, state: 
                 picked_key = pane.key;
                 section_clicked = pane.section;
                 toggled = toggled.or(pane.toggled);
-            });
-            Stack::new().fill_width().show(ui, |ui, _| {
+            })
+            .height();
+            state.keyboard.height = Some(height);
+            part(ui, sectioned, false, |ui, _| {
                 if !mouse {
                     return key_list(ui, env, state, &index.1, mods, &mut go, &mut assign);
                 }
@@ -1121,7 +1127,14 @@ pub(crate) fn show(ui: &mut Ui, _cx: &mut BodyCx<'_>, env: &mut Env<'_>, state: 
         if legend_below && !sectioned {
             Row::new().show(ui, |ui, _| legend(ui));
         }
-    });
+    };
+    // The sectioned keyboard's parts stand in the page's own column. A stack around them keeps the height a first
+    // measuring pass gave it, which leaves the list under it no room at some window sizes.
+    if sectioned {
+        pane(ui);
+    } else {
+        Stack::new().fill_width().show(ui, |ui, _| pane(ui));
+    }
     if let Some(m) = toggled {
         m.flip(&mut state.keyboard.mods);
     }
@@ -1208,7 +1221,7 @@ fn key_list(ui: &mut Ui, env: &Env<'_>, state: &DialogState, index: &Index, mods
             }
         };
         if tabled {
-            super::mouse::line(ui, at % 2 == 1, keys, command);
+            super::mouse::line(ui, at % 2 == 1, &super::mouse::CHORD_COLUMNS, keys, command);
         } else {
             Row::new().show(ui, |ui, _| {
                 keys(ui);

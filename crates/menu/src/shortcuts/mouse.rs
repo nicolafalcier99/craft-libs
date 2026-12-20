@@ -8,7 +8,7 @@ use craft_behavior::{ColumnWidth, IconId};
 use craft_keymap::{CommandRef, Mods};
 use craft_ui::buttons::{Button, ToggleButton};
 use craft_ui::contract::{Bind, Props, Show as _, ShowContainer as _, Sizing, clicked};
-use craft_ui::display::{Icon, Shade, Text};
+use craft_ui::display::{Shade, Text};
 use craft_ui::layout_components::{Grid, Row, Stack};
 use craft_ui::primitives::IconSpec;
 use craft_ui::runtime::access::part_key;
@@ -199,34 +199,71 @@ pub(crate) fn tool_row(ui: &mut Ui, env: &Env<'_>, state: &mut DialogState) {
     let platform = env.keymap.platform();
     let current = state.mouse.tool.clone().or_else(|| mouse.tools.first().map(|t| t.command.clone()));
     let mut picked = None;
-    Row::new().wrap(true).wrap_width(craft_ui::contract::WrapWidth::Room).show(ui, |ui, _| {
-        for tool in &mouse.tools {
+    let names: Vec<String> = mouse
+        .tools
+        .iter()
+        .map(|tool| {
             let command = CommandRef::from(tool.command.as_str());
-            let mut name = say.label_of(env.keymap, &command);
-            if let Some(binding) = env.keymap.bindings(&command).first() {
-                name = format!("{name}  {}", say.trigger(&binding.trigger, platform));
+            let name = say.label_of(env.keymap, &command);
+            match env.keymap.bindings(&command).first() {
+                Some(binding) => format!("{name}  {}", say.trigger(&binding.trigger, platform)),
+                None => name,
             }
-            let mut on = current.as_deref() == Some(tool.command.as_str());
-            let was = on;
-            Row::new().show(ui, |ui, _| {
-                Icon::new(IconSpec::svg(tool.icon.clone())).show(ui);
+        })
+        .collect();
+    let (rows, columns) = tool_shape(ui, &names);
+    let columns = &EVEN[..columns];
+    // the rows share the tools evenly, and every row has the same columns, so they line up
+    let mut at = 0;
+    for row in 0..rows {
+        let here = names.len() / rows + usize::from(row < names.len() % rows);
+        Grid::new(columns).fill_width().show(ui, |ui, _| {
+            for (tool, name) in mouse.tools.iter().zip(&names).skip(at).take(here) {
+                let mut on = current.as_deref() == Some(tool.command.as_str());
+                let was = on;
                 keyed(
-                    ToggleButton::new(name.clone(), Bind::bound(&mut on)).id_salt(("shortcuts.mouse.tool", tool.command.as_str())),
+                    ToggleButton::new(name.clone(), Bind::bound(&mut on))
+                        .icon(IconSpec::svg(tool.icon.clone()))
+                        .id_salt(("shortcuts.mouse.tool", tool.command.as_str())),
                     env,
                     format!("tool.{}", tool.command),
                 )
                 .show(ui);
-            });
-            if on != was {
-                picked = Some(command);
+                if on != was {
+                    picked = Some(CommandRef::from(tool.command.as_str()));
+                }
             }
-        }
-    });
+        });
+        at += here;
+    }
     if let Some(command) = picked {
         state.mouse.tool = Some(command.id.to_string());
         state.mouse.open = None;
         state.go_to(env, &command);
     }
+}
+
+/// Equal columns, as many as a row of tools may take.
+const EVEN: [ColumnWidth; 32] = [ColumnWidth::fill(1.0); 32];
+
+/// How many rows the tools stand in, and how many equal columns: as few rows as hold the longest of `names` whole.
+fn tool_shape(ui: &Ui, names: &[String]) -> (usize, usize) {
+    let env = UiEnv::of(ui);
+    let cx = StyleCx::of_env(ui.ctx(), &env);
+    let label = cx.tokens.typography.get(TypeRole::Label);
+    let font = egui::FontId::proportional(label.size);
+    // beside its words a button holds an icon, the space after it and the padding at both ends
+    let around = label.line_height * 3.0;
+    let widest = names
+        .iter()
+        .map(|name| ui.painter().layout_no_wrap(name.clone(), font.clone(), egui::Color32::PLACEHOLDER).size().x + around)
+        .fold(0.0, f32::max);
+    let gap = ui.spacing().item_spacing.x;
+    let room = ui.available_width();
+    let columns = |rows: usize| names.len().div_ceil(rows).clamp(1, EVEN.len());
+    let fits = |columns: usize| columns as f32 * widest + columns.saturating_sub(1) as f32 * gap <= room;
+    let rows = (1..names.len()).find(|&rows| fits(columns(rows))).unwrap_or(names.len()).max(1);
+    (rows, columns(rows))
 }
 
 /// The mouse, the chosen tool's gestures (or those the search finds) with what they do while `mods` are held, and the
@@ -251,6 +288,7 @@ pub(crate) fn panel(ui: &mut Ui, env: &Env<'_>, state: &mut DialogState, mods: M
     Text::new(heading).role(TypeRole::Heading).id_salt("shortcuts.mouse.heading").show(ui);
     drawing(ui);
     let mut rows = 0;
+    ui.add_space(ui.spacing().item_spacing.y);
     Text::new(words.side_buttons.clone()).role(TypeRole::BodyStrong).id_salt("shortcuts.mouse.sides").show(ui);
     let selected = state.selected.clone().filter(|c| env.keymap.bindable(c).is_some());
     for (setting, name, plain, assign, reset) in [
@@ -263,6 +301,7 @@ pub(crate) fn panel(ui: &mut Ui, env: &Env<'_>, state: &mut DialogState, mods: M
         line(
             ui,
             rows % 2 == 0,
+            &COLUMNS,
             |ui| {
                 Text::new(name.clone()).shade(Shade::Muted).id_salt(("shortcuts.mouse.sideName", setting)).show(ui);
             },
@@ -289,6 +328,7 @@ pub(crate) fn panel(ui: &mut Ui, env: &Env<'_>, state: &mut DialogState, mods: M
             },
         );
     }
+    ui.add_space(ui.spacing().item_spacing.y * 2.0);
     Text::new(words.mouse_gestures.clone()).role(TypeRole::BodyStrong).id_salt("shortcuts.mouse.gestures").show(ui);
     rows = 0;
     let key_names = [super::keyboard::shift_name(say, platform), super::keyboard::alt_name(say, platform), super::keyboard::cmd_name(say, platform)];
@@ -307,6 +347,7 @@ pub(crate) fn panel(ui: &mut Ui, env: &Env<'_>, state: &mut DialogState, mods: M
         line(
             ui,
             rows % 2 == 0,
+            &COLUMNS,
             |ui| {
                 Text::new(title.clone()).shade(Shade::Muted).id_salt(("shortcuts.mouse.name", gesture.id.as_str())).show(ui);
             },
@@ -359,20 +400,26 @@ pub(crate) fn panel(ui: &mut Ui, env: &Env<'_>, state: &mut DialogState, mods: M
 
 /// The panel's two columns: what is done with the mouse, and what that does.
 const COLUMNS: [ColumnWidth; 2] = [ColumnWidth::fill(0.5), ColumnWidth::fill(0.5)];
+/// A chord beside what it runs: the chord is short, the command's name is long.
+pub(super) const CHORD_COLUMNS: [ColumnWidth; 2] = [ColumnWidth::fill(0.25), ColumnWidth::fill(0.75)];
 
 /// One line of the panel's table: `name` beside `job`, ruled under, and tinted on every second line.
-pub(super) fn line(ui: &mut Ui, tinted: bool, mut name: impl FnMut(&mut Ui), mut job: impl FnMut(&mut Ui)) {
+pub(super) fn line(ui: &mut Ui, tinted: bool, columns: &'static [ColumnWidth; 2], mut name: impl FnMut(&mut Ui), mut job: impl FnMut(&mut Ui)) {
     let env = UiEnv::of(ui);
     let cx = StyleCx::of_env(ui.ctx(), &env);
-    let tint = cx.color(cx.tokens.color.state.hover).0;
+    let tint = cx.color(cx.tokens.color.state.stripe).0;
     let rule = Stroke::new(cx.tokens.stroke.thin, cx.color(cx.tokens.color.line.divider).0);
+    // room above and under what the line says
+    let pad = cx.tokens.space.gap.inline / 2.0;
+    ui.add_space(pad);
     // the tint goes under what is drawn next, once the line's height is known
     let under = ui.painter().add(egui::Shape::Noop);
-    let drawn = Grid::new(&COLUMNS).fill_width().show(ui, |ui, _| {
+    let drawn = Grid::new(columns).fill_width().show(ui, |ui, _| {
         Stack::new().fill_width().show(ui, |ui, _| name(ui));
         Stack::new().fill_width().show(ui, |ui, _| job(ui));
     });
-    let rect = drawn.output.rect.expand2(vec2(0.0, ui.spacing().item_spacing.y / 2.0));
+    let rect = drawn.output.rect.expand2(vec2(0.0, pad + ui.spacing().item_spacing.y / 2.0));
+    ui.add_space(pad);
     if tinted {
         ui.painter().set(under, egui::Shape::rect_filled(rect, CornerRadius::ZERO, tint));
     }
@@ -395,7 +442,6 @@ fn drawing(ui: &mut Ui) {
     // the two main buttons and the wheel between them
     let split = body.top() + size.y * 0.42;
     painter.line_segment([pos2(body.left(), split), pos2(body.right(), split)], line);
-    painter.line_segment([pos2(body.center().x, body.top()), pos2(body.center().x, split)], line);
     let wheel = egui::Rect::from_center_size(pos2(body.center().x, body.top() + size.y * 0.21), vec2(text * 0.6, text * 1.4));
     painter.rect_stroke(wheel, CornerRadius::same(4), line, StrokeKind::Outside);
     // Forward is the front side button, Back the rear one

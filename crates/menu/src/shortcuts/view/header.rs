@@ -25,16 +25,26 @@ pub(super) fn show(ui: &mut Ui, _cx: &mut BodyCx<'_>, now: f64, env: &mut Env<'_
     if env.options.area_tabs {
         area_tabs(ui, env, state);
     }
-    Row::new().show(ui, |ui, _| {
+    let narrow = |ui: &mut Ui, env: &mut Env<'_>, state: &mut DialogState| {
         if !env.options.area_tabs {
             area_select(ui, env, state);
         }
         filter_select(ui, env, state);
-    });
-    Row::new().show(ui, |ui, _| {
+    };
+    let find = |ui: &mut Ui, env: &mut Env<'_>, state: &mut DialogState| {
         search(ui, now, env, state);
         keyboard_toggle(ui, env, state);
-    });
+    };
+    // Framed, one line holds them all: the frames take the height a second line would.
+    if super::framed(env) {
+        Row::new().wrap(true).wrap_width(craft_ui::contract::WrapWidth::Room).show(ui, |ui, _| {
+            narrow(ui, env, state);
+            find(ui, env, state);
+        });
+    } else {
+        Row::new().show(ui, |ui, _| narrow(ui, env, state));
+        Row::new().show(ui, |ui, _| find(ui, env, state));
+    }
     holds(ui, env, state);
 }
 

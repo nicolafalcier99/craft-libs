@@ -19,14 +19,15 @@ use craft_behavior::{ColumnWidth, DisplayOrder, ItemSource, SelectionChange};
 use craft_keymap::chord::Platform;
 use craft_theme::variant::Tone;
 use craft_ui::buttons::Link;
-use craft_ui::contract::{BodyCx, CollectionEvent, Props as _, Scroll, Show as _, ShowCollection as _, ShowContainer as _, clicked};
+use craft_ui::contract::{BodyCx, CollectionEvent, Gap, Pad, Props as _, Scroll, Show as _, ShowCollection as _, ShowContainer as _, clicked};
 use craft_ui::display::Icon;
 use craft_ui::layout_components::{Grid, Row, Stack};
 use craft_ui::primitives::IconSpec;
 use craft_ui::runtime::env::Label;
 use craft_ui::runtime::motion::Animate as _;
+use craft_ui::style::SurfaceKind;
 use craft_ui::tabs::{DialogTabLook, Tab, TabStrip};
-use egui::Ui;
+use egui::{Rect, Ui};
 
 use crate::shortcuts::rows::AreaId;
 use crate::shortcuts::state::{DialogState, Env};
@@ -37,6 +38,8 @@ use crate::shortcuts::{KeyboardPlace, Layout, keyboard, review, sets};
 const TABLE_SHARE: f32 = 0.62;
 /// The detail pane's share of the width beside the table.
 const DETAIL_SHARE: f32 = 0.38;
+/// The window height from which framed parts get their wider padding.
+const ROOMY_FROM: f32 = 960.0;
 const PANES: [ColumnWidth; 2] = [ColumnWidth::fill(TABLE_SHARE), ColumnWidth::fill(DETAIL_SHARE)];
 
 /// One frame of the dialog body.
@@ -62,11 +65,28 @@ pub(crate) fn body(ui: &mut Ui, cx: &mut BodyCx<'_>, env: &mut Env<'_>, state: &
     // bar that appears (the Delete Set question, a message) pushes the table up instead of running under the footer.
     // The dialog's body itself gives a filling child all the room left below it.
     let lists = env.options.layout == Layout::CommandLists;
-    Stack::new().fill().show(ui, |ui, cx| column(ui, cx, now, env, state));
+    let page = Stack::new().fill();
+    let page = if framed(env) { page.gap(Gap::Section) } else { page };
+    page.show(ui, |ui, cx| column(ui, cx, now, env, state));
     if !lists {
         // The request outlives every run of the table's body in this frame; the frame's last line spends it.
         state.reveal = false;
     }
+}
+
+/// Whether the page's parts stand in frames of their own, as beside the section names, where many parts share it.
+pub(super) fn framed(env: &Env<'_>) -> bool {
+    env.options.key_sections.is_some()
+}
+
+/// One part of the page: with [`framed`], on a surface of its own with room around what it holds. With `fill` it
+/// takes the room's height. Returns where it was drawn.
+pub(super) fn part(ui: &mut Ui, framed: bool, fill: bool, content: impl FnMut(&mut Ui, &mut BodyCx<'_>)) -> Rect {
+    let part = if fill { Stack::new().fill() } else { Stack::new().fill_width() };
+    // A short window keeps the narrower padding, so the command list keeps its lines.
+    let pad = if ui.ctx().content_rect().height() < ROOMY_FROM { Pad::Regular } else { Pad::Roomy };
+    let part = if framed { part.surface(SurfaceKind::Sunken).pad(pad) } else { part };
+    part.show(ui, content).output.rect
 }
 
 /// The Keyboard Shortcuts page: the set row and the app's controls under it, the header, the table beside the detail
@@ -78,17 +98,29 @@ fn column(ui: &mut Ui, cx: &mut BodyCx<'_>, now: f64, env: &mut Env<'_>, state: 
         bars::show(ui, cx, env, state);
         return;
     }
-    sets::show(ui, env, state);
+    let framed = framed(env);
     if state.review.is_some() {
+        sets::show(ui, env, state);
         // The review takes the header's room too: a short window keeps the review's buttons in view.
         Stack::new().fill().scroll(Scroll::vertical()).show(ui, |ui, cx| review::show(ui, cx, env, state));
     } else {
-        if let Some(draw) = env.under_sets.as_deref_mut() {
-            draw(ui);
+        // the sets, and what narrows the list below
+        let top = |ui: &mut Ui, cx: &mut BodyCx<'_>| {
+            sets::show(ui, env, state);
+            if let Some(draw) = env.under_sets.as_deref_mut() {
+                draw(ui);
+            }
+            header::show(ui, cx, now, env, state);
+        };
+        if framed {
+            part(ui, true, false, top);
+        } else {
+            Stack::new().show(ui, top);
         }
-        Stack::new().show(ui, |ui, cx| header::show(ui, cx, now, env, state));
         let idle = state.prompt.is_none();
-        Stack::new().fill().enabled(idle).show(ui, |ui, cx| middle(ui, cx, now, env, state));
+        let rest = Stack::new().fill().enabled(idle);
+        let rest = if framed { rest.gap(Gap::Section) } else { rest };
+        rest.show(ui, |ui, cx| middle(ui, cx, now, env, state));
     }
     bars::show(ui, cx, env, state);
 }
@@ -101,9 +133,18 @@ fn middle(ui: &mut Ui, cx: &mut BodyCx<'_>, now: f64, env: &mut Env<'_>, state: 
     if keys && above {
         keyboard::show(ui, cx, env, state);
     }
-    Grid::new(&PANES).fill().show(ui, |ui, _| {
-        Stack::new().fill().show(ui, |ui, _| table::show(ui, now, env, state));
-        Stack::new().fill().show(ui, |ui, cx| detail::show(ui, cx, now, env, state));
+    let framed = framed(env);
+    // Framed, the panes are told the height left under what is drawn above them: a filling grid is given what the
+    // parts above measure, which is more than they draw at some window sizes.
+    let panes = if framed {
+        let room = ui.available_height();
+        Grid::new(&PANES).fill_width().gap(Gap::Section).room_height(room)
+    } else {
+        Grid::new(&PANES).fill()
+    };
+    panes.show(ui, |ui, _| {
+        part(ui, framed, true, |ui, _| table::show(ui, now, env, state));
+        part(ui, framed, true, |ui, cx| detail::show(ui, cx, now, env, state));
     });
     if keys && !above {
         keyboard::show(ui, cx, env, state);

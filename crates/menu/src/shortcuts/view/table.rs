@@ -463,7 +463,7 @@ impl Component for CommandRow<'_> {
             height: cx.control().height,
             pad: cx.control().pad_x,
             gap: cx.tokens.space.gap.inline,
-            stripe: cx.color(cx.tokens.color.state.hover),
+            stripe: cx.color(cx.tokens.color.state.stripe),
             selected: cx.color(cx.tokens.color.accent.soft),
             icon: cx.control().icon,
         }
