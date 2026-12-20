@@ -78,7 +78,7 @@ pub struct KeyRelease {
 
 /// Where [`set_separate_numpad`] keeps its setting.
 fn separate_numpad_id() -> egui::Id {
-    egui::Id::new("craft.keys.separateNumpad")
+    egui::Id::unique("craft.keys.separateNumpad")
 }
 
 /// Whether number pad keys are keys of their own ([`craft_keymap::Layout::set_separate_numpad`]); false until an app

@@ -571,7 +571,8 @@ impl Component for KeyCaps {
                 }
                 let inner = cell.shrink2(vec2(4.0, 1.0));
                 let lines = if inner.height() >= 2.0 * style.line { 2 } else { 1 };
-                draw.text(inner, &TextRun::new(view.legend.as_str()).role(style.text.role).color(ink).wrap(Wrap::Clamp(lines)));
+                let words = StyleColor(ink_on(&view.colours));
+                draw.text(inner, &TextRun::new(view.legend.as_str()).role(style.text.role).color(words).wrap(Wrap::Clamp(lines)));
                 continue;
             }
             if matches!(view.cap, Cap::Gap) {
@@ -607,6 +608,8 @@ impl Component for KeyCaps {
             // The names stand off the cap's edges, so a long one is cut before it touches the next key.
             let pad = (unit * 0.1).clamp(2.0, 4.0);
             let inner = cell.shrink2(vec2(pad, pad * 0.5));
+            // A section colour picks its own text colour; outlines stay as they were.
+            let ink = if view.lit || view.colours.is_empty() { ink } else { StyleColor(ink_on(&view.colours)) };
             match self.names {
                 CapNames::Elided => {
                     let (top, bottom) = inner.split_top_bottom_at_fraction(0.5);
@@ -633,6 +636,26 @@ impl Component for KeyCaps {
     fn finish(self, cx: Cx<'_, Self>) -> PaneOutput {
         PaneOutput { response: cx.response.clone(), key: self.key, toggled: self.toggled, section: self.section }
     }
+}
+
+/// The text colour on a key filled with `colours`: white where it reads at 3:1 or better on every one of them, else
+/// white or near black, whichever reads better on the worst of them.
+fn ink_on(colours: &[Color32]) -> Color32 {
+    let luminance = |colour: Color32| {
+        let linear = egui::Rgba::from(colour);
+        0.2126 * linear.r() + 0.7152 * linear.g() + 0.0722 * linear.b()
+    };
+    let worst = |ink: Color32| {
+        let ink = luminance(ink) + 0.05;
+        colours
+            .iter()
+            .map(|&c| luminance(c) + 0.05)
+            .map(|ground| if ink > ground { ink / ground } else { ground / ink })
+            .fold(f32::INFINITY, f32::min)
+    };
+    let dark = Color32::from_rgb(18, 18, 18);
+    let white = worst(Color32::WHITE);
+    if white >= 3.0 || white >= worst(dark) { Color32::WHITE } else { dark }
 }
 
 /// Where the slices of a key of half size `half` start and end, in radians clockwise from twelve o'clock: one more
@@ -824,7 +847,7 @@ fn whole_layout(sections: usize, mac: bool) -> Vec<(Cap, Vec2, f32, f32)> {
 }
 
 /// Every cap of the layout with its colour, legend and name for `mods`. `down` are the keys held on the real keyboard.
-fn cap_views(env: &Env<'_>, state: &KeyboardState, index: &Index, mods: Mods, down: &[Key], shown: Option<usize>) -> Vec<CapView> {
+fn cap_views(env: &Env<'_>, state: &KeyboardState, index: &Index, mods: Mods, down: &[Key], shown: Option<usize>, dark: bool) -> Vec<CapView> {
     let say = env.text;
     let platform = env.keymap.platform();
     let mac = platform.is_mac();
@@ -908,7 +931,7 @@ fn cap_views(env: &Env<'_>, state: &KeyboardState, index: &Index, mods: Mods, do
                             on_key.iter().filter_map(|h| env.keymap.bindable(&h.holder.command)).map(|b| (sections.of)(b)).collect();
                         used.sort_unstable();
                         used.dedup();
-                        view.colours = used.iter().filter_map(|&i| sections.list.get(i)).map(|(_, colour)| *colour).collect();
+                        view.colours = used.iter().filter_map(|&i| sections.colour(i, dark)).collect();
                         // Held keys light up; the class colours are the plain pane's.
                         view.lit = down.contains(&key);
                         view.class = Class::Free;
@@ -916,7 +939,7 @@ fn cap_views(env: &Env<'_>, state: &KeyboardState, index: &Index, mods: Mods, do
                 }
                 Cap::Inert(legend) => view.legend = legend.to_owned(),
                 Cap::Section(i) => {
-                    if let Some((name, colour)) = sections.and_then(|s| s.list.get(i)) {
+                    if let Some(((name, _), colour)) = sections.and_then(|s| s.list.get(i).zip(s.colour(i, dark))) {
                         let count = env
                             .keymap
                             .catalog()
@@ -926,7 +949,7 @@ fn cap_views(env: &Env<'_>, state: &KeyboardState, index: &Index, mods: Mods, do
                             .count();
                         view.legend = format!("{name} {count}");
                         view.name = name.clone();
-                        view.colours = vec![*colour];
+                        view.colours = vec![colour];
                         view.marked = shown == Some(i);
                     }
                 }
@@ -1045,7 +1068,15 @@ pub(crate) fn show(ui: &mut Ui, _cx: &mut BodyCx<'_>, env: &mut Env<'_>, state: 
             Stack::new().fill_width().show(ui, |ui, _| {
                 let caps = KeyCaps {
                     common: craft_ui::contract::Common::new(),
-                    caps: cap_views(env, &state.keyboard, &index.1, mods, &down, state.section),
+                    caps: cap_views(
+                        env,
+                        &state.keyboard,
+                        &index.1,
+                        mods,
+                        &down,
+                        state.section,
+                        craft_ui::runtime::env::Env::of(ui).view().mode() == craft_theme::Mode::Dark,
+                    ),
                     keys: env.key.clone(),
                     units: if sectioned { vec2(WHOLE_W, WHOLE_H) } else { vec2(UNITS_W, UNITS_H) },
                     names: env.options.cap_names,

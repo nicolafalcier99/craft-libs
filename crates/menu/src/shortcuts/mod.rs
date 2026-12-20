@@ -237,8 +237,11 @@ pub enum CellEdit {
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct KeySections {
-    /// Each section's name, already translated, and the colour of its keys. White text reads on the colour.
+    /// Each section's name, already translated, and the colour of its keys in a dark theme. Text on a key is white
+    /// where that reads at 3:1 or better, else near black.
     pub list: Vec<(String, egui::Color32)>,
+    /// The colours in a light theme, in the order of [`list`](Self::list); a section past the end keeps its colour.
+    pub light: Vec<egui::Color32>,
     /// The section of a catalog entry, as an index into [`list`](Self::list); one past its end has no colour.
     pub of: fn(&CommandDef) -> usize,
 }
@@ -246,7 +249,19 @@ pub struct KeySections {
 impl KeySections {
     /// The sections of `list`, with `of` giving each command its index there.
     pub fn new(list: Vec<(String, egui::Color32)>, of: fn(&CommandDef) -> usize) -> Self {
-        KeySections { list, of }
+        KeySections { list, light: Vec::new(), of }
+    }
+
+    /// The same sections with `colours` for their keys in a light theme.
+    pub fn with_light(mut self, colours: Vec<egui::Color32>) -> Self {
+        self.light = colours;
+        self
+    }
+
+    /// The colour of section `at` in a dark or a light theme; `None` past the end.
+    pub(crate) fn colour(&self, at: usize, dark: bool) -> Option<egui::Color32> {
+        let own = self.list.get(at).map(|(_, colour)| *colour)?;
+        Some(if dark { own } else { self.light.get(at).copied().unwrap_or(own) })
     }
 }
 

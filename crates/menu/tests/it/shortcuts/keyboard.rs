@@ -3,6 +3,7 @@
 //! after the chips of every row.
 
 use craft_keymap::{Platform, Profiles};
+use craft_theme::{Contrast, Mode};
 use craft_ui::contract::Role;
 use craft_ui::testing::{Target, trial};
 use egui::Shape;
@@ -336,4 +337,65 @@ fn a_pad_key_clicked_while_recording_is_the_pads_own() {
     let keys = rig.shared.borrow().km.bindings(&craft_keymap::CommandRef::new("timeline.loop"));
     assert!(keys.iter().any(|binding| binding.trigger.chord.key == craft_keymap::Key::Numpad5), "the pad's 5 runs Loop: {keys:?}");
     assert!(!keys.iter().any(|binding| binding.trigger.chord.key == craft_keymap::Key::Num5), "not the number row's: {keys:?}");
+}
+
+const PALE: egui::Color32 = egui::Color32::from_rgb(178, 148, 45);
+const DEEP: egui::Color32 = egui::Color32::from_rgb(22, 134, 93);
+const DEEP_TOO: egui::Color32 = egui::Color32::from_rgb(128, 80, 189);
+
+/// Sections Alpha and Beta: a deep and a pale colour in a dark theme, two deep ones in a light theme.
+fn themed_rig() -> Rig {
+    Rig::tuned(Platform::Mac, |options| {
+        sectioned(options);
+        options.key_sections = options.key_sections.take().map(|mut sections| {
+            sections.list[0].1 = BETA;
+            sections.list[1].1 = PALE;
+            sections.with_light(vec![DEEP, DEEP_TOO])
+        });
+    })
+}
+
+/// The colours of the text painted inside `rect`.
+fn inks_in(shapes: &[Shape], rect: egui::Rect) -> Vec<egui::Color32> {
+    let inside = rect.expand(0.5);
+    shapes
+        .iter()
+        .filter_map(|shape| match shape {
+            Shape::Text(text) if inside.contains(text.visual_bounding_rect().center()) => text.override_text_color.or_else(|| {
+                let own = text.galley.job.sections.first().map(|section| section.format.color);
+                own.filter(|c| *c != egui::Color32::PLACEHOLDER).or(Some(text.fallback_color))
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+#[trial]
+fn each_theme_paints_its_own_section_colours_and_text_that_reads_on_them() {
+    let mut rig = themed_rig();
+    let dark_ink = egui::Color32::from_rgb(18, 18, 18);
+    for (mode, loop_key, ink) in
+        [(Mode::Dark, BETA, egui::Color32::WHITE), (Mode::Light, DEEP, egui::Color32::WHITE), (Mode::Dark, BETA, egui::Color32::WHITE)]
+    {
+        rig.fixture.theme(mode, Contrast::Standard).settle();
+        let l = rig.names_with(Role::BUTTON, "Loop").into_iter().next().expect("the L key");
+        let l = cap(&rig, &l).rect;
+        let shapes = rig.fixture.frame_shapes();
+        let fills = colours_in(&shapes, l);
+        assert!(fills.contains(&loop_key), "{mode:?}: L wears Alpha's colour of this theme: {fills:?}");
+        let inks = inks_in(&shapes, l);
+        assert!(!inks.is_empty() && inks.iter().all(|c| *c == ink), "{mode:?}: white reads on it: {inks:?}");
+    }
+    // Beta's dark-theme colour is too pale for white text.
+    let beta = rig.names_with(Role::BUTTON, "Beta").into_iter().next().expect("Beta's strip");
+    let beta = cap(&rig, &beta).rect;
+    let inks = inks_in(&rig.fixture.frame_shapes(), beta);
+    assert!(!inks.is_empty() && inks.iter().all(|c| *c == dark_ink), "dark text on the pale colour: {inks:?}");
+    rig.fixture.theme(Mode::Light, Contrast::Standard).settle();
+    let beta = rig.names_with(Role::BUTTON, "Beta").into_iter().next().expect("Beta's strip");
+    let beta = cap(&rig, &beta).rect;
+    let shapes = rig.fixture.frame_shapes();
+    assert!(colours_in(&shapes, beta).contains(&DEEP_TOO), "Beta's light colour");
+    let inks = inks_in(&shapes, beta);
+    assert!(!inks.is_empty() && inks.iter().all(|c| *c == egui::Color32::WHITE), "white on its light colour: {inks:?}");
 }
