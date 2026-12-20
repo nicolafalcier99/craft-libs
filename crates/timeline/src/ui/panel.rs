@@ -1027,6 +1027,7 @@ impl Panes<'_, '_> {
             line
         };
         let source = Tracks::new(pane);
+        let option_held = pointer_state::mods(ui.ctx()).alt;
         stack.show_items(ui, &source, &mut |key, icx| {
             let at = pane.iter().position(|track| track.id == *key).unwrap_or(0);
             let track = &pane[at];
@@ -1034,6 +1035,7 @@ impl Panes<'_, '_> {
             let lane = ClipLane::new(&self.clips[index])
                 .track(track.id)
                 .tool(self.tool)
+                .option_held(option_held)
                 .no_modifier_trims(self.no_modifier_trims)
                 .gesture_keys(self.gesture_keys)
                 .move_short_clips(self.move_short_clips)

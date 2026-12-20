@@ -320,6 +320,7 @@ pub struct ValueLine<'a> {
     info: ValueLineInfo<'a>,
     band: Rect,
     grid: Option<FrameRate>,
+    option_held: bool,
 }
 
 impl<'a> ValueLine<'a> {
@@ -329,7 +330,7 @@ impl<'a> ValueLine<'a> {
     // The signature carries no lane rect, so `band` must be lane-wide for the times to land; a clip's band is the
     // lane's width over the clip's line height.
     pub fn new(owner: LineOwner, info: ValueLineInfo<'a>, band: Rect) -> Self {
-        ValueLine { owner, info, band, grid: None }
+        ValueLine { owner, info, band, grid: None, option_held: false }
     }
 
     /// The grid the line's keys land on when they are added or dragged, in place of the axis's frames: the lane's
@@ -340,6 +341,14 @@ impl<'a> ValueLine<'a> {
     #[must_use]
     pub fn grid(mut self, grid: Option<FrameRate>) -> Self {
         self.grid = grid;
+        self
+    }
+
+    /// Whether Option (Alt) is held: a press on the line then adds a key, so the line shows the pointer that adds one in
+    /// place of the up and down arrows that drag its level. `false`, the default, keeps the arrows.
+    #[must_use]
+    pub fn option_held(mut self, held: bool) -> Self {
+        self.option_held = held;
         self
     }
 
@@ -481,7 +490,7 @@ impl<'a> ValueLine<'a> {
         }
         let points = self.screen_points(axis);
         if !points.is_empty() {
-            let cursor = if adding { CursorIcon::Crosshair } else { CursorIcon::ResizeVertical };
+            let cursor = if adding || self.option_held { CursorIcon::Crosshair } else { CursorIcon::ResizeVertical };
             // No context click: a secondary click on the line reaches the clip body under it.
             cx.part(self.line_part(), HitShape::polyline(points, false))
                 .sense(Sense::CLICK | Sense::DRAG)

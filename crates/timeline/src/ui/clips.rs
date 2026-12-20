@@ -719,6 +719,8 @@ pub struct ClipLane<'a> {
     /// hosts no track line.
     #[prop]
     track: Option<TrackId>,
+    /// Option (Alt) is held: the value lines show the pointer that adds a key ([`option_held`](Self::option_held)).
+    option_held: bool,
     tool: TimelineTool,
     /// Premiere's Trim setting "Allow Selection tool to choose Roll and Ripple trims without modifier key".
     #[prop]
@@ -808,6 +810,7 @@ impl<'a> ClipLane<'a> {
             copies,
             track: None,
             tool: TimelineTool::Selection,
+            option_held: false,
             no_modifier_trims: false,
             gesture_keys: GestureKeys::default(),
             move_short_clips: false,
@@ -844,6 +847,14 @@ impl<'a> ClipLane<'a> {
             Some(tool) => (self.tool, self.editing) = (tool, true),
             None => self.editing = false,
         }
+        self
+    }
+
+    /// Whether Option (Alt) is held, as the host reads it each pass: the value lines then show the pointer that adds a
+    /// key, as the Pen tool does, since Option and a press on a line add one. `false` by default.
+    #[must_use]
+    pub fn option_held(mut self, held: bool) -> Self {
+        self.option_held = held;
         self
     }
 
@@ -992,7 +1003,7 @@ impl<'a> ClipLane<'a> {
         }
         if self.tool.works_lines() {
             for (owner, info, band) in self.value_lines(&geometry) {
-                ValueLine::new(owner, info, band).parts(axis, &look.lines, self.tool == TimelineTool::Pen, cx);
+                ValueLine::new(owner, info, band).option_held(self.option_held).parts(axis, &look.lines, self.tool == TimelineTool::Pen, cx);
             }
         }
         if !self.transitions.is_empty() {
