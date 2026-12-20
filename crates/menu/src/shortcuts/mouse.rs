@@ -7,10 +7,11 @@ use std::collections::BTreeMap;
 use craft_behavior::IconId;
 use craft_keymap::{CommandRef, Mods};
 use craft_ui::buttons::{Button, ToggleButton};
-use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _, Sizing, clicked};
+use craft_ui::contract::{Bind, Props, Show as _, ShowContainer as _, Sizing, clicked};
 use craft_ui::display::{Icon, Shade, Text};
 use craft_ui::layout_components::Row;
 use craft_ui::primitives::IconSpec;
+use craft_ui::runtime::access::part_key;
 use craft_ui::runtime::env::Env as UiEnv;
 use craft_ui::style::{Ink, StyleCx, TypeRole};
 use egui::{CornerRadius, Stroke, StrokeKind, Ui, pos2, vec2};
@@ -183,6 +184,14 @@ pub(crate) struct MouseState {
     open: Option<String>,
 }
 
+/// Gives `control` the automation id `mouse.{tail}` under the dialog's.
+fn keyed<W: Props>(control: W, env: &Env<'_>, tail: String) -> W {
+    match &env.key {
+        Some(dialog) => control.automation_key(part_key(dialog, &format!("mouse.{tail}"))),
+        None => control,
+    }
+}
+
 /// The tools over the keys, each with its icon and key: clicking one shows its gestures and finds its command.
 pub(crate) fn tool_row(ui: &mut Ui, env: &Env<'_>, state: &mut DialogState) {
     let Some(mouse) = &env.options.mouse else { return };
@@ -201,7 +210,12 @@ pub(crate) fn tool_row(ui: &mut Ui, env: &Env<'_>, state: &mut DialogState) {
             let was = on;
             Row::new().show(ui, |ui, _| {
                 Icon::new(IconSpec::svg(tool.icon.clone())).show(ui);
-                ToggleButton::new(name.clone(), Bind::bound(&mut on)).id_salt(("shortcuts.mouse.tool", tool.command.as_str())).show(ui);
+                keyed(
+                    ToggleButton::new(name.clone(), Bind::bound(&mut on)).id_salt(("shortcuts.mouse.tool", tool.command.as_str())),
+                    env,
+                    format!("tool.{}", tool.command),
+                )
+                .show(ui);
             });
             if on != was {
                 picked = Some(command);
@@ -236,6 +250,39 @@ pub(crate) fn panel(ui: &mut Ui, env: &Env<'_>, state: &mut DialogState, mods: M
     };
     Text::new(heading).show(ui);
     drawing(ui);
+    let selected = state.selected.clone().filter(|c| env.keymap.bindable(c).is_some());
+    for (setting, name, plain, assign, reset) in [
+        ("back", &words.back_button, &words.go_back_folders, &words.assign_to_back, &words.reset_back),
+        ("forward", &words.forward_button, &words.go_forward_folders, &words.assign_to_forward, &words.reset_forward),
+    ] {
+        let command = values.get(setting).filter(|command| !command.is_empty()).cloned();
+        let job = command.as_ref().map_or_else(|| plain.as_str().to_owned(), |c| say.label_of(env.keymap, &CommandRef::from(c.as_str())));
+        let line = words.side_button_does.fill(&[("button", name.as_str()), ("action", job.as_str())]);
+        Text::new(line).id_salt(("shortcuts.mouse.side", setting)).sizing(Sizing::FillWidth).show(ui);
+        Row::new().wrap(true).wrap_width(craft_ui::contract::WrapWidth::Room).show(ui, |ui, _| {
+            let give = keyed(
+                Button::new(assign.clone()).id_salt(("shortcuts.mouse.assign", setting)).enabled(selected.is_some()),
+                env,
+                format!("assign.{setting}"),
+            );
+            let give = if selected.is_none() { give.tooltip(words.select_a_command_first.as_str().to_owned()) } else { give };
+            if clicked(&give.show(ui))
+                && let Some(chosen) = &selected
+            {
+                values.insert(setting.to_owned(), chosen.id.to_string());
+            }
+            if clicked(
+                &keyed(
+                    Button::new(reset.clone()).id_salt(("shortcuts.mouse.reset", setting)).enabled(command.is_some()),
+                    env,
+                    format!("reset.{setting}"),
+                )
+                .show(ui),
+            ) {
+                values.insert(setting.to_owned(), String::new());
+            }
+        });
+    }
     let key_names = [super::keyboard::shift_name(say, platform), super::keyboard::alt_name(say, platform), super::keyboard::cmd_name(say, platform)];
     for gesture in found {
         let mut title = gesture.name.clone();
@@ -244,16 +291,21 @@ pub(crate) fn panel(ui: &mut Ui, env: &Env<'_>, state: &mut DialogState, mods: M
         {
             title = format!("{title} · {}", say.label_of(env.keymap, &CommandRef::from(of.as_str())));
         }
-        Text::new(title).shade(Shade::Muted).id_salt(("shortcuts.mouse.name", gesture.id.as_str())).show(ui);
         let job = gesture.job(held, &values);
-        if gesture.jobs.is_empty() || gesture.read_only {
-            Text::new(job).id_salt(("shortcuts.mouse.job", gesture.id.as_str())).sizing(Sizing::FillWidth).show(ui);
-            continue;
-        }
-        let open = state.mouse.open.as_deref() == Some(gesture.id.as_str());
-        if clicked(&Button::new(job).id_salt(("shortcuts.mouse.open", gesture.id.as_str())).show(ui)) {
-            state.mouse.open = (!open).then(|| gesture.id.clone());
-        }
+        let picking = !gesture.jobs.is_empty() && !gesture.read_only;
+        let open = picking && state.mouse.open.as_deref() == Some(gesture.id.as_str());
+        // the gesture and what it does on one line, wrapping where the two do not fit
+        Row::new().wrap(true).wrap_width(craft_ui::contract::WrapWidth::Room).show(ui, |ui, _| {
+            Text::new(title.clone()).shade(Shade::Muted).id_salt(("shortcuts.mouse.name", gesture.id.as_str())).show(ui);
+            if !picking {
+                Text::new(job.clone()).id_salt(("shortcuts.mouse.job", gesture.id.as_str())).show(ui);
+                return;
+            }
+            let button = Button::new(job.clone()).id_salt(("shortcuts.mouse.open", gesture.id.as_str()));
+            if clicked(&keyed(button, env, format!("open.{}", gesture.id)).show(ui)) {
+                state.mouse.open = (!open).then(|| gesture.id.clone());
+            }
+        });
         if !open {
             continue;
         }
@@ -271,7 +323,8 @@ pub(crate) fn panel(ui: &mut Ui, env: &Env<'_>, state: &mut DialogState, mods: M
                     let mut on = *value == current;
                     let was = on;
                     let salt = ("shortcuts.mouse.pick", gesture.id.as_str(), *key, value.as_str());
-                    ToggleButton::new(label.clone(), Bind::bound(&mut on)).id_salt(salt).show(ui);
+                    keyed(ToggleButton::new(label.clone(), Bind::bound(&mut on)).id_salt(salt), env, format!("pick.{}.{key}.{value}", gesture.id))
+                        .show(ui);
                     if on != was && on {
                         values.insert(setting.clone(), value.clone());
                     }
@@ -280,30 +333,10 @@ pub(crate) fn panel(ui: &mut Ui, env: &Env<'_>, state: &mut DialogState, mods: M
         }
     }
 
-    let selected = state.selected.clone().filter(|c| env.keymap.bindable(c).is_some());
-    for (setting, name, plain, assign, reset) in [
-        ("back", &words.back_button, &words.go_back_folders, &words.assign_to_back, &words.reset_back),
-        ("forward", &words.forward_button, &words.go_forward_folders, &words.assign_to_forward, &words.reset_forward),
-    ] {
-        let command = values.get(setting).filter(|command| !command.is_empty()).cloned();
-        let job = command.as_ref().map_or_else(|| plain.as_str().to_owned(), |c| say.label_of(env.keymap, &CommandRef::from(c.as_str())));
-        let line = words.side_button_does.fill(&[("button", name.as_str()), ("action", job.as_str())]);
-        Text::new(line).id_salt(("shortcuts.mouse.side", setting)).sizing(Sizing::FillWidth).show(ui);
-        Row::new().wrap(true).wrap_width(craft_ui::contract::WrapWidth::Room).show(ui, |ui, _| {
-            let give = Button::new(assign.clone()).id_salt(("shortcuts.mouse.assign", setting)).enabled(selected.is_some());
-            let give = if selected.is_none() { give.tooltip(words.select_a_command_first.as_str().to_owned()) } else { give };
-            if clicked(&give.show(ui))
-                && let Some(chosen) = &selected
-            {
-                values.insert(setting.to_owned(), chosen.id.to_string());
-            }
-            if clicked(&Button::new(reset.clone()).id_salt(("shortcuts.mouse.reset", setting)).enabled(command.is_some()).show(ui)) {
-                values.insert(setting.to_owned(), String::new());
-            }
-        });
-    }
     let changed = values != mouse.defaults;
-    if clicked(&Button::new(words.reset_mouse.clone()).id_salt("shortcuts.mouse.resetAll").enabled(changed).show(ui)) {
+    if clicked(
+        &keyed(Button::new(words.reset_mouse.clone()).id_salt("shortcuts.mouse.resetAll").enabled(changed), env, "resetAll".to_owned()).show(ui),
+    ) {
         values.clone_from(&mouse.defaults);
     }
     state.mouse.values = Some(values);
