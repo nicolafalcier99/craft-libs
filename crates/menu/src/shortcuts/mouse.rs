@@ -1,0 +1,305 @@
+//! The mouse side of the dialog ([`Options::mouse`](super::Options::mouse)): the tools with their keys over the keyboard,
+//! what each of the chosen tool's gestures does with the keys held now, another job for a held key, and the side buttons.
+//! The app says what the gestures are; the dialog keeps the jobs picked and hands them back with OK.
+
+use std::collections::BTreeMap;
+
+use craft_behavior::IconId;
+use craft_keymap::{CommandRef, Mods};
+use craft_ui::buttons::{Button, ToggleButton};
+use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _, Sizing, clicked};
+use craft_ui::display::{Icon, Shade, Text};
+use craft_ui::layout_components::Row;
+use craft_ui::primitives::IconSpec;
+use craft_ui::runtime::env::Env as UiEnv;
+use craft_ui::style::{Ink, StyleCx, TypeRole};
+use egui::{CornerRadius, Stroke, StrokeKind, Ui, pos2, vec2};
+
+use super::state::{DialogState, Env};
+
+/// A tool shown over the keys: the command that picks it, and its icon.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct MouseTool {
+    /// The command that picks the tool.
+    pub command: String,
+    /// The tool's icon.
+    pub icon: IconId,
+}
+
+impl MouseTool {
+    /// The tool `command` picks, drawn with `icon`.
+    pub fn new(command: impl Into<String>, icon: IconId) -> Self {
+        MouseTool { command: command.into(), icon }
+    }
+}
+
+/// Something the mouse does: a click or a drag somewhere. Every text is already translated.
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct MouseGesture {
+    /// Names the gesture's settings: the job of Shift is the value `"{id}.shift"`, then `.alt` and `.cmd`.
+    pub id: String,
+    /// What the user does, as "Drag a clip's end".
+    pub name: String,
+    /// The commands of the tools it belongs to; empty: every tool.
+    pub tools: Vec<String>,
+    /// What it does with no key held.
+    pub plain: String,
+    /// The jobs a held key can be given, each a setting value and its name; empty: the keys are fixed.
+    pub jobs: Vec<(String, String)>,
+    /// What Shift, Alt and Cmd do where they are fixed.
+    pub held: [Option<String>; 3],
+    /// What held keys do together where it is not the two jobs side by side: which of Shift, Alt, Cmd, and the job.
+    pub combos: Vec<([bool; 3], String)>,
+}
+
+impl MouseGesture {
+    /// The gesture whose settings `id` names, shown as `name`, doing `plain` with no key held.
+    pub fn new(id: impl Into<String>, name: impl Into<String>, plain: impl Into<String>) -> Self {
+        MouseGesture { id: id.into(), name: name.into(), plain: plain.into(), ..MouseGesture::default() }
+    }
+
+    /// The tools it belongs to, by their commands.
+    #[must_use]
+    pub fn tools<T: Into<String>>(mut self, tools: impl IntoIterator<Item = T>) -> Self {
+        self.tools = tools.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// The jobs a held key can be given.
+    #[must_use]
+    pub fn jobs<V: Into<String>, L: Into<String>>(mut self, jobs: impl IntoIterator<Item = (V, L)>) -> Self {
+        self.jobs = jobs.into_iter().map(|(value, label)| (value.into(), label.into())).collect();
+        self
+    }
+
+    /// What Shift, Alt and Cmd do, where the user cannot change it.
+    #[must_use]
+    pub fn held<L: Into<String>>(mut self, held: [Option<L>; 3]) -> Self {
+        self.held = held.map(|job| job.map(Into::into));
+        self
+    }
+
+    /// What the keys marked in `keys` (Shift, Alt, Cmd) do together.
+    #[must_use]
+    pub fn combo(mut self, keys: [bool; 3], job: impl Into<String>) -> Self {
+        self.combos.push((keys, job.into()));
+        self
+    }
+
+    fn is_of(&self, tool: &str) -> bool {
+        self.tools.is_empty() || self.tools.iter().any(|t| t == tool)
+    }
+
+    /// The name of the job `value`.
+    fn job_name<'a>(&'a self, value: &'a str) -> &'a str {
+        self.jobs.iter().find(|(v, _)| v == value).map_or(value, |(_, name)| name)
+    }
+
+    /// What it does with `held` (Shift, Alt, Cmd) down and the jobs `values`.
+    fn job(&self, held: [bool; 3], values: &BTreeMap<String, String>) -> String {
+        if let Some((_, job)) = self.combos.iter().find(|(keys, _)| *keys == held) {
+            return job.clone();
+        }
+        let mut jobs: Vec<&str> = Vec::new();
+        for (at, key) in KEYS.iter().enumerate() {
+            if !held.get(at).copied().unwrap_or(false) {
+                continue;
+            }
+            let job = if self.jobs.is_empty() {
+                self.held.get(at).and_then(Option::as_deref)
+            } else {
+                values.get(&format!("{}.{key}", self.id)).map(|value| self.job_name(value))
+            };
+            if let Some(job) = job
+                && !jobs.contains(&job)
+            {
+                jobs.push(job);
+            }
+        }
+        if jobs.is_empty() { self.plain.clone() } else { jobs.join(" + ") }
+    }
+
+    /// Whether the search `query` (lower case) finds it.
+    fn found_by(&self, query: &str) -> bool {
+        let has = |text: &str| text.to_lowercase().contains(query);
+        has(&self.name) || has(&self.plain) || self.jobs.iter().any(|(_, name)| has(name)) || self.held.iter().flatten().any(|job| has(job))
+    }
+}
+
+/// What the app gives the dialog about the mouse.
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct MouseOptions {
+    /// The tools shown over the keys; the first is chosen when the dialog opens.
+    pub tools: Vec<MouseTool>,
+    /// What the mouse does, in the order shown.
+    pub gestures: Vec<MouseGesture>,
+    /// The settings as they are: `"{gesture}.shift"` and so on, and `"back"` and `"forward"`, each the command of that side
+    /// button or empty for walking back and forward through folders.
+    pub values: BTreeMap<String, String>,
+    /// What Reset Mouse puts back.
+    pub defaults: BTreeMap<String, String>,
+}
+
+/// The settings' names of the held keys, in the order [`MouseGesture`] counts them.
+const KEYS: [&str; 3] = ["shift", "alt", "cmd"];
+
+/// What the mouse side keeps between passes.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct MouseState {
+    /// The settings as the user left them; `None` until the side was shown.
+    pub(crate) values: Option<BTreeMap<String, String>>,
+    /// The chosen tool's command.
+    tool: Option<String>,
+    /// The gesture whose jobs are shown for picking.
+    open: Option<String>,
+}
+
+/// The tools over the keys, each with its icon and key: clicking one shows its gestures and finds its command.
+pub(crate) fn tool_row(ui: &mut Ui, env: &Env<'_>, state: &mut DialogState) {
+    let Some(mouse) = &env.options.mouse else { return };
+    let say = env.text;
+    let platform = env.keymap.platform();
+    let current = state.mouse.tool.clone().or_else(|| mouse.tools.first().map(|t| t.command.clone()));
+    let mut picked = None;
+    Row::new().wrap(true).wrap_width(craft_ui::contract::WrapWidth::Room).show(ui, |ui, _| {
+        for tool in &mouse.tools {
+            let command = CommandRef::from(tool.command.as_str());
+            let mut name = say.label_of(env.keymap, &command);
+            if let Some(binding) = env.keymap.bindings(&command).first() {
+                name = format!("{name}  {}", say.trigger(&binding.trigger, platform));
+            }
+            let mut on = current.as_deref() == Some(tool.command.as_str());
+            let was = on;
+            Row::new().show(ui, |ui, _| {
+                Icon::new(IconSpec::svg(tool.icon.clone())).show(ui);
+                ToggleButton::new(name.clone(), Bind::bound(&mut on)).id_salt(("shortcuts.mouse.tool", tool.command.as_str())).show(ui);
+            });
+            if on != was {
+                picked = Some(command);
+            }
+        }
+    });
+    if let Some(command) = picked {
+        state.mouse.tool = Some(command.id.to_string());
+        state.mouse.open = None;
+        state.go_to(env, &command);
+    }
+}
+
+/// The mouse, the chosen tool's gestures (or those the search finds) with what they do while `mods` are held, and the
+/// side buttons.
+pub(crate) fn panel(ui: &mut Ui, env: &Env<'_>, state: &mut DialogState, mods: Mods) {
+    let Some(mouse) = &env.options.mouse else { return };
+    let say = env.text;
+    let words = say.words();
+    let platform = env.keymap.platform();
+    let held = [mods.shift, mods.alt, mods.cmd];
+    let mut values = state.mouse.values.take().unwrap_or_else(|| mouse.values.clone());
+    let tool = state.mouse.tool.clone().or_else(|| mouse.tools.first().map(|t| t.command.clone())).unwrap_or_default();
+    let query = state.query.trim().to_lowercase();
+    let found: Vec<&MouseGesture> = mouse.gestures.iter().filter(|g| if query.is_empty() { g.is_of(&tool) } else { g.found_by(&query) }).collect();
+
+    let heading = if query.is_empty() {
+        let name = say.label_of(env.keymap, &CommandRef::from(tool.as_str()));
+        words.mouse_tool.fill(&[("tool", name.as_str())])
+    } else {
+        words.mouse_search.as_str().to_owned()
+    };
+    Text::new(heading).show(ui);
+    drawing(ui);
+    let key_names = [super::keyboard::shift_name(say, platform), super::keyboard::alt_name(say, platform), super::keyboard::cmd_name(say, platform)];
+    for gesture in found {
+        Text::new(gesture.name.clone()).shade(Shade::Muted).id_salt(("shortcuts.mouse.name", gesture.id.as_str())).show(ui);
+        let job = gesture.job(held, &values);
+        if gesture.jobs.is_empty() {
+            Text::new(job).id_salt(("shortcuts.mouse.job", gesture.id.as_str())).sizing(Sizing::FillWidth).show(ui);
+            continue;
+        }
+        let open = state.mouse.open.as_deref() == Some(gesture.id.as_str());
+        if clicked(&Button::new(job).id_salt(("shortcuts.mouse.open", gesture.id.as_str())).show(ui)) {
+            state.mouse.open = (!open).then(|| gesture.id.clone());
+        }
+        if !open {
+            continue;
+        }
+        // with a key held only its jobs are offered; with none, each key's
+        let any = held.contains(&true);
+        for ((key, name), down) in KEYS.iter().zip(&key_names).zip(held) {
+            if any && !down {
+                continue;
+            }
+            let setting = format!("{}.{key}", gesture.id);
+            let current = values.get(&setting).cloned().unwrap_or_default();
+            Text::new(name.clone()).id_salt(("shortcuts.mouse.key", gesture.id.as_str(), *key)).show(ui);
+            Row::new().wrap(true).wrap_width(craft_ui::contract::WrapWidth::Room).show(ui, |ui, _| {
+                for (value, label) in &gesture.jobs {
+                    let mut on = *value == current;
+                    let was = on;
+                    let salt = ("shortcuts.mouse.pick", gesture.id.as_str(), *key, value.as_str());
+                    ToggleButton::new(label.clone(), Bind::bound(&mut on)).id_salt(salt).show(ui);
+                    if on != was && on {
+                        values.insert(setting.clone(), value.clone());
+                    }
+                }
+            });
+        }
+    }
+
+    let selected = state.selected.clone().filter(|c| env.keymap.bindable(c).is_some());
+    for (setting, name, plain, assign, reset) in [
+        ("back", &words.back_button, &words.go_back_folders, &words.assign_to_back, &words.reset_back),
+        ("forward", &words.forward_button, &words.go_forward_folders, &words.assign_to_forward, &words.reset_forward),
+    ] {
+        let command = values.get(setting).filter(|command| !command.is_empty()).cloned();
+        let job = command.as_ref().map_or_else(|| plain.as_str().to_owned(), |c| say.label_of(env.keymap, &CommandRef::from(c.as_str())));
+        let line = words.side_button_does.fill(&[("button", name.as_str()), ("action", job.as_str())]);
+        Text::new(line).id_salt(("shortcuts.mouse.side", setting)).sizing(Sizing::FillWidth).show(ui);
+        Row::new().wrap(true).wrap_width(craft_ui::contract::WrapWidth::Room).show(ui, |ui, _| {
+            let give = Button::new(assign.clone()).id_salt(("shortcuts.mouse.assign", setting)).enabled(selected.is_some());
+            let give = if selected.is_none() { give.tooltip(words.select_a_command_first.as_str().to_owned()) } else { give };
+            if clicked(&give.show(ui))
+                && let Some(chosen) = &selected
+            {
+                values.insert(setting.to_owned(), chosen.id.to_string());
+            }
+            if clicked(&Button::new(reset.clone()).id_salt(("shortcuts.mouse.reset", setting)).enabled(command.is_some()).show(ui)) {
+                values.insert(setting.to_owned(), String::new());
+            }
+        });
+    }
+    let changed = values != mouse.defaults;
+    if clicked(&Button::new(words.reset_mouse.clone()).id_salt("shortcuts.mouse.resetAll").enabled(changed).show(ui)) {
+        values.clone_from(&mouse.defaults);
+    }
+    state.mouse.values = Some(values);
+}
+
+/// The mouse seen from above, with its two side buttons.
+fn drawing(ui: &mut Ui) {
+    let env = UiEnv::of(ui);
+    let cx = StyleCx::of_env(ui.ctx(), &env);
+    let line = Stroke::new(1.5, cx.color(cx.tokens.color.line.border).0);
+    let ink = cx.ink(Ink::OnPanel).0;
+    let text = cx.tokens.typography.get(TypeRole::Caption).line_height;
+    let size = vec2(text * 3.0, text * 4.5);
+    let (room, _) = ui.allocate_exact_size(vec2(ui.available_width(), size.y), egui::Sense::hover());
+    let body = egui::Rect::from_center_size(room.center(), size);
+    let painter = ui.painter();
+    let round = CornerRadius::same((size.x / 2.0) as u8);
+    painter.rect_stroke(body, round, line, StrokeKind::Inside);
+    // the two main buttons and the wheel between them
+    let split = body.top() + size.y * 0.42;
+    painter.line_segment([pos2(body.left(), split), pos2(body.right(), split)], line);
+    painter.line_segment([pos2(body.center().x, body.top()), pos2(body.center().x, split)], line);
+    let wheel = egui::Rect::from_center_size(pos2(body.center().x, body.top() + size.y * 0.21), vec2(text * 0.6, text * 1.4));
+    painter.rect_stroke(wheel, CornerRadius::same(4), line, StrokeKind::Outside);
+    // Forward is the front side button, Back the rear one
+    for (at, letter) in [(0.5, "F"), (0.68, "B")] {
+        let button = egui::Rect::from_min_size(pos2(body.left() - text * 0.5, body.top() + size.y * at), vec2(text, text));
+        painter.rect_stroke(button, CornerRadius::same(3), line, StrokeKind::Inside);
+        painter.text(button.center(), egui::Align2::CENTER_CENTER, letter, egui::FontId::proportional(text * 0.7), ink);
+    }
+}

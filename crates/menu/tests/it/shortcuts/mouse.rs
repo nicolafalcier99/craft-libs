@@ -1,0 +1,92 @@
+//! The mouse side of the window: the tools over the keys, what each of the chosen tool's gestures does with the keys
+//! held, giving a held key another job, and the side buttons.
+
+use craft_behavior::IconId;
+use craft_keymap::Platform;
+use craft_menu::shortcuts::{KeySections, KeyboardPlace, MouseGesture, MouseOptions, MouseTool, Options};
+use craft_ui::contract::Role;
+use craft_ui::testing::trial;
+
+use super::fixture::Rig;
+
+fn with_a_mouse(options: &mut Options) {
+    options.keyboard = true;
+    options.keyboard_place = KeyboardPlace::Above;
+    options.key_sections = Some(KeySections::new(vec![("Everything".to_owned(), egui::Color32::DARK_GREEN)], |_| 0));
+    options.size = Some(egui::vec2(3400.0, 2000.0));
+    let values: std::collections::BTreeMap<String, String> =
+        [("end.shift", "inPlace"), ("end.alt", "same"), ("end.cmd", "ripple")].map(|(k, v)| (k.to_owned(), v.to_owned())).into();
+    let mut mouse = MouseOptions::default();
+    mouse.tools = vec![MouseTool::new("tool.marquee", IconId::new("select")), MouseTool::new("tool.ellipse", IconId::new("select"))];
+    mouse.gestures = vec![
+        MouseGesture::new("end", "Drag an end", "Trim").tools(["tool.marquee"]).jobs([
+            ("same", "Trim"),
+            ("inPlace", "Stay in place"),
+            ("ripple", "Ripple"),
+        ]),
+        MouseGesture::new("corner", "Drag a corner", "Stretch").tools(["tool.ellipse"]).held([Some("Keep round"), None, None]),
+    ];
+    mouse.values = values.clone();
+    mouse.defaults = values;
+    options.mouse = Some(mouse);
+}
+
+fn shows(rig: &Rig, text: &str) -> bool {
+    rig.fixture.texts().iter().any(|shown| shown.text == text)
+}
+
+fn value(rig: &Rig, key: &str) -> Option<String> {
+    rig.shared.borrow().state.mouse_values().and_then(|values| values.get(key).cloned())
+}
+
+/// The dialog in a window so wide that the keys, and the panel as tall as they are, show the panel whole.
+fn rig() -> Rig {
+    let mut rig = Rig::tuned(Platform::Windows, with_a_mouse);
+    rig.fixture.room(egui::vec2(3500.0, 2100.0));
+    rig.pass();
+    rig
+}
+
+fn hold_shift(rig: &mut Rig) {
+    let cap = rig.named("Shift", Role::BUTTON);
+    rig.fixture.click(&cap);
+    rig.pass();
+}
+
+/// The panel says what the chosen tool's gestures do, and says what they do with a key held once one is on.
+#[trial]
+fn the_panel_says_what_each_gesture_does_with_the_keys_held() {
+    let mut rig = rig();
+    assert!(shows(&rig, "Drag an end") && !shows(&rig, "Drag a corner"), "the first tool's gestures");
+    assert!(!shows(&rig, "Stay in place"), "no key is held");
+    hold_shift(&mut rig);
+    assert!(shows(&rig, "Stay in place"), "what Shift does");
+    rig.click("Elliptical Marquee Tool  M");
+    assert!(shows(&rig, "Drag a corner") && !shows(&rig, "Drag an end"), "the other tool's gestures");
+    assert!(shows(&rig, "Keep round"), "a fixed gesture says what the held key does");
+}
+
+/// A held key is given another job by picking it, and the dialog hands the jobs back.
+#[trial]
+fn a_held_key_is_given_another_job_by_picking_it() {
+    let mut rig = rig();
+    hold_shift(&mut rig);
+    rig.click("Stay in place");
+    rig.click("Ripple");
+    assert_eq!(value(&rig, "end.shift").as_deref(), Some("ripple"));
+    assert_eq!(value(&rig, "end.cmd").as_deref(), Some("ripple"), "the other keys keep theirs");
+    rig.click("Reset Mouse");
+    assert_eq!(value(&rig, "end.shift").as_deref(), Some("inPlace"));
+}
+
+/// A side button takes the command selected in the table, and goes back to walking folders.
+#[trial]
+fn a_side_button_takes_the_selected_command() {
+    let mut rig = rig();
+    rig.set_json_field("command", serde_json::json!("file.save")).expect("the command is listed");
+    rig.pass();
+    rig.click("Assign to Back");
+    assert_eq!(value(&rig, "back").as_deref(), Some("file.save"));
+    rig.click("Reset Back");
+    assert_eq!(value(&rig, "back").as_deref(), Some(""));
+}

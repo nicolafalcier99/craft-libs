@@ -110,6 +110,7 @@ mod codec;
 mod hosted;
 mod import_offer;
 pub(crate) mod keyboard;
+mod mouse;
 mod pages;
 pub(crate) mod recorder;
 mod review;
@@ -125,6 +126,7 @@ mod words;
 pub use codec::ChordCodec;
 pub use hosted::{HostedShortcuts, ShortcutsAnswer};
 pub use import_offer::{ImportOffer, ImportOfferWords, NoOffer, OfferAnswer, OfferRecord};
+pub use mouse::{MouseGesture, MouseOptions, MouseTool};
 pub use pages::{DialogSnapshot, DialogTab, ReviewCode, ReviewEntry, ReviewSnapshot};
 pub use recorder::{ChordRecorder, RecorderOutput};
 pub use state::DialogState;
@@ -443,6 +445,9 @@ pub struct Options {
     /// and keys held on the real keyboard light up; a key clicked or pressed opens its command, and one clicked while
     /// a shortcut is being recorded is recorded. A section's name over the keys narrows the table to it.
     pub key_sections: Option<KeySections>,
+    /// `None`: keyboard only. With [`key_sections`](Self::key_sections), the tools stand over the keys and a mouse side
+    /// beside them; the jobs picked there come back with OK ([`DialogState::mouse_values`]).
+    pub mouse: Option<MouseOptions>,
     /// false: a shortcut recorded in New Shortcut waits for Assign. true: it is assigned at once.
     pub record_assigns: bool,
     /// [`KeyboardPlace::Below`]: where the keyboard pane sits.
@@ -506,6 +511,7 @@ impl Default for Options {
             visible: None,
             keyboard: false,
             key_sections: None,
+            mouse: None,
             record_assigns: false,
             keyboard_place: KeyboardPlace::Below,
             fit: DialogFit::Content,

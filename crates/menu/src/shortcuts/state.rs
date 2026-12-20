@@ -370,6 +370,7 @@ pub struct DialogState {
     pub(crate) type_error: Option<String>,
     pub(crate) set_form: Option<SetForm>,
     pub(crate) keyboard: KeyboardState,
+    pub(crate) mouse: super::mouse::MouseState,
     /// The app tab shown (its [`DialogTab::id`]); `None` is Keyboard Shortcuts.
     pub(crate) tab: Option<&'static str>,
     /// The active set's name as of the last frame.
@@ -425,6 +426,7 @@ impl DialogState {
             type_error: None,
             set_form: None,
             keyboard: KeyboardState::default(),
+            mouse: Default::default(),
             tab: None,
             set: None,
             holds_shown: false,
@@ -589,6 +591,12 @@ impl DialogState {
         if !self.collapsed.remove(name) {
             self.collapsed.insert(name.to_string());
         }
+    }
+
+    /// The mouse settings as the dialog has them, once its mouse side was shown ([`Options::mouse`](super::Options::mouse)).
+    /// After OK they are what the app keeps.
+    pub fn mouse_values(&self) -> Option<&std::collections::BTreeMap<String, String>> {
+        self.mouse.values.as_ref()
     }
 
     /// Selects a command and shows its row: area All (or, when Show does not list All, the first listed area that holds

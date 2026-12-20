@@ -17,6 +17,8 @@ pub struct ShortcutsAnswer {
     pub keymap: Keymap,
     /// The sets with the user's edits, when the dialog was opened with [`HostedShortcuts::sets`].
     pub profiles: Option<Profiles>,
+    /// The mouse settings as the user left them, when the dialog showed them ([`Options::mouse`]).
+    pub mouse: Option<std::collections::BTreeMap<String, String>>,
 }
 
 /// A [`ShortcutsDialog`] the dialog host owns, with the keymap, the sets and their built-ins handed to it while it is
@@ -114,7 +116,7 @@ impl HostedShortcuts {
     }
 
     fn answer(&self) -> ShortcutsAnswer {
-        ShortcutsAnswer { keymap: self.keymap.clone(), profiles: self.profiles().cloned() }
+        ShortcutsAnswer { keymap: self.keymap.clone(), profiles: self.profiles().cloned(), mouse: self.state.mouse_values().cloned() }
     }
 }
 

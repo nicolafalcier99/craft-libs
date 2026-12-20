@@ -12,8 +12,8 @@ use craft_theme::Variant;
 use craft_theme::variant::{Emphasis, Tone};
 use craft_ui::buttons::{Button, ToggleButton};
 use craft_ui::contract::{
-    Access, Bind, BodyCx, Component, Cx, Input, MeasureCx, Name, NoValue, Outcome, PaintUi, PartsCx, Pointer as _, Props as _, Role, Show as _,
-    ShowContainer as _, Sizing, clicked,
+    Access, Bind, BodyCx, Component, Cx, Input, MeasureCx, Name, NoValue, Outcome, PaintUi, PartsCx, Pointer as _, Props as _, Role, Scroll,
+    Show as _, ShowContainer as _, Sizing, clicked,
 };
 use craft_ui::display::{Badge, Text};
 use craft_ui::layout_components::{Grid, Row, Stack};
@@ -50,6 +50,8 @@ const WHOLE_H: f32 = FUNCTION_AT + 1.0 + ROW_GAP + 5.0;
 
 /// The whole keyboard takes more of the width than the plain pane's keys: its caps carry names on 22 columns.
 const WHOLE_COLUMNS: [ColumnWidth; 2] = [ColumnWidth::fill(0.82), ColumnWidth::fill(0.18)];
+/// With a mouse side, the column beside the keys is wider.
+const MOUSE_COLUMNS: [ColumnWidth; 2] = [ColumnWidth::fill(0.76), ColumnWidth::fill(0.24)];
 
 /// How many passes after opening the whole keyboard watches for a field that took the focus by itself.
 const OPENING_PASSES: u8 = 4;
@@ -953,6 +955,19 @@ fn cap_views(env: &Env<'_>, state: &KeyboardState, index: &Index, mods: Mods, do
         .collect()
 }
 
+/// The held keys' names as the pane writes them.
+pub(super) fn shift_name(say: &Say, platform: Platform) -> String {
+    mod_name(say, Mod::Shift, platform.is_mac())
+}
+
+pub(super) fn alt_name(say: &Say, platform: Platform) -> String {
+    mod_name(say, Mod::Alt, platform.is_mac())
+}
+
+pub(super) fn cmd_name(say: &Say, platform: Platform) -> String {
+    mod_name(say, Mod::Cmd, platform.is_mac())
+}
+
 /// Shows the pane: the modifier toggles, the keys, the clicked key's shortcuts and Assign to Selected.
 pub(crate) fn show(ui: &mut Ui, _cx: &mut BodyCx<'_>, env: &mut Env<'_>, state: &mut DialogState) {
     let say = env.text;
@@ -1047,7 +1062,24 @@ pub(crate) fn show(ui: &mut Ui, _cx: &mut BodyCx<'_>, env: &mut Env<'_>, state: 
             });
         }
         // The keys take most of the width; the clicked key's shortcuts the rest, under the keys' own height.
-        Grid::new(if sectioned { &WHOLE_COLUMNS } else { &COLUMNS }).fill_width().show(ui, |ui, _| {
+        let mouse = sectioned && env.options.mouse.is_some();
+        if mouse {
+            super::mouse::tool_row(ui, env, state);
+        }
+        let columns = if mouse {
+            &MOUSE_COLUMNS
+        } else if sectioned {
+            &WHOLE_COLUMNS
+        } else {
+            &COLUMNS
+        };
+        let grid = Grid::new(columns).fill_width();
+        // a mouse side taller than the keys scrolls beside them
+        let grid = match state.keyboard.rect {
+            Some(rect) if mouse => grid.room_height(rect.height()),
+            _ => grid,
+        };
+        grid.show(ui, |ui, _| {
             Stack::new().fill_width().show(ui, |ui, _| {
                 let caps = KeyCaps {
                     common: craft_ui::contract::Common::new(),
@@ -1075,7 +1107,16 @@ pub(crate) fn show(ui: &mut Ui, _cx: &mut BodyCx<'_>, env: &mut Env<'_>, state: 
                 section_clicked = pane.section;
                 toggled = toggled.or(pane.toggled);
             });
-            Stack::new().fill_width().show(ui, |ui, _| key_list(ui, env, state, &index.1, mods, &mut go, &mut assign));
+            Stack::new().fill_width().show(ui, |ui, _| {
+                if !mouse {
+                    return key_list(ui, env, state, &index.1, mods, &mut go, &mut assign);
+                }
+                // as tall as the keys beside it; the rest scrolls
+                Stack::new().fill_width().scroll(Scroll::vertical()).show(ui, |ui, _| {
+                    key_list(ui, env, state, &index.1, mods, &mut go, &mut assign);
+                    super::mouse::panel(ui, env, state, mods);
+                });
+            });
         });
         if legend_below && !sectioned {
             Row::new().show(ui, |ui, _| legend(ui));

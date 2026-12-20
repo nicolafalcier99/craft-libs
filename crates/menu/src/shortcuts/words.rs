@@ -6,6 +6,19 @@ craft_ui::words! {
         // Window and footer.
         keyboard_shortcuts: "keyboardShortcuts.keyboardShortcuts" = "Keyboard Shortcuts";
         custom: "keyboardShortcuts.custom" = "Custom";
+        // Mouse side.
+        mouse_tool: template "keyboardShortcuts.mouseTool" = "Mouse · {tool}";
+        mouse_search: "keyboardShortcuts.mouseSearch" = "Mouse · matching the search";
+        back_button: "keyboardShortcuts.backButton" = "Back button";
+        forward_button: "keyboardShortcuts.forwardButton" = "Forward button";
+        go_back_folders: "keyboardShortcuts.goBackFolders" = "Go back through folders";
+        go_forward_folders: "keyboardShortcuts.goForwardFolders" = "Go forward through folders";
+        assign_to_back: "keyboardShortcuts.assignToBack" = "Assign to Back";
+        assign_to_forward: "keyboardShortcuts.assignToForward" = "Assign to Forward";
+        reset_back: "keyboardShortcuts.resetBack" = "Reset Back";
+        reset_forward: "keyboardShortcuts.resetForward" = "Reset Forward";
+        reset_mouse: "keyboardShortcuts.resetMouse" = "Reset Mouse";
+        side_button_does: template "keyboardShortcuts.sideButtonDoes" = "{button}: {action}";
         ok: "keyboardShortcuts.ok" = "OK";
         cancel: "keyboardShortcuts.cancel" = "Cancel";
         close: "keyboardShortcuts.close" = "Close";
