@@ -38,8 +38,13 @@ impl MouseTool {
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
 pub struct MouseGesture {
-    /// Names the gesture's settings: the job of Shift is the value `"{id}.shift"`, then `.alt` and `.cmd`.
+    /// Names the gesture, and its settings unless [`setting`](Self::setting) names others: the job of Shift is the value
+    /// `"{id}.shift"`, then `.alt` and `.cmd`.
     pub id: String,
+    /// The settings read where they are another gesture's; empty: its own.
+    pub setting: String,
+    /// Whether the jobs are only told here and picked on the gesture they belong to.
+    pub read_only: bool,
     /// What the user does, as "Drag a clip's end".
     pub name: String,
     /// The commands of the tools it belongs to; empty: every tool.
@@ -72,6 +77,25 @@ impl MouseGesture {
     pub fn jobs<V: Into<String>, L: Into<String>>(mut self, jobs: impl IntoIterator<Item = (V, L)>) -> Self {
         self.jobs = jobs.into_iter().map(|(value, label)| (value.into(), label.into())).collect();
         self
+    }
+
+    /// Reads the settings of the gesture `setting` instead of its own.
+    #[must_use]
+    pub fn of_setting(mut self, setting: impl Into<String>) -> Self {
+        self.setting = setting.into();
+        self
+    }
+
+    /// Says what was picked, and offers no picking.
+    #[must_use]
+    pub fn read_only(mut self) -> Self {
+        self.read_only = true;
+        self
+    }
+
+    /// The name its settings start with.
+    fn setting_name(&self) -> &str {
+        if self.setting.is_empty() { &self.id } else { &self.setting }
     }
 
     /// What Shift, Alt and Cmd do, where the user cannot change it.
@@ -107,11 +131,11 @@ impl MouseGesture {
             if !held.get(at).copied().unwrap_or(false) {
                 continue;
             }
-            let job = if self.jobs.is_empty() {
-                self.held.get(at).and_then(Option::as_deref)
-            } else {
-                values.get(&format!("{}.{key}", self.id)).map(|value| self.job_name(value))
-            };
+            // a fixed job stands in place of the setting's
+            let fixed = self.held.get(at).and_then(Option::as_deref);
+            let job = fixed.or_else(|| {
+                values.get(&format!("{}.{key}", self.setting_name())).filter(|_| !self.jobs.is_empty()).map(|value| self.job_name(value))
+            });
             // a key that only does the plain job adds nothing to the others
             if let Some(job) = job
                 && job != self.plain
@@ -214,9 +238,15 @@ pub(crate) fn panel(ui: &mut Ui, env: &Env<'_>, state: &mut DialogState, mods: M
     drawing(ui);
     let key_names = [super::keyboard::shift_name(say, platform), super::keyboard::alt_name(say, platform), super::keyboard::cmd_name(say, platform)];
     for gesture in found {
-        Text::new(gesture.name.clone()).shade(Shade::Muted).id_salt(("shortcuts.mouse.name", gesture.id.as_str())).show(ui);
+        let mut title = gesture.name.clone();
+        if !query.is_empty()
+            && let Some(of) = gesture.tools.first()
+        {
+            title = format!("{title} · {}", say.label_of(env.keymap, &CommandRef::from(of.as_str())));
+        }
+        Text::new(title).shade(Shade::Muted).id_salt(("shortcuts.mouse.name", gesture.id.as_str())).show(ui);
         let job = gesture.job(held, &values);
-        if gesture.jobs.is_empty() {
+        if gesture.jobs.is_empty() || gesture.read_only {
             Text::new(job).id_salt(("shortcuts.mouse.job", gesture.id.as_str())).sizing(Sizing::FillWidth).show(ui);
             continue;
         }
@@ -229,11 +259,11 @@ pub(crate) fn panel(ui: &mut Ui, env: &Env<'_>, state: &mut DialogState, mods: M
         }
         // with a key held only its jobs are offered; with none, each key's
         let any = held.contains(&true);
-        for ((key, name), down) in KEYS.iter().zip(&key_names).zip(held) {
-            if any && !down {
+        for (((key, name), down), fixed) in KEYS.iter().zip(&key_names).zip(held).zip(&gesture.held) {
+            if fixed.is_some() || (any && !down) {
                 continue;
             }
-            let setting = format!("{}.{key}", gesture.id);
+            let setting = format!("{}.{key}", gesture.setting_name());
             let current = values.get(&setting).cloned().unwrap_or_default();
             Text::new(name.clone()).id_salt(("shortcuts.mouse.key", gesture.id.as_str(), *key)).show(ui);
             Row::new().wrap(true).wrap_width(craft_ui::contract::WrapWidth::Room).show(ui, |ui, _| {

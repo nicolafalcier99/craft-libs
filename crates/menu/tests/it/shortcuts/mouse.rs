@@ -24,6 +24,11 @@ fn with_a_mouse(options: &mut Options) {
             ("inPlace", "Stay in place"),
             ("ripple", "Ripple"),
         ]),
+        MouseGesture::new("again", "Drag it again", "Trim")
+            .tools(["tool.marquee"])
+            .of_setting("end")
+            .jobs([("same", "Trim"), ("inPlace", "Stays too"), ("ripple", "Trim")])
+            .read_only(),
         MouseGesture::new("corner", "Drag a corner", "Stretch").tools(["tool.ellipse"]).held([Some("Keep round"), None, None]),
     ];
     mouse.values = values.clone();
@@ -75,6 +80,17 @@ fn a_key_with_the_plain_job_adds_nothing_to_the_others() {
     rig.fixture.click(&alt);
     rig.pass();
     assert!(shows(&rig, "Stay in place"), "Shift's job alone: Alt is set to the same trim");
+}
+
+/// A gesture that reads another's setting says what was picked there, and offers no picking of its own.
+#[trial]
+fn a_following_gesture_says_what_was_picked_elsewhere() {
+    let mut rig = rig();
+    hold_shift(&mut rig);
+    assert!(shows(&rig, "Stays too") && !rig.names_with(Role::BUTTON, "Stays too").iter().any(|name| name == "Stays too"));
+    rig.click("Stay in place");
+    rig.click("Ripple");
+    assert!(!shows(&rig, "Stays too"), "Shift ripples now, which this gesture does not tell apart from a trim");
 }
 
 /// A held key is given another job by picking it, and the dialog hands the jobs back.
