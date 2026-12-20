@@ -49,7 +49,7 @@ stroke_drawings = [
     "key-hold", "key-linear", "key-linear-filled", "key-next", "key-previous", "keyframe-auto-bezier", "keyframe-bezier",
     "keyframe-ease-in", "keyframe-ease-out", "keyframe-easy-ease", "keyframe-hold", "keyframe-linear",
     "lasso", "lasso-magnetic", "lasso-select", "layer-mask", "layer-template", "lift-clip", "lift-clip-box", "lollipop",
-    "mark-in", "mark-in-brace", "mark-out", "mark-out-brace", "marker", "marquee-column", "marquee-row", "nest", "next-edit", "offline",
+    "mark-clear", "mark-in", "mark-in-brace", "mark-out", "mark-out-brace", "marker", "marquee-column", "marquee-row", "nest", "next-edit", "offline",
     "overwrite-clip", "overwrite-clip-box", "padding-bottom", "padding-left", "padding-right", "padding-top", "painting-symmetry",
     "pen-add-anchor", "pen-curvature", "pen-delete-anchor", "pen-freeform", "previous-edit", "protractor",
     "proxy", "question-mark", "quick-selection", "rate-stretch", "razor", "remix", "ripple-edit", "rolling-edit",
@@ -2360,6 +2360,11 @@ lucide = "link-2"
 phosphor = "link-simple-horizontal"
 carbon = "link"
 tabler = "link"
+
+[[icon]]
+name = "mark_clear"
+directional = false
+phosphor = "mark-clear"
 
 [[icon]]
 name = "mark_in"
