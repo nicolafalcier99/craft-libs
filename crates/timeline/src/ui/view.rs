@@ -338,6 +338,8 @@ pub struct Overlay {
     drop: RefCell<DropDrawn>,
     /// The playhead's head where it reaches past the ruler's ends, drawn whole over the headers.
     head: RefCell<Option<super::ruler::RulerHead>>,
+    /// A vertical wheel turn the view was given for a clip move or marquee it holds, for the pane under the pointer.
+    pane_wheel: Cell<Option<(Pos2, f32)>>,
     key: Option<Arc<str>>,
 }
 
@@ -374,6 +376,11 @@ impl Overlay {
     /// look.
     pub fn tip(&self, text: Option<(String, Pos2)>) {
         *self.tip.borrow_mut() = text;
+    }
+
+    /// The wheel turn that belongs to the pane under its point, once: where the pointer was and the scroll, in points.
+    pub(super) fn take_pane_wheel(&self) -> Option<(Pos2, f32)> {
+        self.pane_wheel.take()
     }
 
     /// A hovering drop shows `shapes` over the panes; `parts` are its keyed parts, which the view reports.
@@ -681,7 +688,7 @@ impl<'a> TimelineView<'a> {
             return;
         }
         // The timeline scrolls for the clip moves and marquees it controls itself.
-        if [MOVE_CAPTURE, MARQUEE_CAPTURE].into_iter().any(|part| cx.part_if_declared(part).is_some_and(|result| result.press.phase.is_drag())) {
+        if Self::holds_drag(cx) {
             return;
         }
         let reach = frame.target;
@@ -777,8 +784,22 @@ impl<'a> TimelineView<'a> {
         self.anim.anchor = Some((anchor, x));
     }
 
-    /// Reads this pass's wheel into `next`.
-    fn wheel(&mut self, wheel: Wheel, next: &mut TimeView, at: Tick, width: f32) {
+    /// Whether the view holds the press of a clip move or a marquee that runs.
+    fn holds_drag(cx: &Cx<'_, Self>) -> bool {
+        [MOVE_CAPTURE, MARQUEE_CAPTURE].into_iter().any(|part| cx.part_if_declared(part).is_some_and(|result| result.press.phase.is_drag()))
+    }
+
+    /// Whether `wheel` scrolls time: turned sideways, or with the keys [`WheelScroll`] gives it.
+    fn scrolls_time(&self, wheel: &Wheel) -> bool {
+        // `Time` swaps the plain and the Cmd/Ctrl wheel. The vertical wheel that scrolls time reaches the view over the
+        // panes through its sideways zone (`sense`), and the other one goes to the pane under the pointer.
+        let cmd = wheel.mods.cmd || wheel.mods.ctrl;
+        wheel.scroll.x.abs() > wheel.scroll.y.abs() || wheel.mods.shift || cmd != (self.wheel_scroll == WheelScroll::Time)
+    }
+
+    /// Reads this pass's wheel, turned at `pointer`, into `next`. `holds_drag`: the wheel goes to whatever holds the
+    /// press, so a turn over the panes comes here too while the view holds one, and is handed on to them.
+    fn wheel(&mut self, wheel: Wheel, next: &mut TimeView, (at, pointer): (Tick, Pos2), width: f32, holds_drag: bool) {
         let pinched = (f64::from(wheel.zoom) - 1.0).abs() > PINCH_EPSILON;
         let held = self.modifier_zooms && (wheel.mods.cmd || wheel.mods.ctrl);
         if pinched || ((wheel.zooms || wheel.mods.alt || held) && wheel.scroll.y != 0.0) {
@@ -788,20 +809,12 @@ impl<'a> TimelineView<'a> {
             }
             return;
         }
-        // `Time` swaps the plain and the Cmd/Ctrl wheel. The vertical wheel that scrolls time reaches the view over the
-        // panes through its sideways zone (`sense`), and the other one goes to the pane under the pointer.
-        let cmd = wheel.mods.cmd || wheel.mods.ctrl;
-        let time_first = self.wheel_scroll == WheelScroll::Time;
-        let sideways = if wheel.scroll.x.abs() > wheel.scroll.y.abs() {
-            Some(wheel.scroll.x)
-        } else if wheel.mods.shift || cmd != time_first {
-            Some(wheel.scroll.y)
-        } else {
-            None
-        };
-        if let Some(points) = sideways {
+        if self.scrolls_time(&wheel) {
+            let points = if wheel.scroll.x.abs() > wheel.scroll.y.abs() { wheel.scroll.x } else { wheel.scroll.y };
             next.scroll_by(-points, self.end, width);
             self.anim.anchor = None;
+        } else if let Some(overlay) = self.overlay.filter(|_| holds_drag && wheel.scroll.y != 0.0) {
+            overlay.pane_wheel.set(Some((pointer, wheel.scroll.y)));
         }
     }
 
@@ -932,7 +945,7 @@ impl Component for TimelineView<'_> {
         let bar = self.bar_track(row, cx.flow);
         // The press parts take the thumb's drawn length: zoom grips raise it above the token minimum.
         let min_thumb = cx.style.look.min_thumb;
-        cx.scroll_with_min(BAR, bar, Axis::X, self.span(&view, width), min_thumb);
+        cx.scroll_with(BAR, bar, Axis::X, self.span(&view, width), min_thumb);
     }
 
     fn update(&mut self, cx: &mut Cx<'_, Self>) {
@@ -983,7 +996,8 @@ impl Component for TimelineView<'_> {
             if over_headers && wheel.mods.alt && !pinched && wheel.scroll.y != 0.0 {
                 self.header_wheel = Some((pointer, wheel.scroll.y));
             } else {
-                self.wheel(wheel, &mut next, at, width);
+                let holds_drag = Self::holds_drag(cx);
+                self.wheel(wheel, &mut next, (at, pointer), width, holds_drag);
             }
         }
         self.keys(cx, &mut next, width);

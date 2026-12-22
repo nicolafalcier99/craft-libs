@@ -295,7 +295,7 @@ fn a_key_clicked_while_recording_becomes_the_shortcut() {
     rig.click(&recorder);
     click_cap(&mut rig, "F20");
     let keys = rig.shared.borrow().km.bindings(&craft_keymap::CommandRef::new("timeline.loop"));
-    assert!(keys.iter().any(|binding| binding.trigger.chord.key == craft_keymap::Key::F20), "F20 runs Loop: {keys:?}");
+    assert!(keys.iter().any(|binding| binding.trigger.chord().is_some_and(|chord| chord.key == craft_keymap::Key::F20)), "F20 runs Loop: {keys:?}");
 }
 
 #[trial]
@@ -335,8 +335,14 @@ fn a_pad_key_clicked_while_recording_is_the_pads_own() {
     rig.click(&recorder);
     click_cap(&mut rig, "Numpad5");
     let keys = rig.shared.borrow().km.bindings(&craft_keymap::CommandRef::new("timeline.loop"));
-    assert!(keys.iter().any(|binding| binding.trigger.chord.key == craft_keymap::Key::Numpad5), "the pad's 5 runs Loop: {keys:?}");
-    assert!(!keys.iter().any(|binding| binding.trigger.chord.key == craft_keymap::Key::Num5), "not the number row's: {keys:?}");
+    assert!(
+        keys.iter().any(|binding| binding.trigger.chord().is_some_and(|chord| chord.key == craft_keymap::Key::Numpad5)),
+        "the pad's 5 runs Loop: {keys:?}"
+    );
+    assert!(
+        !keys.iter().any(|binding| binding.trigger.chord().is_some_and(|chord| chord.key == craft_keymap::Key::Num5)),
+        "not the number row's: {keys:?}"
+    );
 }
 
 const PALE: egui::Color32 = egui::Color32::from_rgb(178, 148, 45);
