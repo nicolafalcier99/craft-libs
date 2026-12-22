@@ -459,6 +459,30 @@ fn a_live_key_drag_follows_the_host_and_holds_the_range() {
     assert!(model.borrow().range.high > 900.0, "after the drag it shows the whole curve");
 }
 
+/// An arrow key moves the selected keys, but not while the pointer has a key or a handle: the drag stays the pointer's.
+#[trial]
+fn an_arrow_key_waits_for_the_end_of_a_drag() {
+    for part in ["", " outgoing handle"] {
+        let (mut fixture, _, seen) = live_graph();
+        let at = target(&fixture, part).center();
+        let to = vec2(0.0, -20.0);
+        fixture.drag_at_pausing(at, to, |fixture| {
+            let before = seen.borrow().keys.clone();
+            assert_eq!(before.is_empty(), !part.is_empty());
+            fixture.key(Key::ArrowUp, Modifiers::NONE);
+            fixture.frame(vec![moved(at + to)]);
+            let seen = seen.borrow();
+            assert!(seen.keys[before.len()..].iter().all(|step| Some(step) == before.last()), "{part:?}: no move but the pointer's, {:?}", seen.keys);
+        });
+        fixture.frame(Vec::new());
+        let dragged = seen.borrow().keys.len();
+        fixture.key(Key::ArrowUp, Modifiers::NONE);
+        let seen = seen.borrow();
+        assert_eq!(seen.keys.len(), dragged + 1, "{part:?}: it moves them again after the drag");
+        assert!(seen.keys.last().is_some_and(|step| step.delta_value > 0.0 && step.delta_time == Tick::ZERO), "{:?}", seen.keys);
+    }
+}
+
 /// A graph whose range is held shows it as it is while its curves change, and widens once it is let go.
 #[trial]
 fn a_held_range_does_not_follow_the_curves() {

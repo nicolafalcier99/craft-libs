@@ -1161,8 +1161,12 @@ impl Component for GraphEditor<'_> {
             }
         }
 
-        // The keys: arrows move the selected keys, F9 the Easy Ease family, Delete deletes.
+        // The keys: arrows move the selected keys, F9 the Easy Ease family, Delete deletes. An arrow pressed while a key or
+        // a handle is dragged, or in the pass that ends the drag, does nothing: one event a pass goes out, the drag's.
+        let dragging = |hold: &Hold| matches!(hold, Hold::Keys { .. } | Hold::Handle { .. });
+        let drag = dragging(&hold) || cx.press_slot::<Hold>().as_ref().is_some_and(dragging);
         if let Some((direction, _)) = cx.intents().take_nudge().filter(|(_, mods)| mods.is_none())
+            && !drag
             && !self.shown.items.is_empty()
         {
             let delta_time = if direction.x == 0.0 { Tick::ZERO } else { Tick(axis.frame().0 * if direction.x < 0.0 { -1 } else { 1 }) };
