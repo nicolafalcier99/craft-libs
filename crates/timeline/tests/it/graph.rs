@@ -337,6 +337,10 @@ fn alt_and_shift_count_from_when_they_are_pressed_in_a_live_handle_drag() {
             let last = *seen.borrow().handles.last().expect("handle drag");
             assert_eq!((last.broken, last.rejoin), (broken, rejoin), "{held:?} during the drag: {during}");
             assert!(last.value > 30.0 && last.time > secs(3.0), "Shift holds no axis: {last:?}");
+            let handle = target(&fixture, " outgoing handle");
+            fixture.drag(&handle, vec2(30.0, -20.0));
+            let next = *seen.borrow().handles.last().expect("handle drag");
+            assert_eq!((next.broken, next.rejoin), (false, false), "the next drag starts without them");
         }
     }
 }

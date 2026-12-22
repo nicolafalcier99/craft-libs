@@ -786,7 +786,10 @@ impl<'a> GraphEditor<'a> {
                 continue;
             }
             let (grab_time, grab_value, mut broken, mut rejoin) = match hold {
-                Hold::Handle { time, value, broken, rejoin, .. } => (*time, *value, *broken, *rejoin),
+                // a drag that starts keeps nothing of the one before it
+                Hold::Handle { time, value, broken, rejoin, .. } if !matches!(press.phase, PressPhase::DragStart { .. }) => {
+                    (*time, *value, *broken, *rejoin)
+                }
                 _ => (time, value, press.mods.alt, false),
             };
             let free = self.live && self.layout == GraphLayout::Inline;
