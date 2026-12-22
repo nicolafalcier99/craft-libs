@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use craft_behavior::{ColumnKey, EditEvent, IconId, SelectionChange};
 use craft_timeline::ui::{
-    BodyDrag, ClipFace, ContextTarget, DropPreview, EndDrag, GestureKeys, TimeAxis, Timeline, TimelineDrop, TimelineEdit, TimelineRow, TimelineTool,
-    TrackSwitch,
+    BodyDrag, ClipEdges, ClipFace, ContextTarget, DropPreview, EndDrag, GestureKeys, TimeAxis, Timeline, TimelineDrop, TimelineEdit, TimelineRow,
+    TimelineTool, TrackSwitch,
 };
 use craft_timeline::ui::{HeaderLayout, SwitchFaces, stack};
 use craft_timeline::{
@@ -131,6 +131,8 @@ struct Sequence {
     takes_heights: bool,
     /// The tracks whose clip drags land on a grid of their own, and that grid.
     grids: Vec<(TrackId, FrameRate)>,
+    /// The selected gap.
+    gap: Option<(TrackId, TimeRange)>,
     /// Whether the playhead snaps too.
     snap_playhead: bool,
 }
@@ -163,6 +165,10 @@ impl TimelineModel for Sequence {
     fn transitions(&self, track: TrackId, visible: TimeRange) -> Vec<craft_timeline::ui::TransitionInfo> {
         let shown = |info: &&craft_timeline::ui::TransitionInfo| track == V1 && (!self.cull || info.span.overlaps(&visible));
         self.transitions.iter().filter(shown).cloned().collect()
+    }
+
+    fn selected_gap(&self) -> Option<(TrackId, TimeRange)> {
+        self.gap
     }
 
     fn edit_grid(&self, track: TrackId) -> Option<FrameRate> {
@@ -376,6 +382,7 @@ fn panel_with(tracks: Vec<(TrackId, TrackKind, String)>, master: Option<f32>) ->
         snap_playhead: true,
         takes_heights: false,
         grids: Vec::new(),
+        gap: None,
     }));
     let shown = sequence.clone();
     let mut fixture = Fixture::new(move |ui| show(&shown, ui));
@@ -412,6 +419,84 @@ fn a_video_look_rules_every_track_across_its_lane() {
         });
         assert!(ruled, "no line under {:?} across its lane", row.track);
     }
+}
+
+/// Under `TimelineLook::Video` a selected gap's fill leaves the track's bottom rule showing: the rule paints after it.
+#[trial]
+fn a_video_look_rules_a_track_over_its_selected_gap() {
+    let mut panel = panel();
+    panel.set(|sequence| {
+        sequence.clips = vec![(ClipId(1), V1, span(2.0, 6.0)), (ClipId(3), V1, span(8.0, 12.0))];
+        sequence.gap = Some((V1, span(6.0, 8.0)));
+    });
+    panel.fixture.root_value(craft_timeline::ui::TimelineLook::Video);
+    panel.fixture.settle();
+    let shapes = panel.fixture.frame_shapes();
+    let row = panel.sequence.borrow().rows.iter().find(|row| row.track == V1).cloned().expect("V1 is shown");
+    let (gap_left, gap_right) = (panel.at(V1, 6.0).x, panel.at(V1, 8.0).x);
+    let fill = shapes
+        .iter()
+        .position(|shape| {
+            let rect = shape.visual_bounding_rect();
+            (rect.left() - gap_left).abs() <= 1.0
+                && (rect.right() - gap_right).abs() <= 1.0
+                && (rect.bottom() - row.rect.bottom()).abs() <= 2.0
+                && rect.height() > 2.0
+        })
+        .expect("the selected gap is filled");
+    let rule = shapes
+        .iter()
+        .rposition(|shape| {
+            let line = shape.visual_bounding_rect();
+            line.height() <= 2.0
+                && line.left() <= row.lane_left + 1.0
+                && line.right() >= row.rect.right() - 1.0
+                && (line.bottom() - row.rect.bottom()).abs() <= 2.0
+        })
+        .expect("V1 is ruled across its lane");
+    assert!(rule > fill, "the gap's fill ({fill}) covers V1's rule ({rule})");
+}
+
+/// The strokes painted in `band`, as (upright, level): a stroked rect's two sides and its top and bottom, and each
+/// upright or level step of a line.
+fn strokes_in(shapes: &[egui::Shape], band: Rect) -> (usize, usize) {
+    let inside = |a: Pos2, b: Pos2| band.y_range().contains((a.y + b.y) / 2.0);
+    let upright = |a: Pos2, b: Pos2| (a.x - b.x).abs() < 0.01 && (a.y - b.y).abs() > 0.01 && inside(a, b);
+    let level = |a: Pos2, b: Pos2| (a.y - b.y).abs() < 0.01 && (a.x - b.x).abs() > 0.01 && inside(a, b);
+    let steps = |points: &[Pos2]| {
+        let count = |on: &dyn Fn(Pos2, Pos2) -> bool| points.windows(2).filter(|step| on(step[0], step[1])).count();
+        (count(&upright), count(&level))
+    };
+    shapes
+        .iter()
+        .map(|shape| match shape {
+            egui::Shape::Rect(r) if r.stroke.width > 0.0 && band.y_range().intersects(r.rect.y_range()) => (2, 2),
+            egui::Shape::Path(path) if path.stroke.width > 0.0 => steps(&path.points[..]),
+            egui::Shape::LineSegment { points, stroke } if stroke.width > 0.0 => steps(&points[..]),
+            _ => (0, 0),
+        })
+        .fold((0, 0), |(u, l), (du, dl)| (u + du, l + dl))
+}
+
+/// A clip that runs on past both ends of the lane gets its [`ClipEdges::Lit`] edge along its top and bottom only: no side
+/// stands at the lane's ends, where the clip goes on.
+#[trial]
+fn a_lit_edge_has_no_side_where_a_clip_runs_past_the_lane() {
+    let strokes = |edges: ClipEdges| {
+        let mut panel = panel();
+        panel.fixture.root_value(edges);
+        panel.set(|sequence| {
+            sequence.clips = vec![(ClipId(1), V1, span(0.0, 1000.0))];
+            sequence.view = TimeView::new(secs(CLIP_START_SECONDS), PANEL_POINTS_PER_SECOND);
+        });
+        panel.fixture.idle(ZOOM_EASE_FRAMES);
+        let row = panel.shown_row(V1);
+        assert!(panel.at(V1, 0.0).x < row.lane_left, "the clip starts before the lane");
+        strokes_in(&panel.fixture.frame_shapes(), row.rect)
+    };
+    let ((lit_sides, lit_levels), (flush_sides, flush_levels)) = (strokes(ClipEdges::Lit), strokes(ClipEdges::Flush));
+    assert_eq!(lit_sides, flush_sides, "the lit edge adds no side");
+    assert!(lit_levels >= flush_levels + 2, "the lit edge runs along the top and the bottom: {lit_levels} level strokes, {flush_levels} without it");
 }
 
 /// The key that names one node on screen, as its target.
@@ -1279,6 +1364,161 @@ fn a_track_with_an_edit_grid_lands_its_drags_on_it() {
             // back where it was for the next drag
             panel.escape();
         }
+    }
+}
+
+/// On a track with an edit grid finer than the frames a clip can be shorter than a frame: a roll of its cut keeps it at
+/// least one step of that grid long, and a trim of its edge too, where the frames' minimum used to turn the drag around.
+#[trial]
+fn a_roll_or_trim_on_an_edit_grid_keeps_a_clip_shorter_than_a_frame() {
+    let samples = FrameRate::new(48_000, 1);
+    let step = samples.tick_of(1);
+    let (start, cut, end) = (2.0, 2.010, 2.3);
+    let mut panel = panel();
+    panel.set(|sequence| {
+        sequence.grids = vec![(A1, samples)];
+        sequence.view = TimeView::new(secs(1.9), 2000.0);
+        sequence.clips = vec![(ClipId(2), A1, span(start, cut)), (ClipId(4), A1, span(cut, end))];
+    });
+    // a new zoom eases in
+    panel.fixture.idle(ZOOM_EASE_FRAMES);
+    // a new zoom eases in
+    panel.fixture.idle(ZOOM_EASE_FRAMES);
+    let short = secs(cut) - secs(start);
+    assert!(short < RATE.tick_of(1), "the left clip is shorter than a frame");
+    for (tool, mods) in [(TimelineTool::Rolling, Modifiers::NONE), (TimelineTool::Selection, Modifiers::NONE)] {
+        panel.set(|sequence| {
+            sequence.tool = tool;
+            sequence.edits.clear();
+        });
+        panel.clear();
+        let from = panel.at(A1, cut) - Vec2::new(EDGE_INSET, 0.0);
+        panel.fixture.hold(mods);
+        panel.fixture.drag_at(from, Vec2::new(-40.0, 0.0));
+        panel.fixture.hold(Modifiers::NONE);
+        let delta = panel
+            .clip_events()
+            .iter()
+            .rev()
+            .find_map(|event| match event.value() {
+                Some(ClipEdit::Roll { delta, .. }) => Some(*delta),
+                Some(ClipEdit::Trim { clip: ClipId(2), edge: ClipEdge::Out, delta, .. }) => Some(*delta),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{tool:?}: the drag on the cut is reported"));
+        assert!(delta < Tick::ZERO, "{tool:?}: a drag to the left shortens the left clip: {delta:?}");
+        assert!(short + delta >= step, "{tool:?}: the left clip keeps one step of its grid: {:?} left", short + delta);
+        panel.escape();
+    }
+}
+
+/// A trim in place (a held key the host sets) keeps the same minimum: on a clip shorter than a frame, with the next
+/// clip against it, the drag shortens the clip by less than it is long.
+#[trial]
+fn a_trim_in_place_on_an_edit_grid_keeps_a_clip_shorter_than_a_frame() {
+    let samples = FrameRate::new(48_000, 1);
+    let step = samples.tick_of(1);
+    let (start, cut, end) = (2.0, 2.010, 2.3);
+    let mut panel = panel();
+    panel.set(|sequence| {
+        sequence.grids = vec![(A1, samples)];
+        sequence.view = TimeView::new(secs(1.9), 2000.0);
+        sequence.clips = vec![(ClipId(2), A1, span(start, cut)), (ClipId(4), A1, span(cut, end))];
+        sequence.keys = GestureKeys::default().with_end([EndDrag::InPlace, EndDrag::Ripple, EndDrag::OneSide]);
+    });
+    // a new zoom eases in
+    panel.fixture.idle(ZOOM_EASE_FRAMES);
+    let short = secs(cut) - secs(start);
+    panel.clear();
+    let from = panel.at(A1, start) + Vec2::new(EDGE_INSET, 0.0);
+    panel.fixture.hold(Modifiers::SHIFT);
+    panel.fixture.drag_at(from, Vec2::new(40.0, 0.0));
+    panel.fixture.hold(Modifiers::NONE);
+    let delta = panel
+        .clip_events()
+        .iter()
+        .rev()
+        .find_map(|event| match event.value() {
+            Some(ClipEdit::Trim { clip: ClipId(2), kind: TrimKind::InPlace, delta, .. }) => Some(*delta),
+            _ => None,
+        })
+        .expect("the trim in place is reported");
+    assert!(delta > Tick::ZERO, "a drag to the right shortens the clip: {delta:?}");
+    assert!(short - delta >= step, "the clip keeps one step of its grid: {:?} left", short - delta);
+}
+
+/// Shift with the Razor cuts every track at one time: on a track with an edit grid of its own that cut still lands on a
+/// frame, which every track can be cut at; without Shift it lands on the track's grid.
+#[trial]
+fn a_razor_cut_on_every_track_lands_on_a_frame() {
+    let samples = FrameRate::new(48_000, 1);
+    let mut panel = panel();
+    panel.set(|sequence| {
+        sequence.grids = vec![(A1, samples)];
+        sequence.tool = TimelineTool::Razor;
+    });
+    let alt_cuts_all = GestureKeys::default().with_razor_all_tracks([false, true, false]);
+    for (keys, mods, all) in [
+        (GestureKeys::default(), Modifiers::SHIFT, true),
+        (GestureKeys::default(), Modifiers::NONE, false),
+        (alt_cuts_all, Modifiers::ALT, true),
+        (alt_cuts_all, Modifiers::SHIFT, false),
+    ] {
+        panel.set(|sequence| sequence.keys = keys);
+        panel.clear();
+        let at = panel.at(A1, 4.0) + Vec2::new(OFF_FRAME, 0.0);
+        panel.fixture.hold(mods);
+        panel.fixture.click_at(at);
+        panel.fixture.hold(Modifiers::NONE);
+        let (cut, all_tracks) = panel
+            .clip_events()
+            .iter()
+            .find_map(|event| match event.value() {
+                Some(ClipEdit::Cut { at, all_tracks, .. }) => Some((*at, *all_tracks)),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the cut with {mods:?} is reported"));
+        assert_eq!(all_tracks, all, "{mods:?}");
+        assert_eq!(RATE.snap_nearest(cut) == cut, all, "the cut with {mods:?} at {cut:?}: on a frame only for every track");
+        if !all {
+            assert_eq!(samples.snap_nearest(cut), cut, "a cut of one track lands on the track's grid");
+        }
+    }
+}
+
+/// The Razor's line before a press stands where the press would cut: with the key that cuts every track, on a frame.
+#[trial]
+fn the_razors_line_shows_where_a_cut_of_every_track_lands() {
+    let samples = FrameRate::new(48_000, 1);
+    let mut panel = panel();
+    panel.set(|sequence| {
+        sequence.grids = vec![(A1, samples)];
+        sequence.tool = TimelineTool::Razor;
+        sequence.view = TimeView::new(secs(3.9), 2000.0);
+    });
+    // a new zoom eases in
+    panel.fixture.idle(ZOOM_EASE_FRAMES);
+    let pointer = 4.02;
+    let frame = RATE.snap_nearest(secs(pointer)).seconds();
+    for (mods, seconds) in [(Modifiers::NONE, pointer), (Modifiers::SHIFT, frame)] {
+        let at = panel.at(A1, pointer);
+        panel.fixture.hold(mods);
+        panel.fixture.frame(vec![moved(at)]);
+        panel.fixture.settle();
+        let x = panel.at(A1, seconds).x;
+        let row = panel.shown_row(A1);
+        // inside the track's row: the ruler's ticks above stand on frames too
+        let in_row = |p: Pos2| p.y >= row.rect.top() - 1.0 && p.y <= row.rect.bottom() + 1.0;
+        let upright = |a: Pos2, b: Pos2| {
+            (a.x - b.x).abs() < 0.01 && (a.x - x).abs() <= 2.0 && (a.y - b.y).abs() >= row.rect.height() / 2.0 && in_row(a) && in_row(b)
+        };
+        let shown = panel.fixture.frame_shapes().iter().any(|shape| match shape {
+            egui::Shape::LineSegment { points: [a, b], .. } => upright(*a, *b),
+            egui::Shape::Path(path) => matches!(path.points.as_slice(), [a, b] if upright(*a, *b)),
+            _ => false,
+        });
+        panel.fixture.hold(Modifiers::NONE);
+        assert!(shown, "no cut line at {seconds} s with {mods:?}");
     }
 }
 

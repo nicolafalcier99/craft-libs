@@ -22,7 +22,7 @@ use craft_ui::contract::{
     Access, Common, Component, ContentPainter, Cx, MeasureCx, Name, NoValue, Outcome, PaintUi, PartsCx, Pointer as _, Props as _, Remember as _,
     Role, Styled as _,
 };
-use craft_ui::primitives::{ContentPainterCx, Draw, PaintShape, StrokeWidth, TextRun};
+use craft_ui::primitives::{ContentPainterCx, Draw, PaintShape, RectSide, RuleKind, StrokeWidth, TextRun};
 use craft_ui::runtime::edit::next_gesture_id;
 use craft_ui::runtime::env::{Label, WordSet as _};
 use craft_ui::style::{ComponentStyle, DataColor, Stateful, States, StyleColor, StyleCx, TypeRole};
@@ -1348,9 +1348,10 @@ impl<'a> ClipLane<'a> {
             let from = geometry.axis.tick_at(start.origin.x, geometry.lane.left());
             if self.tool == TimelineTool::Razor {
                 let Some(clip) = clip else { return };
-                let (at, snapped) = geometry.snapped(geometry.rate_snap(from), &[]);
+                let all_tracks = geometry.keys.razor_cuts_all(mods);
+                let (at, snapped) = geometry.snapped(geometry.razor_snap(from, all_tracks), &[]);
                 events.snapped_at = snapped;
-                events.step = Some(LaneStep::Set(ClipEdit::Cut { clip, at, all_tracks: geometry.keys.razor_cuts_all(mods) }));
+                events.step = Some(LaneStep::Set(ClipEdit::Cut { clip, at, all_tracks }));
                 return;
             }
             let grab = match track_select {
@@ -1542,10 +1543,18 @@ impl<'a> ClipLane<'a> {
         }
     }
 
-    /// Paints the lane: the label tint, the selected gap, each clip with its content, the In/Out wash, the names, the
-    /// stripes of a locked track, the value lines, the transitions, and the brackets of the selected edit points and of
-    /// the edge under the pointer.
-    pub(super) fn lane_paint<C: ContentPainter>(&self, ui: &mut PaintUi<'_>, lane: Rect, axis: &TimeAxis, look: &ClipLook, cx: &Cx<'_, C>) {
+    /// Paints the lane: the label tint, the selected gap, the track's bottom rule when `ruled`, each clip with its
+    /// content, the In/Out wash, the names, the stripes of a locked track, the value lines, the transitions, and the
+    /// brackets of the selected edit points and of the edge under the pointer.
+    pub(super) fn lane_paint<C: ContentPainter>(
+        &self,
+        ui: &mut PaintUi<'_>,
+        lane: Rect,
+        axis: &TimeAxis,
+        look: &ClipLook,
+        ruled: bool,
+        cx: &Cx<'_, C>,
+    ) {
         let palette = label_palette(&cx.env);
         let label_fill = |label: MarkerColor| DataColor::new(palette.0[usize::from(label.0) % palette.0.len()]);
         let fill_of = |clip: &ClipInfo<'_>| match (self.fill, clip.label) {
@@ -1566,6 +1575,10 @@ impl<'a> ClipLane<'a> {
         }
         if let Some(gap) = self.gap.and_then(|range| geometry.span(range)) {
             ui.draw().fill(&PaintShape::Rect(gap, CornerRadius::ZERO), look.gap);
+        }
+        // A video editor's tracks stay ruled apart where no clip is: over the tint and the selected gap, under the clips.
+        if ruled {
+            ui.draw().edge_rule(RuleKind::Divider, lane, RectSide::Bottom);
         }
         let hairline = ui.content_painter(cx).stroke_width(StrokeWidth::Hairline);
         // A copy's ghost paints after the clips, over the ones it lands on.
@@ -1620,7 +1633,31 @@ impl<'a> ClipLane<'a> {
                     draw.stroke(&PaintShape::Path(vec![body.left_top(), body.left_bottom()]), StrokeWidth::Hairline, look.separator);
                 }
                 if let Some(edge) = look.edge {
-                    draw.faded(Opacity::SPAN, |draw| draw.stroke(&PaintShape::Rect(*body, CornerRadius::ZERO), StrokeWidth::Hairline, edge));
+                    // A clip that runs on past an end of the lane has no side there, as it has no line at its start.
+                    let starts_in = geometry.axis.x_of(clip.range.start, lane.left()) >= lane.left();
+                    let ends_in = geometry.axis.x_of(clip.range.end(), lane.left()) <= lane.right();
+                    draw.faded(Opacity::SPAN, |draw| {
+                        if starts_in && ends_in {
+                            draw.stroke(&PaintShape::Rect(*body, CornerRadius::ZERO), StrokeWidth::Hairline, edge);
+                            return;
+                        }
+                        // The sides a rect's stroke would draw, inside the body.
+                        let inner = body.shrink(hairline / 2.0);
+                        let (top, bottom) = (inner.top(), inner.bottom());
+                        let path = match (starts_in, ends_in) {
+                            (true, _) => vec![pos2(body.right(), top), inner.left_top(), inner.left_bottom(), pos2(body.right(), bottom)],
+                            (_, true) => vec![pos2(body.left(), top), inner.right_top(), inner.right_bottom(), pos2(body.left(), bottom)],
+                            _ => {
+                                draw.stroke(
+                                    &PaintShape::Path(vec![pos2(body.left(), bottom), pos2(body.right(), bottom)]),
+                                    StrokeWidth::Hairline,
+                                    edge,
+                                );
+                                vec![pos2(body.left(), top), pos2(body.right(), top)]
+                            }
+                        };
+                        draw.stroke(&PaintShape::Path(path), StrokeWidth::Hairline, edge);
+                    });
                 }
                 if let Some(line) = face_lines[i] {
                     on_top.add(clip.range, line);
@@ -1681,7 +1718,8 @@ impl<'a> ClipLane<'a> {
                 }
                 let Some(pos) = cx.hover_pos(key.at(clip.id.0)) else { continue };
                 let left = geometry.lane.left();
-                let (at, _) = geometry.snapped(geometry.rate_snap(geometry.axis.tick_at(pos.x, left)), &[]);
+                let all_tracks = geometry.keys.razor_cuts_all(result.press.mods);
+                let (at, _) = geometry.snapped(geometry.razor_snap(geometry.axis.tick_at(pos.x, left), all_tracks), &[]);
                 let x = geometry.axis.x_of(at, left);
                 let line = PaintShape::Path(vec![pos2(x, geometry.lane.top()), pos2(x, geometry.lane.bottom())]);
                 draw.stroke(&line, StrokeWidth::Hairline, look.cut);
@@ -1882,7 +1920,7 @@ impl Component for ClipLane<'_> {
 
     fn paint(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {
         if let Some(axis) = time_axis(&cx.env) {
-            self.lane_paint(ui, cx.rect, &axis, &cx.style.clip, cx);
+            self.lane_paint(ui, cx.rect, &axis, &cx.style.clip, false, cx);
         }
     }
 
@@ -1992,6 +2030,12 @@ impl Lane<'_> {
 
     fn rate_snap(&self, t: Tick) -> Tick {
         self.grid.unwrap_or(self.axis.format.rate).snap_nearest(t)
+    }
+
+    /// Where the Razor cuts for the pointer at `t`, and where its line shows before the press: a cut of every track
+    /// lands on a frame of the view, which every track can be cut at; else on the lane's own grid.
+    fn razor_snap(&self, t: Tick, all_tracks: bool) -> Tick {
+        if all_tracks { self.axis.format.rate.snap_nearest(t) } else { self.rate_snap(t) }
     }
 
     /// A clip's block over the lane's full height, whole.
@@ -2205,7 +2249,8 @@ impl Lane<'_> {
     fn edit(&self, pressed: &Pressed, x: f32, mods: craft_keymap::Mods) -> Option<(ClipEdit, Option<Tick>)> {
         let here = self.axis.tick_at(x, self.lane.left());
         let moved = here - pressed.from;
-        let frame = self.axis.frame();
+        // The shortest a clip gets: one step of the grid the lane's drags land on (a frame, or the track's own grid).
+        let frame = self.grid.unwrap_or(self.axis.format.rate).tick_of(1);
         // A clip as it stood at the press: the edit's deltas are from there, whatever the preview shows now.
         let held = |id: ClipId| {
             pressed
@@ -2274,8 +2319,9 @@ impl Lane<'_> {
                 let (left, right) = if edge == ClipEdge::Out { (held(clip)?, held(other)?) } else { (held(other)?, held(clip)?) };
                 let cut = left.range.end();
                 let (target, hit) = self.snapped(self.rate_snap(cut + moved), &[left.id, right.id]);
-                let mut lowest = -(left.range.duration - frame);
-                let mut highest = right.range.duration - frame;
+                // (A clip already shorter than that step, cut between frames, does not shrink.)
+                let mut lowest = -(left.range.duration - frame).max(Tick::ZERO);
+                let mut highest = (right.range.duration - frame).max(Tick::ZERO);
                 if let Some(source) = left.source {
                     highest = highest.min(source.end() - cut);
                 }
@@ -2296,7 +2342,7 @@ impl Lane<'_> {
                 if let Some(source) = info.source {
                     lowest = lowest.max(source.start - info.range.start);
                 }
-                let delta = (end - target).clamp(lowest, info.range.duration - frame);
+                let delta = (end - target).clamp(lowest, (info.range.duration - frame).max(Tick::ZERO));
                 let hit = hit.filter(|_| delta == end - target);
                 Some((ClipEdit::Trim { clip, edge: ClipEdge::In, kind: TrimKind::InPlace, delta, linked: pressed.linked }, hit))
             }
@@ -2307,9 +2353,9 @@ impl Lane<'_> {
                     ClipEdge::Out => info.range.end(),
                 };
                 let (target, hit) = self.snapped(self.rate_snap(base + moved), &[clip]);
-                // A clip keeps one frame, and a trim stops at the media's ends (a stretch changes the speed and a remix
-                // re-plans the music, so neither has one).
-                let shortest = info.range.duration - frame;
+                // A clip keeps one step of the grid, and a trim stops at the media's ends (a stretch changes the speed and a
+                // remix re-plans the music, so neither has one).
+                let shortest = (info.range.duration - frame).max(Tick::ZERO);
                 let (mut lowest, mut highest) = match edge {
                     ClipEdge::In => (Tick::MIN, shortest),
                     ClipEdge::Out => (-shortest, Tick::MAX),

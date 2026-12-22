@@ -762,6 +762,39 @@ fn a_clip_shorter_than_half_a_frame_is_left_out_and_named() {
     assert_eq!(links(&imp.project, si), vec![vec![(0, 0, 0), (1, 0, 0)], vec![(0, 0, 1), (1, 0, 1)]], "{xml}");
 }
 
+/// A nested sequence's clip shorter than half a frame stays in the file: the nested sequence is written inside it, so the
+/// sequence and its clips still reach the importer, and the report names the clip.
+#[trial]
+fn a_nested_sequence_clip_shorter_than_half_a_frame_keeps_its_sequence_in_the_file() {
+    let r = FrameRate::FPS_24;
+    let mut p = Project::new("P");
+    let a = media(&mut p, "/m/a.mov", true, true, r);
+    let nest = sequence(&mut p, "Nested", r, false);
+    clip(&mut p, nest, TrackKind::Video, 0, a, 0..48, 0);
+    let s = sequence(&mut p, "Main", r, false);
+    clip(&mut p, s, TrackKind::Video, 0, a, 0..48, 0);
+    let sliver = clip(&mut p, s, TrackKind::Video, 1, nest, 10..11, 0);
+    {
+        let frame = f(r, 1);
+        let (_, it) = p.sequence_mut(s).unwrap().find_item_mut(sliver).unwrap();
+        it.name = "Sliver".into();
+        // a third of a frame long: both edges round to frame 10
+        it.duration = Tick(frame.0 / 3);
+    }
+    let (xml, report) = fcp7_export(&p, s, &xopts());
+    assert!(report.warnings().any(|e| e.message.contains("\"Sliver\"")), "the report does not name the sliver: {report}");
+    let (imp, _) = fcp7_import(&xml, None);
+    // (the importer reads the nested sequence before it drops the clip item with no length)
+    let nested = imp
+        .project
+        .items
+        .values()
+        .find(|i| i.name == "Nested" && matches!(i.kind, ItemKind::Sequence(_)))
+        .map(|i| i.id)
+        .unwrap_or_else(|| panic!("no nested sequence:\n{xml}"));
+    assert_eq!(imp.project.sequence(nested).unwrap().video_tracks[0].items.len(), 1, "{xml}");
+}
+
 /// b09-interchange#1, import side: a clip item with no length (from an older file or another
 /// application) was dropped without a report line.
 #[trial]
