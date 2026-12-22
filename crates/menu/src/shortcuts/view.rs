@@ -40,6 +40,8 @@ const TABLE_SHARE: f32 = 0.62;
 const DETAIL_SHARE: f32 = 0.38;
 /// The window height from which framed parts get their wider padding.
 const ROOMY_FROM: f32 = 960.0;
+/// The window height under which framed parts stand closer together, which leaves the command list a line more.
+const SNUG_UNDER: f32 = 840.0;
 const PANES: [ColumnWidth; 2] = [ColumnWidth::fill(TABLE_SHARE), ColumnWidth::fill(DETAIL_SHARE)];
 
 /// One frame of the dialog body.
@@ -66,7 +68,7 @@ pub(crate) fn body(ui: &mut Ui, cx: &mut BodyCx<'_>, env: &mut Env<'_>, state: &
     // The dialog's body itself gives a filling child all the room left below it.
     let lists = env.options.layout == Layout::CommandLists;
     let page = Stack::new().fill();
-    let page = if framed(env) { page.gap(Gap::Section) } else { page };
+    let page = if framed(env) { page.gap(parts_gap(ui)) } else { page };
     page.show(ui, |ui, cx| column(ui, cx, now, env, state));
     if !lists {
         // The request outlives every run of the table's body in this frame; the frame's last line spends it.
@@ -77,6 +79,11 @@ pub(crate) fn body(ui: &mut Ui, cx: &mut BodyCx<'_>, env: &mut Env<'_>, state: &
 /// Whether the page's parts stand in frames of their own, as beside the section names, where many parts share it.
 pub(super) fn framed(env: &Env<'_>) -> bool {
     env.options.key_sections.is_some()
+}
+
+/// The gap between framed parts that stand under one another.
+fn parts_gap(ui: &Ui) -> Gap {
+    if ui.ctx().content_rect().height() < SNUG_UNDER { Gap::Stack } else { Gap::Section }
 }
 
 /// One part of the page: with [`framed`], on a surface of its own with room around what it holds. With `fill` it
@@ -119,7 +126,7 @@ fn column(ui: &mut Ui, cx: &mut BodyCx<'_>, now: f64, env: &mut Env<'_>, state: 
         }
         let idle = state.prompt.is_none();
         let rest = Stack::new().fill().enabled(idle);
-        let rest = if framed { rest.gap(Gap::Section) } else { rest };
+        let rest = if framed { rest.gap(parts_gap(ui)) } else { rest };
         rest.show(ui, |ui, cx| middle(ui, cx, now, env, state));
     }
     bars::show(ui, cx, env, state);
