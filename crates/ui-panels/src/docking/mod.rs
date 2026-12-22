@@ -94,10 +94,10 @@ const HANDLE: PartKey = PartKey::new("handle");
 /// The fold button at the centre of a pair's handle (`SplitArea::fold_second`).
 const FOLD: PartKey = PartKey::new("fold");
 
-/// Where a divider's pointer drag started: whether the first body showed alone, the layout as shown and the divider's
-/// place. Each move of the drag is measured from it, so a pane a move pushed gets its room back when the pointer
-/// returns.
-type DragStart<P> = Option<(bool, Layout<P>, f32)>;
+/// Where a divider's pointer drag started: whether the first body showed alone, the area's rect, the layout as shown and
+/// the divider's place. Each move of the drag is measured from it, so a pane a move pushed gets its room back when the
+/// pointer returns.
+type DragStart<P> = Option<(bool, Rect, Layout<P>, f32)>;
 
 /// The memory slot of a handle's [`DragStart`] under the area's id.
 const DRAG_START: &str = "divider_drag_start";
@@ -805,14 +805,23 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Component for SplitAr
             let slot = sub(cx.core.id, (DRAG_START, at));
             if let Some(Drag::Start(_)) = dragged {
                 cx.begin();
-                *cx.core.memory.shown::<DragStart<P>>(slot) = Some((alone.is_some(), shown.clone(), divider.at));
+                *cx.core.memory.shown::<DragStart<P>>(slot) = Some((alone.is_some(), rect, shown.clone(), divider.at));
             }
             // The drag's start moves the handle as each later move does, in the same pass. Every move applies the
-            // pointer's whole travel to the layout the press found, not to the one the last move left.
+            // pointer's whole travel to the layout the press found, not to the one the last move left. When the area's
+            // rect or its alone body changed during the drag, the drag starts over from the layout as shown and the
+            // divider's place now, so the divider stays under the pointer.
             match dragged {
                 Some(Drag::Start(coord) | Drag::To(coord)) => {
-                    let start = cx.core.memory.recall::<DragStart<P>>(slot).filter(|(was_alone, ..)| *was_alone == alone.is_some());
-                    let (base, from) = start.map_or_else(|| (shown.clone(), divider.at), |(_, base, from)| (base, from));
+                    let start =
+                        cx.core.memory.recall::<DragStart<P>>(slot).filter(|(was_alone, was, ..)| *was_alone == alone.is_some() && *was == rect);
+                    let (base, from) = match start {
+                        Some((_, _, base, from)) => (base, from),
+                        None => {
+                            *cx.core.memory.shown::<DragStart<P>>(slot) = Some((alone.is_some(), rect, shown.clone(), divider.at));
+                            (shown.clone(), divider.at)
+                        }
+                    };
                     let next = frames.moved(&base, rect, &sizes, &rules, handle, coord - from).unwrap_or(base);
                     if next != *shown {
                         cx.propose(whole(next));
