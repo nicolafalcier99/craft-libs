@@ -2,7 +2,7 @@
 //! caption, video and audio panes as three [`TrackStack`]s in one [`TimelineView`], over the app's [`TimelineModel`].
 //! Every change the user makes comes out as a [`TimelineEdit`].
 
-use super::gestures::GestureKeys;
+use super::gestures::{BodyDrag, GestureKeys};
 use std::any::Any;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -1875,8 +1875,8 @@ impl<M: TimelineModel> Timeline<'_, M> {
                 }
                 let dragging = held.marquee_capture.is_some() || (held.move_capture.is_some() && reports.drag.is_some());
                 if let Some(left) = lane_left.filter(|_| dragging) {
-                    // a move with Shift held keeps the clips' time
-                    let sideways = held.marquee_capture.is_some() || !pointer_state::mods(ui.ctx()).shift;
+                    // a move that only changes the track keeps the clips' time, so it pans no time
+                    let sideways = held.marquee_capture.is_some() || !gesture_keys.body_has(pointer_state::mods(ui.ctx()), BodyDrag::TrackOnly);
                     scroll_at_edges(ui, &pane_rects, left, sideways, &mut reports);
                 }
                 shown_axis = axis;

@@ -3313,6 +3313,23 @@ fn a_clip_drag_held_at_the_right_edge_scrolls_time_and_carries_the_clip() {
     assert!(delta > secs(12.0), "the clip goes where the view went: {:?}", delta.seconds());
 }
 
+/// Which held key keeps a clip move on its time is the host's to set: with another job on Shift, a drag that holds it
+/// pans time at the edge like any other move.
+#[trial]
+fn a_drag_with_shift_set_to_another_job_scrolls_time_at_the_edge() {
+    let mut panel = long_panel();
+    panel.set(|sequence| sequence.keys = GestureKeys::default().with_body([BodyDrag::Copy, BodyDrag::TrackOnly, BodyDrag::Insert]));
+    let from = panel.at(V1, 3.0);
+    let row = panel.shown_row(V1).rect;
+    let edge = Pos2::new(row.right() - 4.0, row.center().y);
+    panel.fixture.hold(Modifiers::SHIFT);
+    panel.fixture.drag_hold_at(from, edge - from);
+    hold_until(&mut panel, edge, |sequence| start_seconds(sequence) > 12.0);
+    assert!(start_seconds(&panel.sequence.borrow()) > 12.0, "the view scrolls while a clip is held at the edge");
+    panel.fixture.release_at(edge);
+    panel.fixture.hold(Modifiers::NONE);
+}
+
 /// A marquee dragged straight down covers no time, yet it crosses the clip at that time; the host gives only what the
 /// asked range holds.
 #[trial]
