@@ -1017,6 +1017,24 @@ impl<'a, V: NumberValue + 'static> NumberField<'a, V> {
         self.shown_unit(&cx.env.units(), cx.value()).filter(|_| cx.value().is_some_and(|value| !non_finite(Some(value))))
     }
 
+    /// The unit a plainly typed field (`plain_edit`) leaves out of its text while it is edited, for its value to read
+    /// after `number`, the number the text reads as. `None` at rest, where the resting text carries it, with no
+    /// finite number, and when the draft does not end in a number (in any script's digits) or ends with the field's
+    /// own unit: a unit typed by hand, in any spelling the reader takes ("3 MM", "3 in", "3 m2"), is read as typed.
+    fn bare_edit_unit(&self, cx: &Cx<'_, Self>, number: Option<f64>) -> Option<String> {
+        let draft = cx.text(&text_part::<V>()).and_then(|outcome| outcome.draft.as_deref());
+        if !self.plain_edit || !(cx.is_focused() || draft.is_some()) || !number.is_some_and(f64::is_finite) {
+            return None;
+        }
+        let (_, after) = self.affixes(&cx.env)?;
+        let unit = after.trim();
+        let bare = |draft: &str| {
+            let draft = draft.trim_end();
+            draft.ends_with(|c: char| c.is_numeric() || matches!(c, '.' | ',' | ')')) && !draft.to_lowercase().ends_with(&unit.to_lowercase())
+        };
+        (!unit.is_empty() && draft.is_none_or(bare)).then(|| unit.to_owned())
+    }
+
     /// `stored` in the shown unit.
     fn to_shown(&self, stored: f64) -> f64 {
         stored * self.scale
@@ -2026,6 +2044,8 @@ impl<V: NumberValue + 'static> Component for NumberField<'_, V> {
         access.numeric(numeric.step(if access_step.is_finite() && access_step > 0.0 { access_step } else { rule.step }));
         if let Some(unit) = self.painted_unit(cx) {
             access.unit(cx.env.resolve(&unit).as_str());
+        } else if let Some(unit) = self.bare_edit_unit(cx, number) {
+            access.unit(unit);
         }
         for (key, shown) in [(PRESETS, self.presets.is_some()), (SLIDER, self.popup_slider.is_some())] {
             if shown {
