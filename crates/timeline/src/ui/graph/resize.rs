@@ -104,16 +104,22 @@ impl Component for GraphResize<'_> {
         let (low, high) = Self::range(cx.style.control);
         // from the height the drag began with: the grip itself moves down with the height, a pass later
         match cx.part(GRIP.at(0)).press.phase {
-            PressPhase::DragStart { start, pos, .. } | PressPhase::Drag { start, pos, .. } => {
-                let grabbed = cx.press_slot::<f32>().replace(height);
-                if grabbed.is_none() {
-                    cx.begin();
-                }
-                let from = grabbed.unwrap_or(height);
-                *cx.press_slot::<f32>() = Some(from);
+            PressPhase::DragStart { start, pos, .. } => {
+                *cx.press_slot::<f32>() = Some(height);
+                cx.begin();
+                cx.propose((height + pos.y - start.origin.y).clamp(low, high));
+            }
+            PressPhase::Drag { start, pos, .. } => {
+                let from = *cx.press_slot::<f32>().get_or_insert(height);
                 cx.propose((from + pos.y - start.origin.y).clamp(low, high));
             }
-            PressPhase::Release { click: false, .. } => cx.commit(),
+            PressPhase::Release { click, .. } => {
+                *cx.press_slot::<f32>() = None;
+                if !click {
+                    cx.commit();
+                }
+            }
+            PressPhase::Cancel { .. } => *cx.press_slot::<f32>() = None,
             _ => {}
         }
         let step = cx.style.control / 4.0;
