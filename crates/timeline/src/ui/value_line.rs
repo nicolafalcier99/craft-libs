@@ -361,7 +361,8 @@ fn tiny_volume_paths_keep_endpoints_and_turns() {
 ///   it. A secondary click on a key reports [`ValueLineEvents::context`].
 /// - A drag is one gesture (`Begin`, `Update`, `Commit`, or `Cancel` with the edit it began from); an added or a
 ///   deleted key is one `Set` whose `before` is the inverse edit.
-/// - A primary click adds a key while `adding`, or with just Cmd/Ctrl held on a clip's line. Other clicks pass through.
+/// - A primary click adds a key while `adding`. Other clicks pass through, also with Cmd/Ctrl held: what they do is the
+///   clip's, as the host sets it.
 /// - A press on the line with Option (Alt) held adds a key there, which the same press drags.
 /// - The phases come from the host's press, one per pass; a second pass in a frame gets no new input, so it reports no
 ///   new press or release, and a drag reports an `Update` only when its edit changes: a resting drag reports nothing.
@@ -771,8 +772,8 @@ impl<'a> ValueLine<'a> {
                 // The pointer may rest right here: one more pass reports the level it is at.
                 cx.response.ctx.request_repaint();
             } else {
-                // A click with just Cmd (Ctrl) held on a clip's line adds a key as the Pen does. A drag still moves the line.
-                let add_key = adding || (matches!(self.owner, LineOwner::Clip(_)) && matches!(press.mods, Mods::CMD | Mods::ALT));
+                // An Option (Alt) click that added no key, beside one on its frame, does nothing to the clip either.
+                let add_key = adding || (matches!(self.owner, LineOwner::Clip(_)) && press.mods == Mods::ALT);
                 match press.phase {
                     // A release within the click distance is still a click for the clip under the line, but one that moved
                     // the level with Shift held does not take the clip out of the selection.

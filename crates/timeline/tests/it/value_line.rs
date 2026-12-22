@@ -1193,24 +1193,36 @@ fn a_key_at_a_covered_clips_end_shows_over_the_next_clip() {
 }
 
 #[trial]
-fn modifier_click_on_a_clip_line_adds_one_key_without_selecting_the_clip() {
-    for modifier in [Modifiers::ALT, Modifiers::COMMAND] {
-        let (mut fixture, model, seen) = panel();
-        let place = Place::of(&fixture);
-        seen.borrow_mut().twice = true;
-        fixture.hold(modifier).click_at(place.at(4.0) + vec2(3.0, 0.0));
-        let edits = sets(&seen.borrow());
-        match edits.as_slice() {
-            [ValueLineEdit::AddKey { at, position, .. }] => {
-                assert!(*at > seconds(3.0) && *at < seconds(5.0));
-                assert_eq!(FrameRate::FPS_24.snap_nearest(*at), *at);
-                assert!((*position - LEVEL).abs() < 0.001);
-            }
-            other => panic!("{modifier:?} click adds one key: {other:?}"),
+fn an_option_click_on_a_clip_line_adds_one_key_without_selecting_the_clip() {
+    let (mut fixture, model, seen) = panel();
+    let place = Place::of(&fixture);
+    seen.borrow_mut().twice = true;
+    fixture.hold(Modifiers::ALT).click_at(place.at(4.0) + vec2(3.0, 0.0));
+    let edits = sets(&seen.borrow());
+    match edits.as_slice() {
+        [ValueLineEdit::AddKey { at, position, .. }] => {
+            assert!(*at > seconds(3.0) && *at < seconds(5.0));
+            assert_eq!(FrameRate::FPS_24.snap_nearest(*at), *at);
+            assert!((*position - LEVEL).abs() < 0.001);
         }
-        assert!(model.borrow().selection.is_empty());
-        assert_eq!(model.borrow().keys.len(), 3);
+        other => panic!("an Option click adds one key: {other:?}"),
     }
+    assert!(model.borrow().selection.is_empty());
+    assert_eq!(model.borrow().keys.len(), 3);
+}
+
+/// A click with Cmd (Ctrl) held on a clip's line is the clip's, as beside the line: it does what the host's keys say a
+/// Cmd click does, and adds no key.
+#[trial]
+fn a_cmd_click_on_a_clip_line_goes_to_the_clip() {
+    let (mut fixture, model, seen) = panel();
+    let place = Place::of(&fixture);
+    fixture.hold(Modifiers::COMMAND).click_at(place.at(4.0));
+    assert!(sets(&seen.borrow()).is_empty(), "no key: {:?}", sets(&seen.borrow()));
+    assert_eq!(model.borrow().keys.len(), 2);
+    let toggled =
+        seen.borrow().edits.iter().any(|edit| matches!(edit, TimelineEdit::Select { change: SelectionChange::Toggle(clip), .. } if *clip == ALPHA));
+    assert!(toggled, "the clip is added to the selection or taken out: {:?}", seen.borrow().edits);
 }
 
 /// A drag with Option (Alt) held is the key's that its press adds
@@ -1231,7 +1243,7 @@ fn a_click_beside_a_key_does_not_add_a_second_key_on_the_same_frame() {
     // At 24 fps a frame spans 100 points. Miss the key handle but snap back to its frame.
     fixture.hold(Modifiers::ALT).click_at(key + vec2(24.0, 0.0));
     assert!(sets(&seen.borrow()).is_empty(), "occupied frame: {:?}", sets(&seen.borrow()));
-    fixture.hold(Modifiers::COMMAND).click_at(key + vec2(100.0, 0.0));
+    fixture.hold(Modifiers::ALT).click_at(key + vec2(100.0, 0.0));
     let edits = sets(&seen.borrow());
     assert!(matches!(edits.as_slice(), [ValueLineEdit::AddKey { at, .. }] if *at == seconds(3.0) + FrameRate::FPS_24.tick_of(1)), "{edits:?}");
 }
