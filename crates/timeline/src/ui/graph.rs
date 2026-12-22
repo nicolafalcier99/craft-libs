@@ -589,10 +589,10 @@ pub struct GraphEditor<'a> {
     #[prop]
     layout: GraphLayout,
     /// The host puts every update of a drag into `curves`, so the curve follows the pointer: the editor shifts no key
-    /// itself. In an inline graph a handle then moves in time and in value (a share of its segment, 0.01 to 1, at the
-    /// pointer's slope past the neighbour), Alt breaks the pair and Shift puts it back in one line
+    /// itself. In an inline graph a handle then moves in time and in value, on its own side of its key and no further
+    /// than the neighbour (past it, at the pointer's slope), Alt breaks the pair and Shift puts it back in one line
     /// ([`HandleMove::rejoin`]), also when pressed during the drag; and the range keeps still while the drag runs. A
-    /// speed graph's handles lie level, each at its own speed.
+    /// speed graph's handles lie level, each at its own speed, which is the pointer's also past the neighbour.
     #[prop]
     live: bool,
     /// An inline graph's range stays as given, whatever its curves do: while a drag in another graph changes them.
@@ -803,28 +803,32 @@ impl<'a> GraphEditor<'a> {
             }
             let at = |dt: Tick, dv: f64| {
                 let proposed = grab_time + dt;
-                let mut value = if self.layout == GraphLayout::Inline && !free { grab_value } else { grab_value + dv };
-                let (time, influence) = if let Some(neighbour) = neighbour {
-                    let segment = (neighbour - key_time).seconds().abs();
-                    if segment > 0.0 {
-                        let direction = if side == 0 { -1.0 } else { 1.0 };
-                        let reach = (proposed - key_time).seconds() * direction / segment;
-                        let share = reach.clamp(0.01, 1.0);
-                        if free && reach > 1.0 {
-                            // the handle ends at the neighbour and still points at the pointer
-                            value = key_value + (value - key_value) / reach;
-                        }
-                        let time = if self.layout == GraphLayout::Inline {
-                            key_time + Tick::from_seconds_f64(direction * share * segment)
-                        } else {
-                            proposed
-                        };
-                        (time, share)
-                    } else {
-                        (proposed, 1.0)
+                let direction = if side == 0 { -1 } else { 1 };
+                let segment = neighbour.map(|neighbour| Tick((neighbour - key_time).0.abs())).filter(|segment| segment.0 > 0);
+                let (time, value, influence) = if free {
+                    // on its own side of the key, as near as a pointer gets it, or as near as it was
+                    let point = (axis.tick_at(left + 1.0, left) - axis.tick_at(left, left)).0;
+                    let nearest = point.min((grab_time - key_time).0 * direction).max(1);
+                    let away = (proposed - key_time).0 * direction;
+                    let length = segment.map_or(away.max(nearest), |segment| away.max(nearest).min(segment.0));
+                    let mut value = grab_value + dv;
+                    if away > length && !level {
+                        // the handle ends at the neighbour and still points at the pointer
+                        value = key_value + (value - key_value) * length as f64 / away as f64;
                     }
+                    let share = segment.map_or(1.0, |segment| length as f64 / segment.0 as f64);
+                    (key_time + Tick(length * direction), value, share.clamp(0.01, 1.0))
                 } else {
-                    (proposed, 1.0)
+                    let inline = self.layout == GraphLayout::Inline;
+                    let value = if inline { grab_value } else { grab_value + dv };
+                    match segment.map(Tick::seconds) {
+                        Some(segment) => {
+                            let share = ((proposed - key_time).seconds() * direction as f64 / segment).clamp(0.01, 1.0);
+                            let time = if inline { key_time + Tick::from_seconds_f64(direction as f64 * share * segment) } else { proposed };
+                            (time, value, share)
+                        }
+                        None => (proposed, value, 1.0),
+                    }
                 };
                 HandleMove { key: id, side: side_of(side), time, value, broken, rejoin, influence }
             };
@@ -1117,6 +1121,12 @@ impl Component for GraphEditor<'_> {
         }
 
         self.press_handles(cx, &hold, &axis, &frame, left, shown_range);
+        // as a key drag above: no later pass holds the range
+        if matches!(self.handle, Some(DragEvent::Commit(_) | DragEvent::Cancel))
+            && matches!(cx.press_slot::<Hold>().as_ref(), Some(Hold::Handle { .. }))
+        {
+            *cx.press_slot::<Hold>() = None;
+        }
 
         self.press_plot(cx, &hold, &axis, &frame, left);
 
