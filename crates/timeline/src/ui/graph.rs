@@ -1,10 +1,12 @@
 //! `GraphEditor`: keyframed values (or their speed) as curves over time (N1.08), a leaf with a content painter for the
 //! plot and parts for the keys, the handles and the bottom bar.
 
+pub(crate) mod resize;
 pub(crate) mod scale;
 #[cfg(feature = "suite")]
 pub(crate) mod stories;
 
+pub use resize::GraphResize;
 pub use scale::GraphScale;
 
 use craft_behavior::kurbo;
@@ -115,8 +117,9 @@ pub struct GraphKey {
     pub in_handle: Option<(Tick, f64)>,
     /// The outgoing Bezier handle as an absolute (time, value) point; `None` without one.
     pub out_handle: Option<(Tick, f64)>,
-    /// The tail of the key's automation key after `keyframe.`, which the host names (FilmCraft: the key's media ticks
-    /// and its curve's dimension); without one, the curve's id and the key's id.
+    /// The tail of the key's automation key after `keyframe.` (its handles' are `handle.<tail>.in` and `.out`), which
+    /// the host names (FilmCraft: the key's media ticks and its curve's dimension); without one, the curve's id and the
+    /// key's id.
     pub key: Option<Arc<str>>,
 }
 
@@ -245,6 +248,8 @@ pub struct HandleMove {
     pub value: f64,
     /// The two handles of the key move independently (Alt held).
     pub broken: bool,
+    /// The two handles of the key go back in one line (Shift held, and Alt not); a [`live`](GraphEditor::live) graph's.
+    pub rejoin: bool,
     /// The handle's reach as a share of its segment, clamped to 0.01 to 1.
     pub influence: f64,
 }
@@ -465,9 +470,20 @@ enum Hold {
         time: Tick,
         value: f64,
         broken: bool,
+        rejoin: bool,
         range: (f64, f64),
     },
     Marquee(MarqueeSelect<KeyframeId>),
+}
+
+impl Hold {
+    /// The value range the drag began in.
+    fn range(&self) -> Option<(f64, f64)> {
+        match self {
+            Hold::Keys { range, .. } | Hold::Handle { range, .. } => Some(*range),
+            Hold::Idle | Hold::Marquee(_) => None,
+        }
+    }
 }
 
 /// The style of the graph editor.
@@ -572,6 +588,19 @@ pub struct GraphEditor<'a> {
     #[style_key]
     #[prop]
     layout: GraphLayout,
+    /// The host puts every update of a drag into `curves`, so the curve follows the pointer: the editor shifts no key
+    /// itself. In an inline graph a handle then moves in time and in value (a share of its segment, 0.01 to 1, at the
+    /// pointer's slope past the neighbour), Alt breaks the pair and Shift puts it back in one line
+    /// ([`HandleMove::rejoin`]), also when pressed during the drag; and the range keeps still while the drag runs. A
+    /// speed graph's handles lie level, each at its own speed.
+    #[prop]
+    live: bool,
+    /// An inline graph's range stays as given, whatever its curves do: while a drag in another graph changes them.
+    #[prop]
+    hold_range: bool,
+    /// The height of an inline graph in points, instead of the standard one for its mode ([`GraphResize`] changes it).
+    #[prop(into, quantity = "size")]
+    plot_height: Option<f32>,
     picked: Option<SelectionChange<KeyframeId>>,
     keys: Option<DragEvent<GraphKeyMove>>,
     handle: Option<DragEvent<HandleMove>>,
@@ -597,6 +626,9 @@ impl<'a> GraphEditor<'a> {
             reference: &[],
             playhead: Tick::ZERO,
             layout: GraphLayout::Full,
+            live: false,
+            hold_range: false,
+            plot_height: None,
             picked: None,
             keys: None,
             handle: None,
@@ -735,33 +767,50 @@ impl<'a> GraphEditor<'a> {
 
     /// The handles: a drag moves one, or with Alt breaks the pair.
     fn press_handles(&mut self, cx: &mut Cx<'_, Self>, hold: &Hold, axis: &TimeAxis, frame: &Frame, left: f32, shown_range: (f64, f64)) {
+        let level = self.level(cx.value());
         let handles: Vec<_> = self
             .keys_of_curves()
             .flat_map(|(n, curve, key)| {
                 let previous = curve.keys.iter().filter(|other| other.time < key.time).max_by_key(|other| other.time);
                 let next = curve.keys.iter().filter(|other| other.time > key.time).min_by_key(|other| other.time);
-                [(0, key.in_handle, previous), (1, key.out_handle, next)]
-                    .into_iter()
-                    .filter_map(move |(side, handle, neighbour)| handle.map(|handle| (n, side, key.id, key.time, neighbour.map(|k| k.time), handle)))
+                [(0, key.in_handle, previous), (1, key.out_handle, next)].into_iter().filter_map(move |(side, handle, neighbour)| {
+                    let from = if level { handle?.1 } else { key.value };
+                    Some((n, side, key.id, (key.time, from), neighbour.map(|k| k.time), handle?))
+                })
             })
             .collect();
-        for (n, side, id, key_time, neighbour, (time, value)) in handles {
+        for (n, side, id, (key_time, key_value), neighbour, (time, value)) in handles {
             let Some(result) = cx.part_if_declared(HANDLE.at(handle_index(n, side))) else { continue };
             let press = result.press;
             if !primary(&press) {
                 continue;
             }
-            let (grab_time, grab_value, broken) = match hold {
-                Hold::Handle { time, value, broken, .. } => (*time, *value, *broken),
-                _ => (time, value, press.mods.alt),
+            let (grab_time, grab_value, mut broken, mut rejoin) = match hold {
+                Hold::Handle { time, value, broken, rejoin, .. } => (*time, *value, *broken, *rejoin),
+                _ => (time, value, press.mods.alt, false),
             };
+            let free = self.live && self.layout == GraphLayout::Inline;
+            if self.live {
+                // a key pressed during the drag counts from then on, and Alt wins over Shift
+                broken |= press.mods.alt;
+                rejoin = (rejoin || press.mods.shift) && !broken;
+                if let Some(Hold::Handle { broken: held, rejoin: line, .. }) = cx.press_slot::<Hold>().as_mut() {
+                    (*held, *line) = (broken, rejoin);
+                }
+            }
             let at = |dt: Tick, dv: f64| {
                 let proposed = grab_time + dt;
+                let mut value = if self.layout == GraphLayout::Inline && !free { grab_value } else { grab_value + dv };
                 let (time, influence) = if let Some(neighbour) = neighbour {
                     let segment = (neighbour - key_time).seconds().abs();
                     if segment > 0.0 {
                         let direction = if side == 0 { -1.0 } else { 1.0 };
-                        let share = ((proposed - key_time).seconds() * direction / segment).clamp(0.01, 1.0);
+                        let reach = (proposed - key_time).seconds() * direction / segment;
+                        let share = reach.clamp(0.01, 1.0);
+                        if free && reach > 1.0 {
+                            // the handle ends at the neighbour and still points at the pointer
+                            value = key_value + (value - key_value) / reach;
+                        }
                         let time = if self.layout == GraphLayout::Inline {
                             key_time + Tick::from_seconds_f64(direction * share * segment)
                         } else {
@@ -774,22 +823,17 @@ impl<'a> GraphEditor<'a> {
                 } else {
                     (proposed, 1.0)
                 };
-                HandleMove {
-                    key: id,
-                    side: side_of(side),
-                    time,
-                    value: if self.layout == GraphLayout::Inline { grab_value } else { grab_value + dv },
-                    broken,
-                    influence,
-                }
+                HandleMove { key: id, side: side_of(side), time, value, broken, rejoin, influence }
             };
             match press.phase {
                 PressPhase::DragStart { .. } => {
-                    *cx.press_slot::<Hold>() = Some(Hold::Handle { time, value, broken: press.mods.alt, range: shown_range });
+                    *cx.press_slot::<Hold>() = Some(Hold::Handle { time, value, broken, rejoin, range: shown_range });
                     self.handle = Some(DragEvent::Begin(at(Tick::ZERO, 0.0)));
                 }
                 PressPhase::Drag { start, pos, .. } | PressPhase::Release { start, pos, click: false, .. } => {
-                    let (time_ok, value_ok) = if self.layout == GraphLayout::Inline {
+                    let (time_ok, value_ok) = if self.live {
+                        (true, true)
+                    } else if self.layout == GraphLayout::Inline {
                         (true, false)
                     } else {
                         axes(press.mods.shift, pos.x - start.origin.x, pos.y - start.origin.y)
@@ -808,7 +852,16 @@ impl<'a> GraphEditor<'a> {
         }
     }
 
+    /// Whether the handles lie level, each at its own speed: a live speed graph's.
+    fn level(&self, range: Option<&GraphRange>) -> bool {
+        self.live && range.is_some_and(|range| range.mode == GraphMode::Speed)
+    }
+
     fn inline_range(&self, range: &GraphRange) -> GraphRange {
+        // a live graph's curves change under the drag, which its range outlasts
+        if self.hold_range || self.live && self.frozen.is_some() {
+            return *range;
+        }
         let auto = auto_range(self.curves, range.mode);
         GraphRange { low: range.low.min(auto.0), high: range.high.max(auto.1), ..*range }
     }
@@ -968,7 +1021,10 @@ impl Component for GraphEditor<'_> {
     fn measure(&mut self, cx: &MeasureCx<'_, Self>) -> Vec2 {
         let height = match self.layout {
             GraphLayout::Full => cx.style.plot + cx.style.button,
-            GraphLayout::Inline => cx.style.control * inline_plot(cx.value().map_or(GraphMode::Value, |range| range.mode)).controls(),
+            GraphLayout::Inline => {
+                let standard = || cx.style.control * inline_plot(cx.value().map_or(GraphMode::Value, |range| range.mode)).controls();
+                self.plot_height.unwrap_or_else(standard)
+            }
         };
         Vec2::new(0.0, height)
     }
@@ -985,6 +1041,10 @@ impl Component for GraphEditor<'_> {
     fn parts(&mut self, rect: Rect, cx: &mut PartsCx<'_, Self>) {
         let Some(axis) = time_axis(&cx.env) else { return };
         let (plot, bar) = self.split(rect, cx.style);
+        if self.live {
+            // the parts lie where the held range has the curves
+            self.frozen = cx.press_slot::<Hold>().and_then(|hold| hold.range());
+        }
         let frame = Frame::new(plot, self.shown_range(cx.value()));
         let hit = cx.style.hit;
         let selection = self.selection;
@@ -1028,10 +1088,7 @@ impl Component for GraphEditor<'_> {
         let (plot, _) = self.split(cx.rect, cx.style);
         let range_now = cx.value().copied().unwrap_or_default();
         let hold = cx.press_slot::<Hold>().clone().unwrap_or_default();
-        self.frozen = match &hold {
-            Hold::Keys { range, .. } | Hold::Handle { range, .. } => Some(*range),
-            _ => None,
-        };
+        self.frozen = hold.range();
         let shown_range = self.shown_range(Some(&range_now));
         if self.layout == GraphLayout::Inline {
             let next = self.inline_range(&range_now);
@@ -1179,6 +1236,7 @@ impl Component for GraphEditor<'_> {
 
         // The curves, keys and handles.
         let mut next_color = 0;
+        let level = self.level(Some(&range));
         for curve in self.curves {
             let ink = curve.color.unwrap_or_else(|| {
                 next_color += 1;
@@ -1192,7 +1250,11 @@ impl Component for GraphEditor<'_> {
                 // app's curves take the move when it commits), and the key pressed reads its value beside it.
                 let (shift_time, shift_value, pressed) = match self.dragged {
                     Some((pressed, moved)) if style.preview && on && moved.curve == curve.id => {
-                        (moved.delta_time, moved.delta_value, pressed == key.id)
+                        if self.live {
+                            (Tick::ZERO, 0.0, pressed == key.id)
+                        } else {
+                            (moved.delta_time, moved.delta_value, pressed == key.id)
+                        }
                     }
                     _ => (Tick::ZERO, 0.0, false),
                 };
@@ -1210,7 +1272,8 @@ impl Component for GraphEditor<'_> {
                 if on {
                     for handle in [key.in_handle, key.out_handle].into_iter().flatten() {
                         let end = Pos2::new(x_of(handle.0 + shift_time), frame.y_of(handle.1 + shift_value));
-                        draw.stroke(&PaintShape::Path(vec![centre, end]), StrokeWidth::Thin, style.handle);
+                        let from = if level { Pos2::new(centre.x, end.y) } else { centre };
+                        draw.stroke(&PaintShape::Path(vec![from, end]), StrokeWidth::Thin, style.handle);
                         draw.fill(&PaintShape::Circle(end, style.key_side / 2.0), style.handle);
                     }
                 }
@@ -1267,16 +1330,17 @@ impl Component for GraphEditor<'_> {
         let Some(axis) = time_axis(&cx.env) else { return };
         for (n, curve, key) in self.keys_of_curves() {
             let name = format!("{} {}", curve.name, format_time(key.time, &axis.format));
+            let tail = key.key.as_deref().map_or_else(|| format!("{}.{}", curve.id, key.id.get()), str::to_owned);
             if cx.part_if_declared(KEY.at(n as u64)).is_some() {
                 let node = access.node(KEY.at(n as u64), Role::GRAPHICS_OBJECT);
                 node.name = Name::Text(name.clone());
-                let tail = key.key.as_deref().map_or_else(|| format!("{}.{}", curve.id, key.id.get()), str::to_owned);
                 node.automation_key(&format!("keyframe.{tail}"));
             }
-            for (side, handle_word) in [(0, &words.handle_in), (1, &words.handle_out)] {
+            for (side, handle_word, end) in [(0, &words.handle_in, "in"), (1, &words.handle_out, "out")] {
                 if cx.part_if_declared(HANDLE.at(handle_index(n, side))).is_some() {
-                    access.node(HANDLE.at(handle_index(n, side)), Role::GRAPHICS_OBJECT).name =
-                        Name::Text(format!("{name} {}", handle_word.as_str()));
+                    let node = access.node(HANDLE.at(handle_index(n, side)), Role::GRAPHICS_OBJECT);
+                    node.name = Name::Text(format!("{name} {}", handle_word.as_str()));
+                    node.automation_key(&format!("handle.{tail}.{end}"));
                 }
             }
         }
