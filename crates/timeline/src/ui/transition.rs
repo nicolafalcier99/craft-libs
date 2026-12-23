@@ -13,7 +13,7 @@ use craft_behavior::{
 use craft_ui::contract::{
     Access, Component, ContentPainter, Cx, MeasureCx, Name, NoValue, Outcome, PaintUi, PartsCx, Pointer as _, Remember as _, Role,
 };
-use craft_ui::primitives::{ContentPainterCx, PaintShape, StrokeWidth, TextRun};
+use craft_ui::primitives::{ContentPainterCx, Draw, PaintShape, StrokeWidth, TextRun};
 use craft_ui::runtime::commands::FireSource;
 use craft_ui::runtime::edit::next_gesture_id;
 use craft_ui::runtime::env::Label;
@@ -238,10 +238,18 @@ pub struct TransitionSpans<'a> {
     face: TransitionFace,
     content: Option<TransitionContent<'a>>,
     grid: Option<FrameRate>,
+    /// Whether the row is small: see [`Self::small`].
+    small: bool,
 }
 
 const A: PartKey = PartKey::new("a");
 const B: PartKey = PartKey::new("b");
+/// How high a small row's transition bar stands at rest and while hovered or selected, the narrowest it is painted, and
+/// the posts at a selected bar's ends.
+const BAR: f32 = 3.0;
+const BAR_UP: f32 = 5.0;
+const BAR_NARROWEST: f32 = 2.0;
+const POST: Vec2 = vec2(2.0, 10.0);
 const LANE_SPAN: PartKey = PartKey::new("span");
 const LANE_IN: PartKey = PartKey::new("span.in");
 const LANE_OUT: PartKey = PartKey::new("span.out");
@@ -332,7 +340,7 @@ fn dragged(
 impl<'a> TransitionSpans<'a> {
     /// The spans of `transitions`.
     pub fn new(transitions: &'a [TransitionInfo]) -> Self {
-        Self { transitions, snap: None, lane: false, roll_enabled: true, face: TransitionFace::Crossed, content: None, grid: None }
+        Self { transitions, snap: None, lane: false, roll_enabled: true, face: TransitionFace::Crossed, content: None, grid: None, small: false }
     }
 
     /// The grid the drags land on, in place of the view's frames: an audio track's samples while its audio is edited
@@ -355,6 +363,41 @@ impl<'a> TransitionSpans<'a> {
     }
 
     /// What paints each transition; `None` draws the lane's own box.
+    /// The spans of a small row ([`ClipLane::compact_below`](super::ClipLane::compact_below)): each is painted as a
+    /// bar along the bottom of its `row`, which is then the strip that takes its presses.
+    pub(super) fn small(mut self, small: bool) -> Self {
+        self.small = small;
+        self
+    }
+
+    /// A small row's bar for `info`, whose span is `span`: white in a dark edge, higher while the pointer is on it, and
+    /// while selected in the accent with a post at each end, so it is told apart by its shape.
+    fn paint_bar<C: ContentPainter>(&self, draw: &Draw<'_>, info: &TransitionInfo, span: Rect, row: Rect, look: &ClipLook, cx: &Cx<'_, C>) {
+        let width = span.width().max(BAR_NARROWEST);
+        let span = Rect::from_x_y_ranges(span.center().x - width / 2.0..=span.center().x + width / 2.0, row.y_range());
+        let shown = span.intersect(row);
+        if !shown.is_positive() {
+            return;
+        }
+        let picked = info.selected || info.copy;
+        let hovered = [TRANSITION, TRANSITION_IN, TRANSITION_OUT]
+            .into_iter()
+            .any(|key| cx.part_if_declared(self.part(key, info.id)).is_some_and(|result| result.hovered));
+        let height = if picked || hovered { BAR_UP } else { BAR };
+        let (black, white) = look.hidden;
+        let ink = if picked { draw.role(|c| c.accent.solid) } else { white };
+        let bar = shown.with_min_y(row.bottom() - height);
+        let posts =
+            picked.then(|| [span.left(), span.right() - POST.x].map(|x| Rect::from_min_size(pos2(x, row.bottom() - POST.y), POST).intersect(row)));
+        let shapes: Vec<Rect> = std::iter::once(bar).chain(posts.into_iter().flatten()).filter(Rect::is_positive).collect();
+        for rect in &shapes {
+            draw.fill(&PaintShape::Rect(rect.expand(1.0).intersect(row), CornerRadius::ZERO), black);
+        }
+        for rect in shapes {
+            draw.fill(&PaintShape::Rect(rect, CornerRadius::ZERO), ink);
+        }
+    }
+
     pub fn content(mut self, content: Option<TransitionContent<'a>>) -> Self {
         self.content = content;
         self
@@ -598,6 +641,10 @@ impl<'a> TransitionSpans<'a> {
                 }
             }
             let span = span_rect(&shown, row, axis);
+            if self.small {
+                self.paint_bar(&draw, &shown, span, row, look, cx);
+                continue;
+            }
             let rect = span.intersect(row);
             if !rect.is_positive() {
                 continue;

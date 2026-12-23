@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use craft_behavior::{CancelReason, Cursor, CursorBadge, CursorIcon, EditEvent, Mixed, PaintedCursor, SelectionChange};
-use craft_timeline::ui::{ContextTarget, LineKey, LineOwner, Timeline, TimelineEdit, TimelineTool, ValueLineEdit};
+use craft_timeline::ui::{ContextTarget, LineKey, LineOwner, Timeline, TimelineEdit, TimelineTool, TransitionInfo, ValueLineEdit};
 use craft_timeline::{
     ClipId, ClipInfo, FrameRate, Tick, TimeFormat, TimeRange, TimeView, TimelineModel, TrackId, TrackInfo, TrackKind, ValueKey, ValueLineInfo,
 };
@@ -54,6 +54,8 @@ struct Model {
     hidden: (u32, u32),
     /// The clip's name, where not "alpha".
     long_name: Option<String>,
+    /// The transitions of the clip's track.
+    transitions: Vec<TransitionInfo>,
 }
 
 impl Model {
@@ -113,6 +115,10 @@ impl TimelineModel for Model {
         let over = self.over.map(|(start, end)| clip(ClipId(2), "beta", TimeRange::from_bounds(seconds(start), seconds(end))));
         let next = self.next.map(|(start, end)| clip(ClipId(3), "gamma", TimeRange::from_bounds(seconds(start), seconds(end))));
         std::iter::once(clip(ALPHA, self.long_name.as_deref().unwrap_or("alpha"), range)).chain(over).chain(next).collect()
+    }
+
+    fn transitions(&self, track: TrackId, _: TimeRange) -> Vec<TransitionInfo> {
+        if track == A1 { self.transitions.clone() } else { Vec::new() }
     }
 
     fn selection(&self) -> &[ClipId] {
@@ -183,6 +189,7 @@ fn panel_at(view: TimeView) -> (Fixture, Rc<RefCell<Model>>, Rc<RefCell<Seen>>) 
         together: false,
         hidden: (0, 0),
         long_name: None,
+        transitions: Vec::new(),
     };
     model.redraw();
     let model = Rc::new(RefCell::new(model));
@@ -1621,4 +1628,121 @@ fn the_name_and_the_hosts_badge_end_before_the_box_at_the_end() {
     let bands = seen.bands.borrow();
     let (band, clear) = *bands.last().expect("the content painter ran");
     assert!((clear.right() - boxes[0].left()).abs() < 0.5 && clear.right() < band.right(), "{clear:?} of {band:?}, box {boxes:?}");
+}
+
+/// A panel whose rows are small below 37 points, `height` high, with a transition from `start` to `end` seconds over the
+/// clip's start.
+fn with_transition(height: f32, start: f64, end: f64) -> (Fixture, Rc<RefCell<Model>>, Rc<RefCell<Seen>>) {
+    let (mut fixture, model, seen) = panel();
+    fixture.record_paint();
+    seen.borrow_mut().compact_below = 37.0;
+    {
+        let mut model = model.borrow_mut();
+        model.height = Some(height);
+        let span = TimeRange::from_bounds(seconds(start), seconds(end));
+        model.transitions = vec![TransitionInfo::new(1, span, seconds(CLIP_START)).name("Dissolve")];
+    }
+    fixture.settle();
+    (fixture, model, seen)
+}
+
+/// The white bars painted on the bottom edge of `clip`.
+fn bars(fixture: &mut Fixture, clip: Rect) -> Vec<Rect> {
+    fn walk(shape: &Shape, found: &mut Vec<Rect>) {
+        match shape {
+            Shape::Vec(children) => children.iter().for_each(|child| walk(child, found)),
+            Shape::Rect(face) if face.fill == Color32::WHITE => found.push(face.rect),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    let mut painted = fixture.frame(Vec::new()).take_paint().expect("a painted frame");
+    painted.shapes.iter().for_each(|clipped| walk(&clipped.shape, &mut found));
+    painted.textures_delta.clear();
+    found.retain(|bar| (bar.bottom() - clip.bottom()).abs() < 1.5);
+    found
+}
+
+/// On a small row a transition is a bar along the bottom of the clips over its own width, clear of the name; a row one
+/// point higher than the limit draws it as before.
+#[trial]
+fn a_small_rows_transition_is_a_bar_at_the_bottom() {
+    for height in [24.0, 36.0] {
+        let (mut fixture, _, _) = with_transition(height, 1.0, 3.0);
+        let clip = fixture.by_label("alpha").expect("the clip").rect;
+        let found = bars(&mut fixture, clip);
+        assert!(found.len() == 1 && (found[0].height() - 3.0).abs() < 0.1, "one bar at {height}: {found:?}");
+        assert!((found[0].width() - 2.0 * POINTS_PER_SECOND as f32).abs() < 1.0, "its true width: {found:?}");
+        let name = fixture.texts().iter().find(|run| run.text == "alpha").expect("the name").rect;
+        assert!(name.bottom() <= found[0].top() - 1.0, "name {name:?}, bar {found:?}");
+    }
+    let (mut fixture, _, _) = with_transition(37.0, 1.0, 3.0);
+    let clip = fixture.by_label("alpha").expect("the clip").rect;
+    assert!(bars(&mut fixture, clip).is_empty(), "a taller row draws the transition's box");
+}
+
+/// A transition too short to see keeps a bar 2 points wide.
+#[trial]
+fn a_very_short_transition_keeps_a_bar() {
+    let (mut fixture, _, _) = with_transition(36.0, 1.0, 1.005);
+    let clip = fixture.by_label("alpha").expect("the clip").rect;
+    let found = bars(&mut fixture, clip);
+    assert!(found.len() == 1 && (found[0].width() - 2.0).abs() < 0.1, "{found:?}");
+}
+
+/// The lowest 10 points of a small row are the transition's, over its width; above them the clip answers as if there
+/// were none. The selected bar is higher than the resting one, with a post at each end, and so is the hovered one higher.
+#[trial]
+fn a_small_rows_transition_takes_presses_in_its_lowest_points() {
+    let (mut fixture, model, seen) = with_transition(36.0, 1.0, 3.0);
+    let clip = fixture.by_label("alpha").expect("the clip").rect;
+    let bar = bars(&mut fixture, clip)[0];
+    // Inside the clip and the transition, clear of the clip's edge and the transition's own ends.
+    let inside = clip.left() + bar.right().min(clip.right()).mul_add(0.5, -clip.left() * 0.5);
+    let picked = |seen: &Seen| seen.edits.iter().any(|edit| matches!(edit, TimelineEdit::SelectTransitions(_)));
+    fixture.click_at(pos2(inside, clip.bottom() - 14.0));
+    fixture.settle();
+    assert!(!picked(&seen.borrow()), "above the zone: {:?}", seen.borrow().edits);
+    assert!(seen.borrow().edits.iter().any(|edit| matches!(edit, TimelineEdit::Select { .. })), "the clip is picked: {:?}", seen.borrow().edits);
+    seen.borrow_mut().edits.clear();
+    fixture.click_at(pos2(inside, clip.bottom() - 7.0));
+    fixture.settle();
+    assert!(picked(&seen.borrow()), "in the zone: {:?}", seen.borrow().edits);
+
+    seen.borrow_mut().edits.clear();
+    let end = pos2(bar.right() - 2.0, clip.bottom() - 7.0);
+    fixture.drag_hold_at(end, vec2(30.0, 0.0));
+    fixture.release_at(end + vec2(30.0, 0.0));
+    fixture.settle();
+    assert!(seen.borrow().edits.iter().any(|edit| matches!(edit, TimelineEdit::Transition(_))), "{:?}", seen.borrow().edits);
+
+    fixture.frame(vec![pointer::moved(pos2(inside, clip.bottom() - 6.0))]);
+    fixture.settle();
+    let hovered = bars(&mut fixture, clip);
+    assert!(hovered.iter().any(|b| b.height() > 4.5 && b.width() > 10.0), "hovered: {hovered:?}");
+    assert!(!hovered.iter().any(|b| b.width() < 3.0), "no posts while only hovered: {hovered:?}");
+    fixture.frame(vec![pointer::moved(pos2(clip.right() + 50.0, clip.top()))]);
+    model.borrow_mut().transitions[0].selected = true;
+    fixture.settle();
+    let selected = painted_bars_of_any_colour(&mut fixture, clip);
+    assert_eq!(selected.iter().filter(|b| b.width() <= 2.5 && b.height() > 8.0).count(), 2, "a post at each end: {selected:?}");
+}
+
+/// Every filled rect standing on the bottom edge of `clip`, of any colour but the dark edge.
+fn painted_bars_of_any_colour(fixture: &mut Fixture, clip: Rect) -> Vec<Rect> {
+    fn walk(shape: &Shape, found: &mut Vec<Rect>) {
+        match shape {
+            Shape::Vec(children) => children.iter().for_each(|child| walk(child, found)),
+            Shape::Rect(face) if face.fill != Color32::BLACK && face.fill != Color32::TRANSPARENT && face.rect.height() < 12.0 => {
+                found.push(face.rect);
+            }
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    let mut painted = fixture.frame(Vec::new()).take_paint().expect("a painted frame");
+    painted.shapes.iter().for_each(|clipped| walk(&clipped.shape, &mut found));
+    painted.textures_delta.clear();
+    found.retain(|bar| (bar.bottom() - clip.bottom()).abs() < 1.5);
+    found
 }

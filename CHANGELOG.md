@@ -10,6 +10,8 @@ All crates share the workspace version. See [the versioning policy](docs/version
   name, centred in its height, with a line between neighbours that stands out on one fill. Value lines, their keys and
   the hidden-key boxes are neither painted nor worked, and `ClipFace::compact` tells the host to paint no picture,
   wave or mark there. Caption rows keep their look. `0.0`, the default, makes no row small.
+- A transition on a small row is a bar along the bottom of the clips over its own width, higher under the pointer
+  and with a post at each end while selected; it takes presses in the row's lowest 10 points alone.
 
 ### craft-timeline: a clip's corners count the keys its trim hides
 

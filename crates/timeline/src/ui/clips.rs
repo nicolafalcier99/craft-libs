@@ -492,7 +492,7 @@ pub struct ClipLook {
     lines: ValueLineLook,
     /// The box in a clip's corner that counts the keys its trim hides, and what stands on it: black and white in
     /// every theme, so it reads on every label colour.
-    hidden: (StyleColor, StyleColor),
+    pub(super) hidden: (StyleColor, StyleColor),
     /// The app's timeline look is [`TimelineLook::Video`]: a selected clip outlined thick, its name in the band at its
     /// top, a locked track striped over its whole lane. Else the outline is medium, the name stands a pad in from the
     /// clip's top in the rest of its height, and the stripes cover the clips alone.
@@ -1143,13 +1143,18 @@ impl<'a> ClipLane<'a> {
         (!said.is_empty()).then(|| said.join(", "))
     }
 
-    /// The transition spans, with the lane's snap targets.
-    fn spans(&self) -> TransitionSpans<'a> {
-        TransitionSpans::new(self.transitions).snap(self.snap).grid(self.grid).content(self.transition_content.clone())
+    /// The transition spans of a lane `height` high, with the lane's snap targets.
+    fn spans(&self, height: f32) -> TransitionSpans<'a> {
+        let spans = TransitionSpans::new(self.transitions).snap(self.snap).grid(self.grid).content(self.transition_content.clone());
+        spans.small(self.compact(height))
     }
 
     /// The transition occupies the lower part of a clip row, leaving the name and edge-grab band above it.
-    fn transition_row(lane: Rect, look: &ClipLook) -> Rect {
+    /// On a small row only the lowest points, under the bar, so the clip keeps the rest.
+    fn transition_row(&self, lane: Rect, look: &ClipLook) -> Rect {
+        if self.compact(lane.height()) {
+            return lane.with_min_y((lane.bottom() - SMALL_TRANSITION_GRAB).max(lane.top()));
+        }
         let top = (lane.top() + look.name_band).min(lane.center().y);
         Rect::from_min_max(pos2(lane.left(), top), lane.max)
     }
@@ -1254,7 +1259,7 @@ impl<'a> ClipLane<'a> {
             }
         }
         if !self.transitions.is_empty() {
-            self.spans().parts(Self::transition_row(lane, look), axis, look, cx);
+            self.spans(lane.height()).parts(self.transition_row(lane, look), axis, look, cx);
         }
     }
 
@@ -1304,7 +1309,7 @@ impl<'a> ClipLane<'a> {
             }
         }
         if !self.locked {
-            self.spans().access(access, Self::transition_row(lane, look), axis, look, self.panel_key);
+            self.spans(lane.height()).access(access, self.transition_row(lane, look), axis, look, self.panel_key);
         }
         if !self.locked && self.tool.works_lines() {
             for (owner, info, band) in self.value_lines(&geometry) {
@@ -1360,7 +1365,7 @@ impl<'a> ClipLane<'a> {
             }
         }
         if !self.locked {
-            events.transitions = self.spans().update(Self::transition_row(lane, look), axis, look, cx);
+            events.transitions = self.spans(lane.height()).update(self.transition_row(lane, look), axis, look, cx);
             // A span's own secondary click (`TransitionSpanEvents::context`) opens the transition's menu.
             events.context = events.transitions.context.map(|(id, rect, pointer)| (ContextTarget::Transition(id), rect, pointer));
         }
@@ -1857,7 +1862,7 @@ impl<'a> ClipLane<'a> {
             geometry.brackets(&draw, point.clip, point.edge, point.kind, look);
         }
         if !self.transitions.is_empty() {
-            self.spans().paint(ui, Self::transition_row(lane, look), axis, look, cx);
+            self.spans(lane.height()).paint(ui, self.transition_row(lane, look), axis, look, cx);
         }
         let draw = ui.draw();
         self.paint_hover_bracket(&draw, &geometry, look, cx);
@@ -1986,6 +1991,9 @@ impl<'a> ClipLane<'a> {
         }
     }
 }
+
+/// The height of the strip along the bottom of a small row that is a transition's.
+const SMALL_TRANSITION_GRAB: f32 = 10.0;
 
 /// The word that names a lane shown on its own.
 const CLIP_LANE_WORD: &str = "timeline.clipLane";
