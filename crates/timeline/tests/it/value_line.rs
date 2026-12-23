@@ -1661,8 +1661,8 @@ fn dark_rects(fixture: &mut Fixture) -> Vec<Rect> {
     found
 }
 
-/// On a small row a dark line stands at the start of a clip that touches another, over the row's height; a row one point
-/// higher than the limit has none.
+/// On a small row a dark line stands at the start of a clip that touches another, over the row's height; a row exactly at the
+/// limit has none.
 #[trial]
 fn a_small_row_divides_touching_clips_with_a_dark_line() {
     let (mut fixture, model, seen) = panel();
@@ -1787,8 +1787,8 @@ fn bars(fixture: &mut Fixture, clip: Rect) -> Vec<Rect> {
     found
 }
 
-/// On a small row a transition is a bar along the bottom of the clips over its own width, clear of the name; a row one
-/// point higher than the limit draws it as before.
+/// On a small row a transition is a bar along the bottom of the clips over its own width, clear of the name; a row
+/// exactly at the limit draws it as before.
 #[trial]
 fn a_small_rows_transition_is_a_bar_at_the_bottom() {
     for height in [24.0, 36.0] {

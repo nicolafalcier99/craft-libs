@@ -491,7 +491,8 @@ pub struct ClipLook {
     /// The value lines the lane hosts.
     lines: ValueLineLook,
     /// The box in a clip's corner that counts the keys its trim hides, and what stands on it; also a small row's line
-    /// down a clip's start and its transition bar. Black and white in every theme, so they read on every label colour.
+    /// down a clip's start and the dark edge of its transition bar, which is white while not selected. Black and white in
+    /// every theme, so they read on every label colour; a selected or copied bar is in the accent.
     pub(super) hidden: (StyleColor, StyleColor),
     /// The app's timeline look is [`TimelineLook::Video`]: a selected clip outlined thick, its name in the band at its
     /// top, a locked track striped over its whole lane. Else the outline is medium, the name stands a pad in from the
