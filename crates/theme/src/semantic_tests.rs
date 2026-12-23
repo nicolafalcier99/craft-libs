@@ -231,8 +231,8 @@ fn charcoals_focus_drop_and_error_colours_read_on_its_greys_and_accent_fills() {
                 let app = app.map(|a| a.as_str());
                 assert!(ratio >= minimum, "{app:?} {a:?}: {} on {} is {ratio:.2}, needs {minimum}", fg.path(), bg.path());
             };
-            // High contrast asks more of the drop line; its pressed and selected fills are far lighter, so error
-            // text keeps the text minimum there.
+            // High contrast asks more of the drop line. Error text keeps 4.5 on these greys: the pressed and selected
+            // fills are the same as in Standard, and the red reaches 4.53 to 5.29 on them.
             let line = if a.contrast == Contrast::High { 4.5 } else { 3.0 };
             for bg in grounds {
                 check(T::LineFocus, bg, 3.0);

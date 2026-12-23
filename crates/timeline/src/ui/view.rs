@@ -1192,8 +1192,8 @@ impl Component for TimelineView<'_> {
                     draw.stroke(&area, StrokeWidth::Thin, style.marquee_edge);
                 }
             }
-            // The ghost layer draws the drop's mark; the other bands and every label are drawn here, in the accent
-            // role.
+            // The ghost layer draws the drop's mark; the other bands and every label are drawn here, the bands filled
+            // in `accent.soft` and edged in `line.drop`, the mark's colour.
             for shape in overlay.drop.borrow().0.iter() {
                 let rect = shape.rect.intersect(panes);
                 if shape.fill && rect.is_positive() {
