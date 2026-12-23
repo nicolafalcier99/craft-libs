@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use super::clips::{
     ClipContent, ClipFill, ClipLane, ClipLook, ContextTarget, LineOwner, MoveStart, TimelineTool, boxed_line_keys, context_menu, razor_cursor,
+    razor_cut_cursor,
 };
 use super::drops::{DropBand, DropHover, DropPreview, TimelineDrop, register, show_bands};
 use super::markers::{MarkerEdit, MarkerSpan, MarkerStrip, RulerWithMarkers};
@@ -576,6 +577,8 @@ struct CutLayer<'d> {
     keys: GestureKeys,
     /// The clips of the unlocked rows in view: the part of the row each covers, and the clip.
     bodies: Vec<(Rect, ClipId)>,
+    /// A press at the pointer would cut something.
+    cuts: bool,
     /// What a press reported.
     cut: Option<(Tick, Option<ClipId>)>,
 }
@@ -605,7 +608,7 @@ impl Component for CutLayer<'_> {
     fn parts(&mut self, rect: Rect, cx: &mut PartsCx<'_, Self>) {
         cx.part(CUT_ALL, rect)
             .sense(Sense::CLICK | Sense::DRAG)
-            .cursor(razor_cursor())
+            .cursor(if self.cuts { razor_cut_cursor() } else { razor_cursor() })
             .pointer_only("Add Edit to All Tracks cuts every track at the playhead without the pointer");
     }
 
@@ -635,7 +638,7 @@ impl Component for CutLayer<'_> {
 }
 
 /// The Razor (`razor` holds its keys while it is the tool) with its every-track key held: one line across every track
-/// at the pointer, and a layer over the lanes whose press cuts them all. The key is read from this pass, so both follow
+/// at the pointer where an unlocked one has something to cut, and a layer over the lanes whose press cuts them all. The key is read from this pass, so both follow
 /// it with the pointer still; `held` is what the last pass read.
 fn show_cut_layer(
     ui: &mut Ui,
@@ -666,11 +669,15 @@ fn show_cut_layer(
             })
         })
         .collect();
-    let layer = CutLayer { common: Common::new(), axis, targets, reach, keys, bodies, cut: None };
-    edits.extend(layer.show_at(ui, area).edits);
     let pointer = pointer_state::frame(ui.ctx()).pos;
     let under = pointer.filter(|at| area.contains(*at) && ui.ctx().layer_id_at(*at) == Some(ui.layer_id()));
-    overlay.cut(under.map(|at| cut_all_at(&axis, left, at.x, targets, reach)));
+    let unlocked = || tracks.iter().zip(clips).filter(|(track, _)| track.locked != Some(true)).flat_map(|(_, clips)| clips);
+    let cut = under
+        .map(|at| cut_all_at(&axis, left, at.x, targets, reach))
+        .filter(|at| unlocked().any(|clip| clip.range.start < *at && *at < clip.range.end()));
+    let layer = CutLayer { common: Common::new(), axis, targets, reach, keys, bodies, cuts: cut.is_some(), cut: None };
+    edits.extend(layer.show_at(ui, area).edits);
+    overlay.cut(cut);
 }
 
 /// A pane's empty room above or below its rows.

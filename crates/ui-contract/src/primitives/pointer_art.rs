@@ -24,6 +24,9 @@ use fit::Fit;
 use std::cell::RefCell;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
+/// The tool icons that are solid shapes, not outlines: [`DrawingCursorLook::Monochrome`] draws them white, as the hand.
+const SOLID_TOOLS: [&str; 2] = ["razor", "razor_cut"];
+
 /// The drawing pointers used for selection, panning and aiming on artwork.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, crate::runtime::env::EnvValue, crate::contract::MemoProps)]
 #[env(style)]
@@ -33,8 +36,9 @@ pub enum DrawingCursorLook {
     #[default]
     Themed,
     /// Every pointer in black and white, none in an accent: black selection arrow, white direct-selection arrow and
-    /// hand, a cross with an open centre, and the precise painting crosshair, tool icons, drawn strokes and the I-beam,
-    /// type and path-text pointers in black on a white halo; the other pointers in white on a black halo. Badges take
+    /// hand, a cross with an open centre, and the precise painting crosshair, outline tool icons, drawn strokes and the
+    /// I-beam, type and path-text pointers in black on a white halo; the other pointers, and the razor, whose icon is a
+    /// solid shape, in white on a black halo. Badges take
     /// their pointer's colours; a brush ring toned by its backdrop keeps its tone, its badge in the ring's colour over an
     /// opaque halo.
     Monochrome,
@@ -76,11 +80,12 @@ fn art_of(env: &Env, cursor: &PaintedCursor, closed: bool, marks_only: bool, fit
     let overlay = &env.tokens.color.overlay;
     let monochrome = env.values.get::<DrawingCursorLook>() == DrawingCursorLook::Monochrome;
     let cross = matches!(cursor, PaintedCursor::Crosshair | PaintedCursor::PointerTool { pointer: PointerGlyph::Crosshair, .. });
+    let outline_icon = matches!(cursor, PaintedCursor::Tool { icon, .. } if !SOLID_TOOLS.contains(&icon.name()));
     let black = cross
+        || outline_icon
         || matches!(
             cursor,
-            PaintedCursor::Tool { .. }
-                | PaintedCursor::PreciseCrosshair
+            PaintedCursor::PreciseCrosshair
                 | PaintedCursor::FourDots
                 | PaintedCursor::Strokes { .. }
                 | PaintedCursor::IBeam

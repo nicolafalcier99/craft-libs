@@ -1564,6 +1564,44 @@ fn the_razors_line_shows_where_a_cut_of_every_track_lands() {
     }
 }
 
+/// The Razor's line shows only where a press would cut: not over empty time, a locked track or a clip's own edge, and
+/// with the key that cuts every track not where no unlocked track has anything.
+#[trial]
+fn the_razors_line_shows_only_where_a_press_cuts() {
+    let mut panel = panel();
+    panel.set(|sequence| {
+        sequence.clips = vec![(ClipId(1), V1, span(2.0, 6.0)), (ClipId(3), A1, span(8.0, 12.0))];
+        sequence.tool = TimelineTool::Razor;
+    });
+    let near_edge = 6.0 - f64::from(OFF_FRAME) / 1000.0;
+    for (track, seconds, mods, locked, cuts) in [
+        (V1, 4.0, Modifiers::NONE, false, true),
+        (V1, 9.0, Modifiers::NONE, false, false),
+        (V1, near_edge, Modifiers::NONE, false, false),
+        (V1, 4.0, Modifiers::NONE, true, false),
+        (A1, 4.0, Modifiers::SHIFT, false, true),
+        (A1, 4.0, Modifiers::SHIFT, true, false),
+        (V1, 7.0, Modifiers::SHIFT, false, false),
+    ] {
+        panel.set(|sequence| sequence.locked = if locked { vec![V1] } else { Vec::new() });
+        let at = panel.at(track, seconds);
+        panel.fixture.hold(mods);
+        panel.fixture.frame(vec![moved(at)]);
+        panel.fixture.settle();
+        let row = panel.shown_row(track).rect;
+        let upright = |a: Pos2, b: Pos2| {
+            (a.x - b.x).abs() < 0.01 && (a.x - at.x).abs() <= 4.0 && a.y.min(b.y) <= row.top() + 1.0 && a.y.max(b.y) >= row.bottom() - 1.0
+        };
+        let shown = panel.fixture.frame_shapes().iter().any(|shape| match shape {
+            egui::Shape::LineSegment { points: [a, b], .. } => upright(*a, *b),
+            egui::Shape::Path(path) => matches!(path.points.as_slice(), [a, b] if upright(*a, *b)),
+            _ => false,
+        });
+        panel.fixture.hold(Modifiers::NONE);
+        assert_eq!(shown, cuts, "{track:?} at {seconds} s with {mods:?}, V1 locked: {locked}");
+    }
+}
+
 /// A click on an edge picks its edit point (Shift adds), a wobble inside the click threshold is still a click and
 /// trims nothing, and a click on the empty space between clips picks the gap there and clears the clip selection.
 #[trial]

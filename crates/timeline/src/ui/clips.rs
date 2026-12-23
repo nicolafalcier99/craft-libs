@@ -143,11 +143,11 @@ impl TimelineTool {
         }
     }
 
-    /// The cursor over a clip body; on a locked track the Selection tool and the Razor show they refuse, and the Pen,
-    /// which adds nothing there, shows none.
+    /// The cursor over a clip body; on a locked track the Selection tool shows it refuses, and the Pen, which adds
+    /// nothing there, shows none. The Razor's has no line: the lane adds it where a press would cut.
     fn body_cursor(self, locked: bool) -> Option<Cursor> {
         let icon = match self {
-            TimelineTool::Selection | TimelineTool::Razor if locked => CursorIcon::NotAllowed,
+            TimelineTool::Selection if locked => CursorIcon::NotAllowed,
             TimelineTool::Razor => return Some(razor_cursor()),
             TimelineTool::Slip | TimelineTool::Slide => CursorIcon::ResizeHorizontal,
             TimelineTool::Hand => CursorIcon::Grab,
@@ -165,11 +165,17 @@ pub(super) fn pen_pointer(badge: Option<CursorBadge>) -> Cursor {
     PaintedCursor::tool(ToolIcon::Pen.icon(), Vec2::new(0.0, 24.0), badge).into()
 }
 
-/// The Razor's pointer: its icon, the upright line at the icon's left on the pointer, where the cut lands, and the
-/// blade to its right.
+/// The Razor's pointer where a press cuts nothing: the blade alone, right of the pointer, where
+/// [`razor_cut_cursor`] draws it too.
 pub(super) fn razor_cursor() -> Cursor {
     // the icon's own working point, for an icon set that names none
-    Cursor::Painted(PaintedCursor::tool(IconId::new("razor"), Vec2::new(2.6, 12.0), None))
+    Cursor::Painted(PaintedCursor::tool(IconId::new("razor"), Vec2::new(0.0, 5.6), None))
+}
+
+/// The Razor's pointer where a press would cut: an upright line on the pointer, where the cut lands, and the blade to
+/// its right.
+pub(super) fn razor_cut_cursor() -> Cursor {
+    Cursor::Painted(PaintedCursor::tool(IconId::new("razor_cut"), Vec2::new(1.1, 5.6), None))
 }
 
 /// The Razor's line at `x` from `top` to `bottom`: a `core` inside a wider `edge`, so it reads over a lane and over a
@@ -1109,15 +1115,24 @@ impl<'a> ClipLane<'a> {
             (true, true) => sense,
             (true, false) => Sense::HOVER,
         };
+        let empty_cursor = self
+            .tool
+            .body_cursor(false)
+            .filter(|_| matches!(self.tool, TimelineTool::Hand | TimelineTool::Zoom | TimelineTool::Pen | TimelineTool::Razor));
+        if self.locked && self.tool == TimelineTool::Razor {
+            cx.part(BACKDROP, lane)
+                .sense(Sense::HOVER)
+                .priority(BACKDROP_PRIORITY)
+                .cursor(razor_cursor())
+                .pointer_only("a locked track cannot be cut");
+        }
         if !self.locked {
             let backdrop = cx
                 .part(BACKDROP, lane)
                 .sense(Sense::CLICK | Sense::DRAG | Sense::CONTEXT_CLICK)
                 .priority(BACKDROP_PRIORITY)
                 .pointer_only("the clips' own keys and the selection commands pick without the pointer");
-            if let Some(cursor) =
-                self.tool.body_cursor(false).filter(|_| matches!(self.tool, TimelineTool::Hand | TimelineTool::Zoom | TimelineTool::Pen))
-            {
+            if let Some(cursor) = empty_cursor {
                 backdrop.cursor(cursor);
             }
         }
@@ -1295,6 +1310,9 @@ impl<'a> ClipLane<'a> {
         self.run_picks(cx, &geometry, &mut events);
         self.run_marquee(cx, &geometry, pressing.map(|(_, press)| press), &mut events);
         self.run_context(cx, &geometry, &mut events);
+        if self.cut_x(&geometry, cx).is_some() {
+            cx.cursor(razor_cut_cursor(), CursorPriority::Part);
+        }
         events
     }
 
@@ -1752,14 +1770,16 @@ impl<'a> ClipLane<'a> {
         }
         let draw = ui.draw();
         self.paint_hover_bracket(&draw, &geometry, look, cx);
-        self.paint_cut_line(&draw, &geometry, look, cx);
+        if let Some(x) = self.cut_x(&geometry, cx) {
+            cut_line(&draw, x, lane.top(), lane.bottom(), look.cut, look.through_outline);
+        }
     }
 
-    /// The Razor's line across the track at the time a press on the clip under the pointer would cut (the frame its
-    /// press snaps to), while no press runs.
-    fn paint_cut_line<C: Component>(&self, draw: &Draw<'_>, geometry: &Lane<'_>, look: &ClipLook, cx: &Cx<'_, C>) {
+    /// Where a press of the Razor would cut the clip under the pointer (the frame its press snaps to), while no press
+    /// runs: the x of its line across the track. `None` where it cuts nothing, a clip's own edge included.
+    fn cut_x<C: Component>(&self, geometry: &Lane<'_>, cx: &Cx<'_, C>) -> Option<f32> {
         if self.tool != TimelineTool::Razor || self.locked {
-            return;
+            return None;
         }
         for clip in &self.clips {
             for key in [CLIP, CLIP_START, CLIP_END] {
@@ -1771,11 +1791,10 @@ impl<'a> ClipLane<'a> {
                 let left = geometry.lane.left();
                 let all_tracks = geometry.keys.razor_cuts_all(result.press.mods);
                 let (at, _) = geometry.snapped(geometry.razor_snap(geometry.axis.tick_at(pos.x, left), all_tracks), &[]);
-                let x = geometry.axis.x_of(at, left);
-                cut_line(draw, x, geometry.lane.top(), geometry.lane.bottom(), look.cut, look.through_outline);
-                return;
+                return (clip.range.start < at && at < clip.range.end()).then(|| geometry.axis.x_of(at, left));
             }
         }
+        None
     }
 
     /// The mark of each listed through edit whose cut is in view: the clip whose start the cut is, and the bounds of
