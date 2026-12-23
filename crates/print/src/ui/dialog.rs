@@ -32,7 +32,7 @@ use craft_ui::runtime::focus::{ActivateKeys, KeepKeys, KeyUse};
 use craft_ui::runtime::overlay::CloseReason;
 use craft_ui::runtime::requests::HostAnswer;
 use craft_ui::sections::{DialogRole, FooterButton, HeaderStrength, Section};
-use craft_ui::style::{ComponentStyle, Corners, RuleKind, StyleColor, StyleCx, SurfaceKind, TypeRole};
+use craft_ui::style::{ComponentStyle, Corners, RuleKind, RuleLook, StyleColor, StyleCx, SurfaceKind, TypeRole};
 use craft_ui::text::TextField;
 use egui::load::SizedTexture;
 use egui::{Color32, Mesh, Pos2, Rect, Response, Shape, TextureId, Ui, Vec2, pos2, vec2};
@@ -457,6 +457,9 @@ pub(super) struct PrintPreviewStyle {
     stand_in: StyleColor,
     /// A stand-in's number and the message shown instead of a sheet.
     ink: StyleColor,
+    /// The outline of a placed image: the drop mark's width in the accent. A placed image is not a drop place, so it
+    /// does not take `line.drop`.
+    image_edge: RuleLook,
 }
 
 /// What a grayscale job's pictures are multiplied by: the light grey of production's preview. The vertex colour only
@@ -556,7 +559,14 @@ impl Component for PrintPreview<'_> {
 
     fn style(cx: &StyleCx<'_>, _: PrintPreviewStyleKey) -> PrintPreviewStyle {
         let tokens = cx.tokens;
-        PrintPreviewStyle { metrics: Metrics::new(), stand_in: cx.color(tokens.color.surface.sunken), ink: cx.color(tokens.color.text.muted) }
+        let mut image_edge = cx.rule(RuleKind::DropMark);
+        image_edge.color = cx.color(tokens.color.accent.solid).egui();
+        PrintPreviewStyle {
+            metrics: Metrics::new(),
+            stand_in: cx.color(tokens.color.surface.sunken),
+            ink: cx.color(tokens.color.text.muted),
+            image_edge,
+        }
     }
 
     fn measure(&mut self, cx: &MeasureCx<'_, Self>) -> Vec2 {
@@ -713,7 +723,10 @@ impl Component for PrintPreview<'_> {
         outline(RuleKind::Edge, paper);
         let Some(image) = marked else { return };
         if sheet.image_box().is_some() {
-            outline(RuleKind::DropMark, image);
+            let [a, b, c, d] = [image.left_top(), image.right_top(), image.right_bottom(), image.left_bottom()];
+            for (from, to) in [(a, b), (b, c), (c, d), (d, a)] {
+                painter.with_draw(|draw| draw.rule_with(&style.image_edge, from, to));
+            }
         }
 
         let marks = sheet.marks;
