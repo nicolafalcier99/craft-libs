@@ -49,6 +49,15 @@ All crates share the workspace version. See [the versioning policy](docs/version
 - Changed: `TimelineRuler::scrub_limits` holds the ruler's keys as it holds a scrub: Home and End go to its ends and an arrow
   stops there. From a playhead outside the limits an arrow steps toward them or stays.
 
+### craft-timeline: transitions on a grid of their own
+
+- `TransitionSpans::grid` and `TransitionLane::grid` give a transition's drags a grid in place of the view's frames, such as
+  an audio track's samples. With one, a drag snaps to any target in its reach, also one between two steps of the grid.
+- `TransitionInfo::roll_grid` gives the drag of the cut a grid of its own, for a cut that takes a picture along.
+- `TimecodeField::drag_step` sets how many frames a point of drag moves, for formats as fine as audio samples.
+- Changed: `parse_time` reads a short time in `AudioSamples` from the right, `480` as 480 samples and `1:0` as one second;
+  it refused them.
+
 ### craft-timeline: selecting and moving several keys of the clips' value lines
 
 - `TimelineEdit::SelectLineKeys`: a click on a key of a clip's or a track's value line selects it, a click with Shift or
