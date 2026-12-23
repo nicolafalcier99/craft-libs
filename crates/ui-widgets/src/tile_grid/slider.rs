@@ -130,7 +130,7 @@ enum Ends {
 /// button. The value is the factor `TileGrid::zoom` takes; a double click on the slider restores the binding's reset
 /// value, the zoom's default without one. The buttons step `Out` and `In` by the zoom; a `Range` zoom's step is also the slider's arrow and wheel
 /// step, and a `Ladder` zoom's rungs are the slider's marks. The label names the slider.
-#[derive(crate::contract::Component)]
+#[derive(crate::contract::Component, crate::contract::Props)]
 pub struct ThumbnailSlider<'a> {
     #[common]
     common: Common,
@@ -140,17 +140,11 @@ pub struct ThumbnailSlider<'a> {
     placed: Option<Placed>,
     /// Names the track for automation and explanations: the track, which the pointer rests on, is a control of its
     /// own inside the group that [`Props::automation_key`] names.
+    #[prop(into)]
     track_key: Option<std::sync::Arc<str>>,
 }
 
 impl<'a> ThumbnailSlider<'a> {
-    /// Names the track for automation and explanations.
-    #[must_use]
-    pub fn track_key(mut self, key: impl Into<std::sync::Arc<str>>) -> Self {
-        self.track_key = Some(key.into());
-        self
-    }
-
     /// A slider of the tile size `value` stepping by `zoom`, named `label`.
     pub fn new(label: impl Into<Label>, value: Bind<'a, f64>, zoom: TileZoom) -> Self {
         ThumbnailSlider { common: Common::new(), value, zoom, ends: Ends::Buttons, placed: None, track_key: None }.label(label)

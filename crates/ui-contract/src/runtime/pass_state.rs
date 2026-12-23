@@ -168,7 +168,7 @@ pass_state! {
         keys: crate::runtime::keys::Stage,
         window_records: crate::runtime::windows::Record,
         raw_input: crate::runtime::egui::input::RawState,
-        tooltip_held: crate::contract::tooltip::HeldTips,
+        tooltip_held: crate::runtime::held_tips::HeldTips,
     }
     stamped {
         reads: crate::runtime::reads::Reads,

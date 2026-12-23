@@ -6,7 +6,9 @@ use crate::runtime::egui::memory as store;
 use crate::runtime::egui::{clipboard, pass, scale, style};
 use crate::runtime::env::{AltCodeKeys, AltCodePages, Env, RootEnv, WheelSpeed, WindowKey};
 use crate::runtime::pass_state;
-use crate::runtime::{access, cursor, drag, focus, ime, keys, layout_memory, measure, memory, motion, overlay, pointer, toast, wheel, windows};
+use crate::runtime::{
+    access, cursor, drag, focus, held_tips, ime, keys, layout_memory, measure, memory, motion, overlay, pointer, toast, wheel, windows,
+};
 use craft_behavior::{DocKey, GestureId};
 use craft_host::Host;
 use craft_host::target::Os;
@@ -1111,7 +1113,7 @@ pub(crate) fn end_pass(ui: &mut Ui) {
     for sweep in sweeps {
         sweep(&ctx);
     }
-    crate::contract::tooltip::end_pass(&ctx);
+    held_tips::end_pass(&ctx);
     // Evict shown memory by id and queue the evicted slots (7.2).
     memory::evict(&ctx);
     layout_memory::end_hook(&ctx);
