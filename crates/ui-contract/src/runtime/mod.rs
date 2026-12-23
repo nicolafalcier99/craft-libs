@@ -12,6 +12,7 @@ pub mod egui;
 pub mod env;
 pub mod focus;
 pub mod frame;
+pub(crate) mod held_tips;
 pub mod ime;
 pub(crate) mod inputs;
 pub mod inspect;

@@ -49,7 +49,7 @@ pub(crate) enum Input {
     /// The requests to collections from outside them (`items::request_rename`), read by the item step that takes
     /// them, so a pending request runs the view that takes it.
     Requests,
-    /// The tooltips the pointer holds (`tooltip::held_by_pointer`): a control only the keyboard is on reads them, as its
+    /// The tooltips the pointer holds (`held_tips::held_by_pointer`): a control only the keyboard is on reads them, as its
     /// own box makes way.
     Tips,
     /// The view of the scroll area a nested `Lazy` child decides by. No generation: compared by value.
@@ -155,7 +155,7 @@ pub(crate) fn generation(ctx: &Context, input: Input) -> u64 {
         Input::Focus => observe(ctx, input, crate::runtime::focus::focus_state(ctx)),
         Input::Overlays => observe(ctx, input, crate::runtime::overlay::open_state(ctx)),
         Input::Toasts => observe(ctx, input, crate::runtime::toast::queued(ctx)),
-        Input::Tips => observe(ctx, input, crate::contract::tooltip::held_by_pointer(ctx)),
+        Input::Tips => observe(ctx, input, crate::runtime::held_tips::held_by_pointer(ctx)),
         Input::Keymap => return crate::runtime::commands::keymap_built(ctx),
         Input::Modifiers | Input::Pointer | Input::Press | Input::Shell | Input::Keyboard | Input::Requests | Input::Scroll => {}
     }

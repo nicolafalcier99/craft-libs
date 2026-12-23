@@ -18,7 +18,7 @@ use crate::runtime::lazy::LineItem;
 use crate::runtime::memory::{MemoryStage, sub};
 use crate::runtime::overlay::CloseReason;
 use crate::runtime::reads::{self, BindKey, Sample};
-use crate::runtime::{commands, focus, inspect, keys, memory};
+use crate::runtime::{commands, focus, held_tips, inspect, keys, memory};
 use crate::style::{Ink, StateSet, StyleCx, StyleView, UiTokens};
 use craft_behavior::{Flow, Input, KeyRole, NavMove, PartRef, PressState, Proposal, Roving, Sense};
 use craft_theme::Variant;
@@ -1338,7 +1338,7 @@ fn sense_steps(p: &mut Pass<'_, '_, '_>, ui: &mut Ui, (host_at, place): (Option<
         if node {
             steps::report_inert(e.core_ref(), facts);
         }
-        tooltip::let_go(&ctx, id);
+        held_tips::let_go(&ctx, id);
         if inspected {
             inspect::close_element(&ctx, id, rect, rect);
         }
