@@ -202,10 +202,13 @@ fn charcoals_pressed_accent_stands_out_from_the_resting_one() {
 }
 
 /// Charcoal's dark panels are too dark for the accent fill as a line and for the plain status red on a pressed or
-/// selected row, and its focus ring is stroked just inside a control, on the accent fill of a primary button or an
-/// on toggle. The focus line, the drop line and error text read on all of them, in every app's palette.
+/// selected row, and its focus ring is stroked just inside a control, so on an accent control it is on the fill
+/// itself: `accent.strong` and its hover and press on a primary button, `accent.solid` and `accent.pressed` on a check
+/// mark or a switch. In every app's palette the focus line, the drop line and error text read on the greys below, and
+/// the focus line on those accent fills too. High contrast leaves out `accent.solid` and `accent.pressed`, which are
+/// light there. Status-coloured fills (a lit Mute, Solo or Record, a red button) are not covered.
 #[test]
-fn charcoals_focus_drop_and_error_colours_read_wherever_they_are_drawn() {
+fn charcoals_focus_drop_and_error_colours_read_on_its_greys_and_accent_fills() {
     let def = crate::builtins().iter().find(|d| d.id.as_str() == "craft.charcoal").expect("Charcoal is built in");
     let grounds = [
         T::SurfaceBackground,
@@ -237,9 +240,12 @@ fn charcoals_focus_drop_and_error_colours_read_wherever_they_are_drawn() {
                 check(T::StatusBadFg, bg, 4.5);
             }
             check(T::StatusBadFg, T::StatusBadBg, 4.5);
+            for fill in [T::AccentStrong, T::AccentStrongHover, T::AccentStrongPressed] {
+                check(T::LineFocus, fill, 3.0);
+            }
             if a.contrast == Contrast::Standard {
                 check(T::LineFocus, T::AccentSolid, 3.0);
-                check(T::LineFocus, T::AccentHover, 3.0);
+                check(T::LineFocus, T::AccentPressed, 3.0);
             }
         }
     }
