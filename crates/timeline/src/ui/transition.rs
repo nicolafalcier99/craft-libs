@@ -249,6 +249,8 @@ const B: PartKey = PartKey::new("b");
 const BAR: f32 = 3.0;
 const BAR_UP: f32 = 5.0;
 const BAR_NARROWEST: f32 = 2.0;
+/// How far the dark edge stands out around the bar and its posts.
+const BAR_EDGE: f32 = 1.0;
 /// The size of the post at each end of a selected bar.
 const POST: Vec2 = vec2(2.0, 10.0);
 const LANE_SPAN: PartKey = PartKey::new("span");
@@ -391,7 +393,7 @@ impl<'a> TransitionSpans<'a> {
             picked.then(|| [span.left(), span.right() - POST.x].map(|x| Rect::from_min_size(pos2(x, row.bottom() - POST.y), POST).intersect(row)));
         let shapes: Vec<Rect> = std::iter::once(bar).chain(posts.into_iter().flatten()).filter(Rect::is_positive).collect();
         for rect in &shapes {
-            draw.fill(&PaintShape::Rect(rect.expand(1.0).intersect(row), CornerRadius::ZERO), black);
+            draw.fill(&PaintShape::Rect(rect.expand(BAR_EDGE).intersect(row), CornerRadius::ZERO), black);
         }
         for rect in shapes {
             draw.fill(&PaintShape::Rect(rect, CornerRadius::ZERO), ink);

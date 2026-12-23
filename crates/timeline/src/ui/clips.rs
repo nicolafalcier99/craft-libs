@@ -505,6 +505,12 @@ pub struct ClipLook {
 /// of a row exactly at the limit can round to a hair less than it apart where the row stands at a fraction of a point.
 const HEIGHT_ROUNDING: f32 = 0.01;
 
+/// The widths of the dark line down the start of a small row's clip and of the faint light one beside it.
+const SMALL_LINE_DARK: f32 = 2.0;
+const SMALL_LINE_LIGHT: f32 = 1.0;
+/// A clip no wider than this keeps the hairline on a small row, so the two lines leave its fill to be seen.
+const SMALL_LINE_OVER: f32 = 8.0;
+
 /// Whether a row `height` high on the screen is small under the limit `compact_below`; a caption row never is.
 pub(super) fn small_row(caption: bool, height: f32, compact_below: f32) -> bool {
     !caption && height < compact_below - HEIGHT_ROUNDING
@@ -2261,15 +2267,16 @@ impl Lane<'_> {
         if starts < self.lane.left() {
             return;
         }
-        let wide = self.whole(clip).width() > 8.0;
+        let wide = self.whole(clip).width() > SMALL_LINE_OVER;
         if !self.compact || !wide {
             draw.stroke(&PaintShape::Path(vec![body.left_top(), body.left_bottom()]), StrokeWidth::Hairline, look.separator);
             return;
         }
         let strip = |from: f32, to: f32| PaintShape::Rect(Rect::from_x_y_ranges(from..=to, body.y_range()), CornerRadius::ZERO);
         let (black, white) = look.hidden;
-        draw.fill(&strip(starts, starts + 2.0), black);
-        draw.faded(Opacity::DISABLED, |draw| draw.fill(&strip(starts + 2.0, starts + 3.0), white));
+        let light = starts + SMALL_LINE_DARK;
+        draw.fill(&strip(starts, light), black);
+        draw.faded(Opacity::DISABLED, |draw| draw.fill(&strip(light, light + SMALL_LINE_LIGHT), white));
     }
 
     /// What the lane gives a clip's content: the name band at the top and the picture below it on a body that
