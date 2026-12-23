@@ -20,10 +20,10 @@ use craft_ui::runtime::edit::next_gesture_id;
 use craft_ui::runtime::env::Label;
 use craft_ui::runtime::focus::KeyUse;
 use craft_ui::style::{ComponentStyle, Ink, StyleColor, StyleCx};
-use egui::{CornerRadius, Pos2, Rangef, Rect, Response, Vec2, pos2, vec2};
+use egui::{CornerRadius, Pos2, Rect, Response, Vec2, pos2, vec2};
 
 use super::clips::context_menu;
-use super::view::EDGE_ROUNDING;
+use super::view::{EDGE_ROUNDING, LaneTime};
 use super::{TimeAxis, time_axis};
 use crate::time::{FrameRate, TICKS_PER_SECOND, Tick, TimeRange};
 use crate::timecode::format_time;
@@ -242,10 +242,11 @@ pub struct KeyframeLane<'a> {
     parts_key: Option<Arc<str>>,
     /// Where the lane shows its time, screen x inside its rect, when that is less than the rect. The rest is room beside
     /// the time: it takes the empty lane's presses, and a key shows only while its middle stands in the span, so none
-    /// lies in the room but the outer half of one at the span's edge. A key outside the bounds, while the span reaches
-    /// the bound it lies past, also shows up to half a key further, as far as the rect goes: no view inside the bounds
-    /// has more of it. The lane's access node covers the span.
-    pub(super) time_span: Option<Rangef>,
+    /// lies in the room but the outer half of one at the span's edge. A key outside the bounds, or past the times the
+    /// host's view shows (a linked sound's, that runs on after the picture), also shows up to half a key past the span's
+    /// edge, as far as the rect goes, while the span reaches the bound or the end it lies past. The lane's access node
+    /// covers the span.
+    pub(super) time_span: Option<LaneTime>,
     report: Report,
 }
 
@@ -288,7 +289,7 @@ impl<'a> KeyframeLane<'a> {
 
     /// Where a lane in `rect` shows its time.
     fn time_area(&self, rect: Rect) -> Rect {
-        self.time_span.map_or(rect, |span| Rect::from_x_y_ranges(span, rect.y_range()))
+        self.time_span.map_or(rect, |time| Rect::from_x_y_ranges(time.span, rect.y_range()))
     }
 
     /// Where a key at `time` is drawn on a lane that shows its time in `area`; `None` where it does not show.
@@ -297,24 +298,22 @@ impl<'a> KeyframeLane<'a> {
         let past = match self.time_span {
             // without room beside the time a key shows until its whole hit area has left the lane
             None => glyph,
-            Some(_) if self.left_outside(time, axis, area) => glyph / 2.0,
+            Some(lane) if self.left_outside(time, axis, &lane) => glyph / 2.0,
             Some(_) => EDGE_ROUNDING,
         };
         area.x_range().expand(past).contains(at.center().x).then_some(at)
     }
 
-    /// Whether a key at `time` lies past a bound that `area` shows: a trim left it there, and it is not just scrolled out.
-    fn left_outside(&self, time: Tick, axis: &TimeAxis, area: Rect) -> bool {
-        self.bounds.is_some_and(|bounds| {
-            let shown = |bound: Tick| area.x_range().expand(EDGE_ROUNDING).contains(axis.x_of(bound, area.left()));
-            time < bounds.start && shown(bounds.start) || time > bounds.end() && shown(bounds.end())
-        })
+    /// Whether a key at `time` lies past a bound, or past an end of the host's time, that `lane` shows: it is not just
+    /// scrolled out.
+    fn left_outside(&self, time: Tick, axis: &TimeAxis, lane: &LaneTime) -> bool {
+        lane.past_its_end(time, axis) || self.bounds.is_some_and(|bounds| lane.past_shown(time, (Some(bounds.start), bounds.end()), axis))
     }
 
     /// Whether the key at `time` gives way to the others, under them in paint and in a press: with room beside the time,
-    /// one outside the bounds.
+    /// one outside the bounds or out of the host's view's reach.
     fn gives_way(&self, time: Tick) -> bool {
-        self.time_span.is_some() && self.bounds.is_some_and(|bounds| time < bounds.start || time > bounds.end())
+        self.time_span.is_some_and(|lane| lane.out_of_reach(time) || self.bounds.is_some_and(|bounds| time < bounds.start || time > bounds.end()))
     }
 
     fn sorted(&self) -> Vec<&'a KeyframeMark> {

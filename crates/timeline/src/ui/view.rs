@@ -171,11 +171,40 @@ pub fn time_axis(env: &EnvView<'_>) -> Option<TimeAxis> {
     env.get::<InTimeline>().0
 }
 
-/// The env value that carries where the lanes beside a host's lane cell show their time, screen x, when the cell runs on
-/// past it over the lanes' margins; `None` elsewhere.
+/// Where a lane with room beside its time shows that time, and how far the time goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct LaneTime {
+    /// Where the lane shows its time, screen x.
+    pub(super) span: Rangef,
+    /// The earliest time the host's view shows, when the host says it.
+    pub(super) start: Option<Tick>,
+    /// The latest time the host's view shows.
+    pub(super) end: Tick,
+}
+
+impl LaneTime {
+    /// Whether no view of the host reaches `time`.
+    pub(super) fn out_of_reach(&self, time: Tick) -> bool {
+        self.start.is_some_and(|start| time < start) || time > self.end
+    }
+
+    /// Whether `time` lies past the end of the host's time that the lane shows: a key there is not just scrolled out.
+    pub(super) fn past_its_end(&self, time: Tick, axis: &TimeAxis) -> bool {
+        self.past_shown(time, (self.start, self.end), axis)
+    }
+
+    /// Whether `time` lies before `first` or after `last` while the lane shows that one.
+    pub(super) fn past_shown(&self, time: Tick, (first, last): (Option<Tick>, Tick), axis: &TimeAxis) -> bool {
+        let shows = |end: Tick| self.span.expand(EDGE_ROUNDING).contains(axis.x_of(end, self.span.min));
+        first.is_some_and(|first| time < first && shows(first)) || time > last && shows(last)
+    }
+}
+
+/// The env value that carries how the lanes beside a host's lane cell show their time, when the cell runs on past it over
+/// the lanes' margins; `None` elsewhere.
 #[derive(Clone, Copy, Debug, PartialEq, craft_ui::contract::MemoProps)]
 #[memo_props(every_pass = "the span the rows lay out each pass")]
-pub(super) struct LaneSpan(pub(super) Option<Rangef>);
+pub(super) struct LaneSpan(pub(super) Option<LaneTime>);
 
 impl EnvValue for LaneSpan {
     fn root() -> Self {

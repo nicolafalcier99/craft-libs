@@ -686,7 +686,7 @@ impl<'a> GraphEditor<'a> {
     /// show their time ([`LaneSpan`]).
     fn split(&self, rect: Rect, style: &GraphEditorStyle, env: &EnvView<'_>) -> (Rect, Rect) {
         if self.layout == GraphLayout::Inline {
-            let across = env.get::<LaneSpan>().0.map(|span| rect.x_range().intersection(span)).filter(|across| across.span() > 0.0);
+            let across = env.get::<LaneSpan>().0.map(|time| rect.x_range().intersection(time.span)).filter(|across| across.span() > 0.0);
             return (across.map_or(rect, |across| Rect::from_x_y_ranges(across, rect.y_range())), Rect::NOTHING);
         }
         let bar = Rect::from_min_max(Pos2::new(rect.left(), (rect.bottom() - style.button).max(rect.top())), rect.max);

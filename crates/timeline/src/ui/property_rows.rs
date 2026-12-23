@@ -25,7 +25,7 @@ use egui::{CornerRadius, Rect, Response, Ui, Vec2, pos2, vec2};
 
 use super::keyframes::{KeyGroup, KeyframeId, KeyframeLane, KeyframeLaneOutput, KeyframeMark, KeyframeWords};
 use super::stack::set_event;
-use super::view::{EDGE_ROUNDING, LaneSpan, Overlay, TimelineView};
+use super::view::{EDGE_ROUNDING, LaneSpan, LaneTime, Overlay, TimelineView};
 use crate::time::{FrameRate, Tick, TimeRange, TimeView};
 use crate::timecode::TimeFormat;
 
@@ -267,6 +267,7 @@ pub struct PropertyRows<'a> {
     key_drag: Bind<'a, Tick>,
     view: Bind<'a, TimeView>,
     format: TimeFormat,
+    start: Option<Tick>,
     end: Tick,
     playhead: Tick,
     list_width: f32,
@@ -294,6 +295,7 @@ impl<'a> PropertyRows<'a> {
             key_drag,
             view,
             format,
+            start: None,
             end,
             playhead: Tick::ZERO,
             list_width: 260.0,
@@ -314,16 +316,27 @@ impl<'a> PropertyRows<'a> {
     /// Room the lanes leave at their left and right edges, in points: a key on the first or last time of the view is
     /// then drawn whole, and the rows' scroll bar can stand past the lanes. A key shows only while its middle is on the
     /// lane, so the room holds no more than the outer half of one at an edge. The exception is a key outside its row's
-    /// [`bounds`](PropertyRowInfo::bounds), by up to half its size, while the view shows the bound it lies past: it shows
-    /// in the room and can be dragged in. The room is still the lanes': a click there, off the scroll bar, clears the
-    /// selection of keys and a drag sweeps a marquee; beside an inline graph in a detail row it is the graph's empty plot,
-    /// which does the same with the graph's keys. The host's view spans the lane column
-    /// less both, and whatever it lines up over the lanes (a ruler, a zoom bar) leaves the same: a
-    /// [`TimelineView`] over them does with [`header_extent`](TimelineView::header_extent) and
-    /// [`trailing_extent`](TimelineView::trailing_extent). None by default.
+    /// [`bounds`](PropertyRowInfo::bounds), or one the host's view does not reach, before [`start`](Self::start) or after
+    /// `end`: it shows up to half its size past the lane's edge while the view shows the bound or the end it lies past, and
+    /// can be dragged in.
+    ///
+    /// The room is still the lanes': a click there, off the scroll bar, clears the selection of keys and a drag sweeps a
+    /// marquee; beside an inline graph in a detail row it is the graph's empty plot, which does the same with the graph's
+    /// keys. The host's view spans the lane column less both, and whatever it lines up over the lanes (a ruler, a
+    /// zoom bar) leaves the same: a [`TimelineView`] over them does with
+    /// [`header_extent`](TimelineView::header_extent) and [`trailing_extent`](TimelineView::trailing_extent). None by
+    /// default.
     #[must_use]
     pub fn lane_margins(mut self, left: f32, right: f32) -> Self {
         self.lane_margins = (left.max(0.0), right.max(0.0));
+        self
+    }
+
+    /// The earliest time the host's view shows, as `end` is the latest: with [`lane_margins`](Self::lane_margins) a key
+    /// just before it shows in the margin. `None`, the default, counts no key as before the view.
+    #[must_use]
+    pub fn start(mut self, start: Option<Tick>) -> Self {
+        self.start = start;
         self
     }
 
@@ -357,7 +370,8 @@ impl<'a> PropertyRows<'a> {
     /// glyph places; a row scrolled out of view has no glyph, while its keys still count for the group's clamp and
     /// snap.
     pub fn show(self, ui: &mut Ui, mut cell: impl FnMut(&mut Ui, RowKey, Cell)) -> PropertyRowsOutput {
-        let PropertyRows { label, rows, selection, mut key_drag, view, format, end, playhead, list_width, divider_key, grid, lane_margins } = self;
+        let PropertyRows { label, rows, selection, mut key_drag, view, format, start, end, playhead, list_width, divider_key, grid, lane_margins } =
+            self;
         let env = Env::of(ui);
         let (left, right) = lane_margins;
         let rtl = env.view().direction().is_rtl();
@@ -444,11 +458,11 @@ impl<'a> PropertyRows<'a> {
                 });
                 // With margins the lanes and the host's lane cells fill their cell and show their time between them; the
                 // scroll bar keeps its place in the margin, off the lanes.
-                let span = lane.filter(|_| (left, right) != (0.0, 0.0)).map(|lane| lane.x_range());
+                let span = lane.filter(|_| (left, right) != (0.0, 0.0)).map(|lane| LaneTime { span: lane.x_range(), start, end });
                 let clear = whole.map(|cell| match span {
                     None => cell,
-                    Some(span) if rtl => cell.with_min_x((cell.left() + bar).min(span.min)),
-                    Some(span) => cell.with_max_x((cell.right() - bar).max(span.max)),
+                    Some(time) if rtl => cell.with_min_x((cell.left() + bar).min(time.span.min)),
+                    Some(time) => cell.with_max_x((cell.right() - bar).max(time.span.max)),
                 });
                 lane_left = lane_left.or(lane.map(|lane| lane.left()));
                 let places = Places::of(list, row, &sizes, needs[index], Env::of(ui).view().direction().is_rtl());
