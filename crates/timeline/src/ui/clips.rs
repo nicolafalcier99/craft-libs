@@ -932,8 +932,9 @@ pub struct ClipLane<'a> {
     /// height, and a line down its start that stands out between neighbours of one fill (a clip 8 points wide or
     /// narrower keeps the hairline). Value lines, their keys and the hidden-key boxes are neither painted nor worked
     /// there. A transition is a bar along the bottom of the clips that takes presses in the row's lowest 10 points, and
-    /// [`transition_content`](Self::transition_content) is not asked there. Caption rows keep their look. `0.0`, the
-    /// default, makes no row small.
+    /// [`transition_content`](Self::transition_content) is not asked there. In a panel's last video row, next to the
+    /// pane divider, the bar and the foot of those points stand above the divider's hit bar. Caption rows keep their
+    /// look. `0.0`, the default, makes no row small.
     #[prop(quantity = "points")]
     compact_below: f32,
     /// How many keys the trim of each clip without a line hides before its start and past its end: the clip marks its
@@ -974,6 +975,9 @@ pub struct ClipLane<'a> {
     events: ClipLaneEvents,
     /// The lane on its own's gesture event of the pass.
     edit: Option<EditEvent<ClipEdit>>,
+    /// How far up from the lane's bottom the pane divider's hit bar reaches, in the row next to it: a small row's
+    /// transition bar and its presses end there.
+    pub(super) under_divider: f32,
 }
 
 /// Which clips can touch each side of a cut. A sole owner is excluded from
@@ -1067,6 +1071,7 @@ impl<'a> ClipLane<'a> {
             editing: true,
             events: ClipLaneEvents::default(),
             edit: None,
+            under_divider: 0.0,
         }
         .label(label)
         .ltr_axis()
@@ -1169,10 +1174,12 @@ impl<'a> ClipLane<'a> {
     }
 
     /// The transition occupies the lower part of a clip row, leaving the name and edge-grab band above it.
-    /// On a small row only the lowest points, under the bar, so the clip keeps the rest.
+    /// On a small row only the lowest points, under the bar, so the clip keeps the rest; beside the pane divider they
+    /// end above its hit bar.
     fn transition_row(&self, lane: Rect, look: &ClipLook) -> Rect {
         if self.compact(lane.height()) {
-            return lane.with_min_y((lane.bottom() - SMALL_TRANSITION_GRAB).max(lane.top()));
+            let strip = lane.with_min_y((lane.bottom() - SMALL_TRANSITION_GRAB).max(lane.top()));
+            return strip.with_max_y(lane.bottom() - self.under_divider);
         }
         let top = (lane.top() + look.name_band).min(lane.center().y);
         Rect::from_min_max(pos2(lane.left(), top), lane.max)

@@ -12,7 +12,8 @@ All crates share the workspace version. See [the versioning policy](docs/version
   nor worked, and `ClipFace::compact` tells the host to paint no picture, wave or mark there. Caption rows keep their
   look. `0.0`, the default, makes no row small.
 - A transition on a small row is a bar along the bottom of the clips over its own width, higher under the pointer
-  and with a post at each end while selected; it takes presses in the row's lowest 10 points alone. The host's
+  and with a post at each end while selected; it takes presses in the row's lowest 10 points alone. In the last
+  video row, next to the pane divider, the bar and those presses end above the divider's hit bar. The host's
   `transition_content` painter is not asked on such a row.
 
 ### craft-timeline: a clip's corners count the keys its trim hides

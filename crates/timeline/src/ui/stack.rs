@@ -1145,6 +1145,7 @@ impl Component for TrackRow<'_> {
         }
         if let (Some(lane), Some(axis)) = (self.cell(&LANE), time_axis(&cx.env)) {
             let look = cx.style.clip.clone();
+            self.lane.under_divider = if self.beside_divider { cx.style.divider_reach } else { 0.0 };
             self.lane.lane_parts(lane, &axis, &look, cx);
         }
     }

@@ -1133,6 +1133,54 @@ fn a_row_at_the_small_limit_stays_full_while_its_pane_scrolls() {
     assert!(rounded_lower, "premise: some offset rounds a row's height to less than the limit");
 }
 
+/// V1 stands against the pane divider, whose hit bar reaches into its lowest points: a small row's transition bar and
+/// the strip that takes its presses stand above it, so a press on the bar is the transition's and moves no divider.
+#[trial]
+fn a_small_v1s_transition_bar_stands_clear_of_the_pane_divider() {
+    for height in [24.0, 36.0] {
+        let mut panel = panel();
+        // The video editor's look stands V1 against the divider.
+        panel.fixture.root_value(craft_timeline::ui::TimelineLook::Video);
+        panel.set(|sequence| {
+            sequence.height = Some(height);
+            sequence.compact_below = 37.0;
+            let over = span(CLIP_START_SECONDS - 1.0, CLIP_START_SECONDS + 1.0);
+            sequence.transitions = vec![craft_timeline::ui::TransitionInfo::new(1, over, secs(CLIP_START_SECONDS))];
+        });
+        panel.fixture.settle();
+        let row = panel.shown_row(V1);
+        let width = 2.0 * PANEL_POINTS_PER_SECOND as f32;
+        let bar = panel
+            .fixture
+            .frame_shapes()
+            .iter()
+            .find_map(|shape| match shape {
+                egui::Shape::Rect(face) if face.fill == egui::Color32::WHITE && (face.rect.width() - width).abs() < 1.0 => Some(face.rect),
+                _ => None,
+            })
+            .filter(|bar| row.rect.y_range().contains(bar.center().y))
+            .unwrap_or_else(|| panic!("V1's bar is painted at {height}"));
+        // Past the cut, on the clip's side of the bar.
+        let at = Pos2::new(bar.left() + bar.width() * 0.75, bar.center().y);
+        panel.fixture.frame(vec![moved(at)]);
+        panel.fixture.settle();
+        assert_eq!(panel.fixture.cursor_icon(), CursorIcon::Grab, "the pointer on the bar {bar:?} at {height} is the transition's");
+        panel.clear();
+        panel.fixture.click_at(at);
+        panel.fixture.settle();
+        let edits = panel.edits();
+        assert!(edits.iter().any(|edit| matches!(edit, TimelineEdit::SelectTransitions(_))), "a click on the bar at {height}: {edits:?}");
+        // A drag of the bar's end is the transition's too.
+        panel.clear();
+        let end = Pos2::new(bar.right() - 2.0, bar.center().y);
+        panel.fixture.drag_at(end, Vec2::new(30.0, 0.0));
+        panel.fixture.settle();
+        let edits = panel.edits();
+        assert!(edits.iter().any(|edit| matches!(edit, TimelineEdit::Transition(_))), "a drag of the bar at {height}: {edits:?}");
+        assert!(!edits.iter().any(|edit| matches!(edit, TimelineEdit::Divider(_))), "the divider takes nothing at {height}: {edits:?}");
+    }
+}
+
 /// The two padlocks and the eye of a video editor's header tell on from off by their drawing, not by a shade alone:
 /// what each cell draws differs between the states with every colour left out.
 #[trial]
