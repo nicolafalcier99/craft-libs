@@ -584,6 +584,9 @@ fn the_scale_beside_a_graph_scales_it() {
     assert!(nearer < wide.high - wide.low && range.borrow().low <= fit.0 && range.borrow().high >= fit.1, "{:?}", range.borrow());
     assert!(!range.borrow().auto_zoom);
     fixture.key(Key::ArrowDown, Modifiers::NONE);
+    assert_eq!(span(&range), nearer, "a press leaves the arrows to the timeline");
+    fixture.key(Key::Tab, Modifiers::NONE);
+    fixture.key(Key::ArrowDown, Modifiers::NONE);
     let farther = span(&range);
     assert!(farther > nearer, "an arrow down shows more");
     fixture.key(Key::ArrowUp, Modifiers::NONE);

@@ -181,7 +181,7 @@ impl Component for GraphScale<'_> {
         }
         let hint = cx.words::<GraphEditorWords>().scale.as_str().to_owned();
         cx.part(SCALE.at(0), rect)
-            .sense(Sense::DRAG | Sense::CLICK | Sense::FOCUS | Sense::TAKE_FOCUS)
+            .sense(Sense::DRAG | Sense::CLICK | Sense::FOCUS | Sense::KEEP_FOCUS)
             .focusable()
             .cursor(CursorIcon::ResizeVertical)
             .tooltip(Label::from(hint));
@@ -210,7 +210,7 @@ impl Component for GraphScale<'_> {
             _ => {}
         }
         if cx.active_part().is_some_and(|part| part.key == SCALE)
-            && let Some((step, _)) = cx.intents().take_move()
+            && let Some((step, _)) = cx.intents().take_move_where(|step, _| matches!(step, NavMove::Up | NavMove::Down | NavMove::Start))
             && cx.gesture().is_none()
         {
             match step {
