@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use super::clips::{
     ClipContent, ClipFill, ClipLane, ClipLook, ContextTarget, LineOwner, MoveStart, TimelineTool, boxed_line_keys, context_menu, razor_cursor,
-    razor_cut_cursor,
+    razor_cut_cursor, small_row,
 };
 use super::drops::{DropBand, DropHover, DropPreview, TimelineDrop, register, show_bands};
 use super::markers::{MarkerEdit, MarkerSpan, MarkerStrip, RulerWithMarkers};
@@ -2032,7 +2032,7 @@ impl<M: TimelineModel> Timeline<'_, M> {
                         // track's own line hides its clips'
                         let held_keys = |track: &TrackInfo<'_>, range: TimeRange, lane: Rect| {
                             // a small row shows no line, so a box picks none of its keys
-                            let small = track.kind != TrackKind::Caption && lane.height() < compact_below;
+                            let small = small_row(track.kind == TrackKind::Caption, lane.height(), compact_below);
                             if small || track.locked == Some(true) || model.track_line(track.id).is_some() {
                                 return Vec::new();
                             }

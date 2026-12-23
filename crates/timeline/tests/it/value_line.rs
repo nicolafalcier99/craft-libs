@@ -1618,7 +1618,8 @@ fn a_small_rows_hidden_line_takes_no_pointer() {
     }
 }
 
-/// A Pen box swept over a small row takes none of the keys the row does not show.
+/// A Pen box swept over a small row takes none of the keys the row does not show. A caption row lower than the limit
+/// is not small: it shows its line, and the box takes its key.
 #[trial]
 fn a_pen_box_on_a_small_row_selects_no_hidden_key() {
     let (mut fixture, model, seen) = panel();
@@ -1628,7 +1629,9 @@ fn a_pen_box_on_a_small_row_selects_no_hidden_key() {
     let clip = fixture.by_label("alpha").expect("the clip").rect;
     let x = |at: f64| clip.left() + (at - CLIP_START) as f32 * POINTS_PER_SECOND as f32;
     let (from, to) = (pos2(x(2.5), clip.top() + 2.0), pos2(x(3.5), clip.bottom() - 2.0));
-    for (compact_below, want) in [(0.0, vec![3.0]), (37.0, Vec::new())] {
+    let (audio, caption) = (TrackKind::Audio, TrackKind::Caption);
+    for (kind, compact_below, want) in [(audio, 0.0, vec![3.0]), (audio, 37.0, Vec::new()), (caption, 0.0, vec![3.0]), (caption, 37.0, vec![3.0])] {
+        model.borrow_mut().kind = kind;
         seen.borrow_mut().compact_below = compact_below;
         for key in &mut model.borrow_mut().keys {
             key.selected = false;
@@ -1638,7 +1641,7 @@ fn a_pen_box_on_a_small_row_selects_no_hidden_key() {
         fixture.frame(vec![pointer::moved(to)]);
         fixture.release_at(to);
         fixture.settle();
-        assert_eq!(selected(&model), want, "a box with rows small below {compact_below}");
+        assert_eq!(selected(&model), want, "a box on a {kind:?} row, rows small below {compact_below}");
     }
 }
 

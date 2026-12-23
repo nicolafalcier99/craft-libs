@@ -501,6 +501,15 @@ pub struct ClipLook {
     locked_picks: bool,
 }
 
+/// How far under [`ClipLane::compact_below`] a row's height on the screen reads before the row is small: the two edges
+/// of a row exactly at the limit can round to a hair less than it apart where the row stands at a fraction of a point.
+const HEIGHT_ROUNDING: f32 = 0.01;
+
+/// Whether a row `height` high on the screen is small under the limit `compact_below`; a caption row never is.
+pub(super) fn small_row(caption: bool, height: f32, compact_below: f32) -> bool {
+    !caption && height < compact_below - HEIGHT_ROUNDING
+}
+
 /// What a press on a locked track's clips does, app-wide. An app sets it once at its root (`RootEnv::values`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, craft_ui::runtime::env::EnvValue, craft_ui::contract::MemoProps)]
 #[env(style)]
@@ -1114,7 +1123,7 @@ impl<'a> ClipLane<'a> {
 
     /// Whether a lane `height` high is a small row ([`compact_below`](Self::compact_below)).
     fn compact(&self, height: f32) -> bool {
-        self.fill != ClipFill::Caption && height < self.compact_below
+        small_row(self.fill == ClipFill::Caption, height, self.compact_below)
     }
 
     /// The value lines the lane hosts, each with its owner and the band it is drawn in: the track's line across the
