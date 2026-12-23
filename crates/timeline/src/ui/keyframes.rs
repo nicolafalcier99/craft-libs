@@ -707,7 +707,8 @@ impl<'a> KeyGroup<'a> {
         self
     }
 
-    /// The range of deltas that keeps every selected key inside its lane's bounds.
+    /// The range of deltas that keeps every selected key inside its lane's bounds. A key already outside them does not
+    /// have to come in: it stays, or moves back toward them.
     pub fn limits(&self) -> (Tick, Tick) {
         self.limits_of(&self.selection.items)
     }
@@ -717,8 +718,8 @@ impl<'a> KeyGroup<'a> {
         for (keys, bounds) in &self.lanes {
             if let Some(bounds) = bounds {
                 for key in keys.iter().filter(|key| ids.contains(&key.id)) {
-                    low = low.max((bounds.start - key.time).0);
-                    high = high.min((bounds.end() - key.time).0);
+                    low = low.max((bounds.start - key.time).0.min(0));
+                    high = high.min((bounds.end() - key.time).0.max(0));
                 }
             }
         }

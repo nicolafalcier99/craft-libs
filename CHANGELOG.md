@@ -4,6 +4,14 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
+### craft-timeline: keys on a lane's edges, and a ruler's keys inside its span
+
+- `PropertyRows::lane_margins` leaves room at the lanes' left and right edges, so a key at either end of the view is drawn
+  whole and the rows' scroll bar can stand past the lanes.
+- Changed: `KeyGroup::limits` no longer pulls a key that is already outside its row's bounds into them: it stays, or moves
+  toward them.
+- Changed: `TimelineRuler::scrub_limits` holds the ruler's keys (arrows, Home, End) as it holds a scrub.
+
 ### craft-timeline: selecting and moving several keys of the clips' value lines
 
 - `TimelineEdit::SelectLineKeys`: a click on a key of a clip's or a track's value line selects it, a click with Shift or

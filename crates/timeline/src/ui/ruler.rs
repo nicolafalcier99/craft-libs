@@ -429,9 +429,9 @@ pub struct TimelineRuler<'a> {
     /// How the ruler looks.
     #[prop]
     look: RulerLook,
-    /// The earliest and latest times a scrub proposes for the playhead, both included: a host that keeps its playhead
-    /// inside a span (a monitor's clip, which stops on its last frame) gets no time it would change, so a scrub that
-    /// reaches past an end stops there and still follows the pointer back. `None` proposes any time.
+    /// The earliest and latest times a scrub or the ruler's keys propose for the playhead, both included: a host that
+    /// keeps its playhead inside a span (a monitor's clip, which stops on its last frame) gets no time it would change,
+    /// so a scrub that reaches past an end stops there and still follows the pointer back. `None` proposes any time.
     #[prop]
     scrub_limits: Option<(Tick, Tick)>,
     work: Option<DragEvent<TimeRange>>,
@@ -1061,7 +1061,9 @@ impl Component for TimelineRuler<'_> {
                     _ => None,
                 };
                 if let Some(to) = to {
-                    cx.set(to.max(Tick::ZERO));
+                    let to = to.max(Tick::ZERO);
+                    // the keys stay in the span a scrub stays in
+                    cx.set(self.scrub_limits.map_or(to, |(lo, hi)| to.clamp(lo, hi.max(lo))));
                 }
             }
         }

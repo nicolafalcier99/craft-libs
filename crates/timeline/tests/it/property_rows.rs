@@ -286,6 +286,26 @@ fn a_group_drag_moves_every_row_snaps_to_another_rows_key_and_not_beyond_the_cla
     drop((fixture, fixture_snap, fixture_far, fixture_clamped));
 }
 
+/// A key that already lies outside its row's range (a trim left it there) is not pulled in by a drag: it stays, or
+/// moves back toward the range.
+#[trial]
+fn a_key_outside_its_rows_range_stays_or_moves_in() {
+    let outside = || {
+        let mut row = spec(1, "Scale", &[(11, 6.0)]);
+        row.bounds = Some((0.0, 4.0));
+        vec![row]
+    };
+    let (mut further, seen) = rows_in(outside(), &[11], 0.0);
+    let from = seen.borrow().key_at(1, 6.0);
+    further.drag_at(from, vec2(50.0, 0.0));
+    assert_eq!(committed(&seen), Tick::ZERO, "never further out");
+
+    let (mut back, seen) = rows_in(outside(), &[11], 0.0);
+    let from = seen.borrow().key_at(1, 6.0);
+    back.drag_at(from, vec2(-50.0, 0.0));
+    assert_eq!(committed(&seen), -seconds(1.0), "toward the range by as far as the pointer went");
+}
+
 /// Edit Audio Between Frames: rows whose keys the host edits on audio samples give the rows that grid. A drag of
 /// their keys moves them by a delta that lands the grabbed key on a sample between two frames, where the pointer
 /// went, not on the nearest frame. Without the grid the same drag lands on a frame.

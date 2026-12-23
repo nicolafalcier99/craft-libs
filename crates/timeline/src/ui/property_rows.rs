@@ -172,7 +172,7 @@ pub struct PropertyRowInfo<'a> {
     pub separator_above: bool,
     /// The row's keys.
     pub keys: &'a [KeyframeMark],
-    /// The range the row's keys may be dragged in.
+    /// The range the row's keys may be dragged in, both ends included; a key outside it stays or moves toward it.
     pub bounds: Option<TimeRange>,
     /// The row's automation key.
     pub automation_key: Option<Arc<str>>,
@@ -271,6 +271,7 @@ pub struct PropertyRows<'a> {
     list_width: f32,
     divider_key: Option<&'static str>,
     grid: Option<FrameRate>,
+    lane_margins: (f32, f32),
 }
 
 impl<'a> PropertyRows<'a> {
@@ -297,6 +298,7 @@ impl<'a> PropertyRows<'a> {
             list_width: 260.0,
             divider_key: None,
             grid: None,
+            lane_margins: (0.0, 0.0),
         }
     }
 
@@ -305,6 +307,15 @@ impl<'a> PropertyRows<'a> {
     #[must_use]
     pub fn grid(mut self, grid: Option<FrameRate>) -> Self {
         self.grid = grid;
+        self
+    }
+
+    /// Room the lanes leave at their left and right edges, in points: a key on the first or last time of the view is
+    /// then drawn whole, and the rows' scroll bar can stand past the lanes. The host's view spans the lane column less
+    /// both, and whatever it lines up over the lanes (a ruler, a zoom bar) leaves the same. None by default.
+    #[must_use]
+    pub fn lane_margins(mut self, left: f32, right: f32) -> Self {
+        self.lane_margins = (left.max(0.0), right.max(0.0));
         self
     }
 
@@ -338,8 +349,10 @@ impl<'a> PropertyRows<'a> {
     /// glyph places; a row scrolled out of view has no glyph, while its keys still count for the group's clamp and
     /// snap.
     pub fn show(self, ui: &mut Ui, mut cell: impl FnMut(&mut Ui, RowKey, Cell)) -> PropertyRowsOutput {
-        let PropertyRows { label, rows, selection, mut key_drag, view, format, end, playhead, list_width, divider_key, grid } = self;
+        let PropertyRows { label, rows, selection, mut key_drag, view, format, end, playhead, list_width, divider_key, grid, lane_margins } = self;
         let env = Env::of(ui);
+        let (left, right) = lane_margins;
+        let before_lanes = list_width + if env.view().direction().is_rtl() { right } else { left };
         let sizes = RowSizes::of(&env.tokens);
         let sizes = sizes.column(sizes.value_column(list_width));
         let words = env.words::<PropertyRowsWords>();
@@ -392,7 +405,7 @@ impl<'a> PropertyRows<'a> {
         let area = TimelineView::new(label.clone(), view, format, end)
             .lanes()
             .follow(crate::clock::FollowMode::None, false, playhead)
-            .header_extent(list_width)
+            .header_extent(before_lanes)
             .overlay(&overlay);
         type Shown = (CollectionResponse<RowKey, RowEvent>, KeyEvents, Option<(KeyframeId, Response)>, Option<EditEvent<f32>>);
         let mut shown: Option<Shown> = None;
@@ -410,6 +423,10 @@ impl<'a> PropertyRows<'a> {
                 let row = &rows[index];
                 let cell_of = |column: &ColumnKey| at.cells.iter().find(|(key, _)| key == column).map(|(_, rect)| *rect);
                 let (Some(list), lane) = (cell_of(&LIST), cell_of(&LANE)) else { continue };
+                let lane = lane.map(|cell| {
+                    let start = cell.left() + left;
+                    Rect::from_min_max(pos2(start, cell.top()), pos2((cell.right() - right).max(start), cell.bottom()))
+                });
                 lane_left = lane_left.or(lane.map(|lane| lane.left()));
                 let places = Places::of(list, row, &sizes, needs[index], Env::of(ui).view().direction().is_rtl());
                 show_controls(ui, row, &places, &words, &key_words, &mut |event| added.push((row.key, event)));
