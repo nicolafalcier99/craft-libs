@@ -356,7 +356,8 @@ pub struct Timeline<'a, M: TimelineModel> {
     /// Paints each clip's content into its body rect (waveforms, thumbnails).
     #[prop(func = "Fn(&craft_ui::primitives::ContentPainterCx<'_>, &super::clips::ClipFace, egui::Rect, &ClipInfo<'_>)")]
     content: Option<ClipContent<'a>>,
-    /// Paints each transition in place of the panel's own box.
+    /// Paints each transition in place of the panel's own box, except on a small row
+    /// ([`compact_below`](Self::compact_below)).
     #[prop(func = "Fn(&craft_ui::primitives::ContentPainterCx<'_>, &super::transition::TransitionPlace, &TransitionInfo)")]
     transition_content: Option<TransitionContent<'a>>,
     /// What a plain wheel over the time area scrolls.

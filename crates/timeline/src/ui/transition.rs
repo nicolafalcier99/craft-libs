@@ -179,7 +179,8 @@ type TransitionContentFn<'a> = Rc<dyn Fn(&ContentPainterCx<'_>, &TransitionPlace
 
 /// Paints a transition in place of the lane's own box: called with the painter, the [`TransitionPlace`] and the
 /// transition, where a drag shows it. All of it is the painter's: the fill, the outline of a selected one
-/// ([`TransitionInfo::selected`]) and of a copy's ghost ([`TransitionInfo::copy`]), and the name.
+/// ([`TransitionInfo::selected`]) and of a copy's ghost ([`TransitionInfo::copy`]), and the name. A clip lane does not
+/// call it on a small row ([`ClipLane::compact_below`](super::ClipLane::compact_below)), whose transitions are bars.
 #[derive(Clone)]
 pub struct TransitionContent<'a>(TransitionContentFn<'a>);
 
@@ -362,7 +363,6 @@ impl<'a> TransitionSpans<'a> {
         self
     }
 
-    /// What paints each transition; `None` draws the lane's own box.
     /// The spans of a small row ([`ClipLane::compact_below`](super::ClipLane::compact_below)): each is painted as a
     /// bar along the bottom of its `row`, which is then the strip that takes its presses.
     pub(super) fn small(mut self, small: bool) -> Self {
@@ -380,7 +380,7 @@ impl<'a> TransitionSpans<'a> {
             return;
         }
         let picked = info.selected || info.copy;
-        let hovered = [TRANSITION, TRANSITION_IN, TRANSITION_OUT]
+        let hovered = [TRANSITION, TRANSITION_IN, TRANSITION_OUT, TRANSITION_CUT]
             .into_iter()
             .any(|key| cx.part_if_declared(self.part(key, info.id)).is_some_and(|result| result.hovered));
         let height = if picked || hovered { BAR_UP } else { BAR };
@@ -398,6 +398,8 @@ impl<'a> TransitionSpans<'a> {
         }
     }
 
+    /// What paints each transition; `None` draws the lane's own box. A small row
+    /// ([`ClipLane::compact_below`](super::ClipLane::compact_below)) draws its bar and does not ask it.
     pub fn content(mut self, content: Option<TransitionContent<'a>>) -> Self {
         self.content = content;
         self

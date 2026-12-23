@@ -913,9 +913,11 @@ pub struct ClipLane<'a> {
     in_out: Option<TimeRange>,
     clip_line: Option<&'a dyn Fn(ClipId) -> Option<ValueLineInfo<'a>>>,
     /// A row lower than this many points is small: each clip shows its fill and its name, centred in the clip's
-    /// height, and a line between neighbours that stands out on one fill. Value lines, their keys and the hidden-key
-    /// boxes are neither painted nor worked there. Caption rows keep their look. `0.0`, the default, makes no row
-    /// small.
+    /// height, and a line between neighbours that stands out on one fill (a clip 8 points wide or narrower keeps the
+    /// hairline). Value lines, their keys and the hidden-key boxes are neither painted nor worked there. A transition
+    /// is a bar along the bottom of the clips that takes presses in the row's lowest 10 points, and
+    /// [`transition_content`](Self::transition_content) is not asked there. Caption rows keep their look. `0.0`, the
+    /// default, makes no row small.
     #[prop(quantity = "points")]
     compact_below: f32,
     /// How many keys the trim of each clip without a line hides before its start and past its end: the clip marks its
@@ -926,7 +928,8 @@ pub struct ClipLane<'a> {
     /// The transitions over the lane's cuts, run by [`TransitionSpans`] with the lane's snap targets.
     #[prop]
     transitions: &'a [TransitionInfo],
-    /// Paints a transition in place of the lane's own box.
+    /// Paints a transition in place of the lane's own box, except on a small row
+    /// ([`compact_below`](Self::compact_below)).
     #[prop]
     transition_content: Option<TransitionContent<'a>>,
     /// The clips whose start is a through edit: each is marked at its start, and with a panel key is a node keyed
@@ -2242,22 +2245,22 @@ impl Lane<'_> {
     }
 
     /// The line down a clip's start, where that is in view. A small row has no picture or wave to tell neighbours of
-    /// one fill apart by, so its line is a dark one with a faint light one beside it.
+    /// one fill apart by, so its line is a dark one with a faint light one beside it, both inside the clip. A clip too
+    /// narrow for them keeps the hairline, which leaves its fill to be seen.
     fn paint_start_line(&self, draw: &Draw<'_>, clip: &ClipInfo<'_>, body: Rect, look: &ClipLook) {
         let starts = self.axis.x_of(clip.range.start, self.lane.left());
         if starts < self.lane.left() {
             return;
         }
-        if !self.compact {
+        let wide = self.whole(clip).width() > 8.0;
+        if !self.compact || !wide {
             draw.stroke(&PaintShape::Path(vec![body.left_top(), body.left_bottom()]), StrokeWidth::Hairline, look.separator);
             return;
         }
         let strip = |from: f32, to: f32| PaintShape::Rect(Rect::from_x_y_ranges(from..=to, body.y_range()), CornerRadius::ZERO);
         let (black, white) = look.hidden;
-        draw.fill(&strip(starts - 1.0, starts + 1.0), black);
-        if self.whole(clip).width() > 8.0 {
-            draw.faded(Opacity::DISABLED, |draw| draw.fill(&strip(starts + 1.0, starts + 2.0), white));
-        }
+        draw.fill(&strip(starts, starts + 2.0), black);
+        draw.faded(Opacity::DISABLED, |draw| draw.fill(&strip(starts + 2.0, starts + 3.0), white));
     }
 
     /// What the lane gives a clip's content: the name band at the top and the picture below it on a body that
