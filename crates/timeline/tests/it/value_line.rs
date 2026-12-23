@@ -3,11 +3,12 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use craft_behavior::{CancelReason, EditEvent, Mixed, SelectionChange};
+use craft_behavior::{CancelReason, Cursor, CursorBadge, CursorIcon, EditEvent, Mixed, PaintedCursor, SelectionChange};
 use craft_timeline::ui::{ContextTarget, LineKey, LineOwner, Timeline, TimelineEdit, TimelineTool, ValueLineEdit};
 use craft_timeline::{
     ClipId, ClipInfo, FrameRate, Tick, TimeFormat, TimeRange, TimeView, TimelineModel, TrackId, TrackInfo, TrackKind, ValueKey, ValueLineInfo,
 };
+use craft_ui::primitives::ToolIcon;
 use craft_ui::testing::{Fixture, pointer, trial};
 use egui::{Color32, Key, Modifiers, Pos2, Rect, Shape, pos2, vec2};
 
@@ -1399,4 +1400,56 @@ fn a_drag_of_a_selected_key_is_the_selections() {
         assert_eq!(selected(&model), vec![3.0, 5.0], "a drag of a selected key keeps the selection");
         assert_eq!(to > seconds(5.0), together, "past its neighbour only where the host moves both: {to:?}");
     }
+}
+
+/// The pointer the last pass settled on with the pointer resting on `at`.
+fn pointer_at(fixture: &mut Fixture, at: Pos2) -> Option<Cursor> {
+    fixture.frame(vec![pointer::moved(at)]);
+    fixture.frame(Vec::new());
+    craft_ui::runtime::cursor::current(fixture.ctx())
+}
+
+/// The pen's pointer as a monitor's Pen shows it: the nib's tip on the pointer.
+fn pen(badge: Option<CursorBadge>) -> Option<Cursor> {
+    Some(Cursor::Painted(PaintedCursor::tool(ToolIcon::Pen.icon(), vec2(0.0, 24.0), badge)))
+}
+
+/// Regression: the Pen showed a plain crosshair over the Timeline's lines and the arrow over its clips, unlike the
+/// Pen of a monitor. It shows the pen's nib, with a plus where a click adds a key.
+#[trial]
+fn the_pen_shows_its_nib_over_the_lines_and_lanes() {
+    let (mut fixture, model, seen) = panel();
+    let place = Place::of(&fixture);
+    let body = pos2(place.at(4.0).x, place.clip.bottom() - 2.0);
+    let lane = pos2(place.clip.right() + 40.0, place.line_y);
+    seen.borrow_mut().tool = TimelineTool::Pen;
+    fixture.settle();
+    assert_eq!(pointer_at(&mut fixture, place.at(4.0)), pen(Some(CursorBadge::Add)), "on the line a click adds a key");
+    assert_eq!(pointer_at(&mut fixture, place.at(3.0)), Some(Cursor::System(CursorIcon::Move)), "a key is moved");
+    assert_eq!(pointer_at(&mut fixture, body), pen(None), "over the clip a drag boxes keys");
+    assert_eq!(pointer_at(&mut fixture, lane), pen(None), "and over the lane");
+    fixture.drag_hold_at(lane, vec2(-60.0, 8.0));
+    assert_eq!(craft_ui::runtime::cursor::current(fixture.ctx()), pen(None), "the box keeps the pen");
+    fixture.release_at(lane + vec2(-60.0, 8.0));
+    model.borrow_mut().on_track = true;
+    fixture.settle();
+    assert_eq!(pointer_at(&mut fixture, body), pen(Some(CursorBadge::Add)), "a click anywhere in a track line's band adds a key");
+}
+
+/// The Selection tool drags the level up and down; with Option held a click adds a key, and the pointer says so as the
+/// Pen's does. A locked track takes no pen.
+#[trial]
+fn option_shows_the_adding_pen_and_a_locked_track_none() {
+    let (mut fixture, model, seen) = panel();
+    let place = Place::of(&fixture);
+    let on_line = place.at(4.0);
+    assert_eq!(pointer_at(&mut fixture, on_line), Some(Cursor::System(CursorIcon::ResizeVertical)));
+    fixture.frame(vec![egui::Event::ModifiersChanged(Modifiers::ALT)]);
+    fixture.settle();
+    assert_eq!(pointer_at(&mut fixture, on_line), pen(Some(CursorBadge::Add)));
+    fixture.frame(vec![egui::Event::ModifiersChanged(Modifiers::NONE)]);
+    seen.borrow_mut().tool = TimelineTool::Pen;
+    model.borrow_mut().locked = true;
+    fixture.settle();
+    assert!(!matches!(pointer_at(&mut fixture, on_line), Some(Cursor::Painted(_))), "a locked track takes no key");
 }

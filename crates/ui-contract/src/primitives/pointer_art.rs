@@ -1008,7 +1008,24 @@ pub(crate) fn badge(pen: &Pen, center: Vec2, badge: CursorBadge) {
         }
         _ => Vec::new(),
     };
-    pen.marks(&marks);
+    // A black mark on a white halo (the monochrome tool pointers) takes two hairlines: at one, the halo on both sides
+    // outweighs it and a plus or a minus reads as two thin lines on a dark ground. Those two are one silhouette each,
+    // so the halo also closes round their ends.
+    // design: allow[raw-colour/const](tells the monochrome look's black mark from a coloured one)
+    let black = pen.fill == Color32::BLACK;
+    let width = if black { pen.thin * 2.0 } else { pen.thin };
+    if black && matches!(badge, CursorBadge::Add | CursorBadge::Subtract) {
+        let bars: Vec<Part> = marks
+            .iter()
+            .filter_map(|line| match line {
+                Line::Segment(a, b) => Some(Part::Bar(*a, *b, width)),
+                _ => None,
+            })
+            .collect();
+        pen.solid(&bars, &[]);
+        return;
+    }
+    pen.lines(width, pen.fill, &marks);
 }
 
 /// A badge beside a system pointer arrow.

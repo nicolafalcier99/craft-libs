@@ -924,6 +924,13 @@ fn carry_marquee(cx: &mut BodyCx<'_>, capture: &mut Option<MarqueeReport>, repor
     }
 }
 
+/// The Pen keeps its pointer while its box of keys runs, over whatever it crosses.
+fn keep_pen_pointer(cx: &mut BodyCx<'_>, report: Option<&MarqueeReport>) {
+    if report.is_some_and(|report| report.keys.is_some() && !report.ended) {
+        cx.cursor(super::clips::pen_pointer(None), CursorPriority::Drag);
+    }
+}
+
 /// Scrolls the time area towards a held drag that is near one of its edges or past it: time at the sides, the tracks of
 /// the pane nearest the pointer above and below. `left` is where the lanes begin; without `sideways` time stays still.
 fn scroll_at_edges(ui: &Ui, pane_rects: &[(Side, Rect)], left: f32, sideways: bool, reports: &mut Reports) {
@@ -1850,6 +1857,7 @@ impl<M: TimelineModel> Timeline<'_, M> {
                     *before = model.selected_line_keys();
                 }
                 carry_marquee(cx, &mut held.marquee_capture, &mut reports.marquee, &mut edits);
+                keep_pen_pointer(cx, reports.marquee.as_ref());
                 let mut marquee_rect = None;
                 match (&reports.marquee, &axis, lane_left) {
                     (Some(report), Some(axis), Some(lane_left)) => {

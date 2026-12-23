@@ -4,6 +4,12 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
+### craft-timeline, craft-ui-contract: the Pen's own pointer over the Timeline
+
+- With the Pen tool the lanes show the pen's nib, as a monitor's Pen does, with a plus where a click adds a key (also
+  for the Selection tool with Option held over a value line), in place of a crosshair and the arrow.
+- With `DrawingCursorLook::Monochrome` the badge of a black tool pointer is drawn two hairlines wide.
+
 ### craft-timeline: selecting and moving several keys of the clips' value lines
 
 - `TimelineEdit::SelectLineKeys`: a click on a key of a clip's or a track's value line selects it, a click with Shift or
