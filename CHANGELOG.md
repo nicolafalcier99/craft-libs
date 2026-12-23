@@ -4,6 +4,12 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
+### craft-timeline: a track header's padlocks show their state
+
+- Under `TimelineLook::Video` a sync lock that is off is a struck-out padlock, no longer the same glyph in a fainter
+  grey, and one that is on takes the text's ink. A closed track lock is a solid padlock.
+- craft-ui-contract: the icon `track_sync_lock_off`.
+
 ### craft-timeline: selecting and moving several keys of the clips' value lines
 
 - `TimelineEdit::SelectLineKeys`: a click on a key of a clip's or a track's value line selects it, a click with Shift or

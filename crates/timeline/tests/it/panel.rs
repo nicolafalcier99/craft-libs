@@ -86,7 +86,8 @@ struct Sequence {
     /// The track that receives a source track.
     source_patch: Option<TrackId>,
     /// Every track has a sync lock switch, switched on.
-    sync_locks: bool,
+    /// Every track's sync lock; `None` shows no switch.
+    sync_locks: Option<bool>,
     /// The host buttons in each track's header.
     actions: Vec<(TrackId, &'static [TrackAction<'static>])>,
     /// The saved vertical scroll of the video and the audio pane; the panes are bound to it with `Some`.
@@ -195,7 +196,7 @@ impl TimelineModel for Sequence {
                 label: None,
                 locked: Some(self.locked.contains(id)),
                 targeted: Some(true),
-                sync_lock: self.sync_locks.then_some(true),
+                sync_lock: self.sync_locks,
                 enabled: Some(true),
                 muted: (*kind == TrackKind::Audio).then_some(false),
                 solo: (*kind == TrackKind::Audio).then_some(false),
@@ -355,7 +356,7 @@ fn panel_with(tracks: Vec<(TrackId, TrackKind, String)>, master: Option<f32>) ->
         heights: Vec::new(),
         sizes_tracks: false,
         source_patch: None,
-        sync_locks: false,
+        sync_locks: None,
         actions: Vec::new(),
         scroll: None,
         refused: Vec::new(),
@@ -1074,7 +1075,7 @@ fn a_click_on_a_switch_of_a_two_line_row_toggles_it() {
     panel.set(|sequence| {
         sequence.height = Some(60.0);
         sequence.detail = Some("Video 1");
-        sequence.sync_locks = true;
+        sequence.sync_locks = Some(true);
     });
     panel.fixture.settle();
     let (v1, a1) = (panel.row("V1"), panel.row("A1"));
@@ -1095,6 +1096,42 @@ fn a_click_on_a_switch_of_a_two_line_row_toggles_it() {
             panel.fixture.click_at(at);
             assert_eq!(panel.switches(), 1, "a click on {switch} at {at:?} toggles it");
         }
+    }
+}
+
+/// The two padlocks and the eye of a video editor's header tell on from off by their drawing, not by a shade alone:
+/// what each cell draws differs between the states with every colour left out.
+#[trial]
+fn a_video_header_draws_another_glyph_for_a_switch_that_is_off() {
+    let mut panel = panel();
+    panel.fixture.root_value(craft_timeline::ui::TimelineLook::Video);
+    let mut drawn = |on: bool| {
+        panel.set(|sequence| {
+            sequence.sync_locks = Some(on);
+            sequence.locked = if on { vec![V1] } else { Vec::new() };
+        });
+        panel.fixture.settle();
+        let shapes = panel.fixture.frame_shapes();
+        let v1 = panel.row("V1");
+        ["Toggle Track Lock", "Toggle Sync Lock"].map(|switch| {
+            let cell = panel.in_row(switch, v1);
+            let glyphs: Vec<_> = shapes.iter().filter(|s| cell.rect.contains(s.visual_bounding_rect().center())).filter_map(glyph).collect();
+            assert!(!glyphs.is_empty(), "{switch} draws its glyph");
+            glyphs
+        })
+    };
+    let (on, off) = (drawn(true), drawn(false));
+    assert_ne!(on[0], off[0], "the track lock");
+    assert_ne!(on[1], off[1], "the sync lock");
+}
+
+/// The picture a shape paints from a texture, without its colour: the texture and the corners in it.
+fn glyph(shape: &egui::Shape) -> Option<(egui::TextureId, Vec<[u32; 2]>)> {
+    let corner = |at: Pos2| [at.x.to_bits(), at.y.to_bits()];
+    match shape {
+        egui::Shape::Mesh(mesh) => Some((mesh.texture_id, mesh.vertices.iter().map(|v| corner(v.uv)).collect())),
+        egui::Shape::Rect(rect) => rect.brush.as_ref().map(|b| (b.fill_texture_id, vec![corner(b.uv.min), corner(b.uv.max)])),
+        _ => None,
     }
 }
 
