@@ -4,6 +4,18 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
+### craft-theme: a drop line and a playhead token; a clearer Charcoal
+
+- New colour tokens `line.drop` (`accent.solid` unless pinned) and `line.playhead` (`line.focus` unless pinned). The
+  drop mark, the Timeline's further drop bands, the tile grid's insert line and the gradient bar's drop line read
+  `line.drop`; the Timeline's playhead and its head, the overview, waveform and property graph time lines read
+  `line.playhead`. The accent bar of the selected Home row stays in `accent.solid`. A print preview's image outline
+  borrows the drop mark and follows `line.drop`.
+- Charcoal dark: a paler blue focus line (`line.focus`), a brighter blue drop line and a lighter red
+  `status.bad.fg`, which were hard to see on its greys. The playhead and the quiet view outline
+  (`line.focus_weak`) keep their colours. `status.bad.fg` also draws invalid field edges and other red marks, which
+  are lighter too. Every other theme draws as before.
+
 ### craft-timeline: a track header's padlocks show their state
 
 - Under `TimelineLook::Video` a sync lock that is off is a struck-out padlock, no longer the same glyph in a fainter

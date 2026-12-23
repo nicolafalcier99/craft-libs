@@ -201,6 +201,50 @@ fn charcoals_pressed_accent_stands_out_from_the_resting_one() {
     }
 }
 
+/// Charcoal's dark panels are too dark for the accent fill as a line and for the plain status red on a pressed or
+/// selected row, and its focus ring is stroked just inside a control, on the accent fill of a primary button or an
+/// on toggle. The focus line, the drop line and error text read on all of them, in every app's palette.
+#[test]
+fn charcoals_focus_drop_and_error_colours_read_wherever_they_are_drawn() {
+    let def = crate::builtins().iter().find(|d| d.id.as_str() == "craft.charcoal").expect("Charcoal is built in");
+    let grounds = [
+        T::SurfaceBackground,
+        T::SurfacePanel,
+        T::SurfaceRaised,
+        T::SurfaceSunken,
+        T::StateStripe,
+        T::StateHover,
+        T::StatePressed,
+        T::StateSelected,
+        T::StateSelectedHover,
+        T::AccentSoft,
+    ];
+    for app in std::iter::once(None).chain(def.apps.keys().map(Some)) {
+        for a in appearances().into_iter().filter(|a| a.mode == Mode::Dark) {
+            let r = resolve(def, a, app);
+            let t = &r.tokens;
+            let check = |fg: T, bg: T, minimum: f64| {
+                let ratio = contrast_ratio(t.color(fg), presented(t, bg));
+                let app = app.map(|a| a.as_str());
+                assert!(ratio >= minimum, "{app:?} {a:?}: {} on {} is {ratio:.2}, needs {minimum}", fg.path(), bg.path());
+            };
+            // High contrast asks more of the drop line; its pressed and selected fills are far lighter, so error
+            // text keeps the text minimum there.
+            let line = if a.contrast == Contrast::High { 4.5 } else { 3.0 };
+            for bg in grounds {
+                check(T::LineFocus, bg, 3.0);
+                check(T::LineDrop, bg, line);
+                check(T::StatusBadFg, bg, 4.5);
+            }
+            check(T::StatusBadFg, T::StatusBadBg, 4.5);
+            if a.contrast == Contrast::Standard {
+                check(T::LineFocus, T::AccentSolid, 3.0);
+                check(T::LineFocus, T::AccentHover, 3.0);
+            }
+        }
+    }
+}
+
 #[test]
 fn builtin_app_sections_meet_every_minimum() {
     use crate::values::ControlDerivation;

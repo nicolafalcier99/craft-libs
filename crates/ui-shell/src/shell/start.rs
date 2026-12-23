@@ -1216,8 +1216,9 @@ fn home_link_items(ui: &mut Ui, cx: &mut BodyCx<'_>, links: &[StartLink]) {
 fn home_selected_bar(ui: &mut Ui, row: Rect) {
     let env = Env::of(ui);
     let style = StyleCx::of_env(ui.ctx(), &env);
-    // The accent mark's look: `accent.solid`, `stroke.thick` wide.
-    let look = style.rule(RuleKind::DropMark);
+    // The drop mark's width in the accent: a selection is not a drop place, so it does not take `line.drop`.
+    let mut look = style.rule(RuleKind::DropMark);
+    look.color = style.color(style.tokens.color.accent.solid).egui();
     let scale = ui.ctx().pixels_per_point();
     let bar = Rect::from_center_size(row.center(), vec2(row.width(), env.tokens.size.icon.md.min(row.height())));
     let side = if env.direction.is_rtl() { RectSide::Right } else { RectSide::Left };

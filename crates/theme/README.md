@@ -50,8 +50,8 @@ A theme sets **seeds** and may **pin** any colour token (`"surface.panel": "#F0F
 ## Contrast
 
 Text, state indicators, canvas overlays and data graphics have rules: text on surfaces, state fills
-and solid fills (4.5, high contrast 7); focus rings, accent marks and a list's drop marker on its
-halo (3, high contrast 4.5); overlay strokes on their halo and the marquee on its dashes (3, high
+and solid fills (4.5, high contrast 7); focus rings and accent marks, which a list's drop marker on its
+halo follows unless a theme pins `line.drop` (3, high contrast 4.5); overlay strokes on their halo and the marquee on its dashes (3, high
 contrast 4.5); and the channel colours a curve editor draws (`data.red`, `data.green`, `data.blue`,
 `data.cyan`, `data.magenta`, `data.yellow`) on `surface.sunken` (3, high contrast 4.5). Hover, pressed, dividers, edges, knob faces and row selection fills have none, and
 neither have guide and smart-guide colours, which are the user's choice, nor `overlay.line`, the

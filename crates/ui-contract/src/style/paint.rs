@@ -81,7 +81,7 @@ pub(crate) fn rule_look(tokens: &UiTokens, kind: RuleKind) -> RuleLook {
         RuleKind::Edge => RuleLook { color: color(c.line.border), width: thin },
         // A grid over the document stays finer than the chrome around it.
         RuleKind::Grid => RuleLook { color: color(c.overlay.grid), width: RuleWidth::Hairline },
-        RuleKind::DropMark => RuleLook { color: color(c.accent.solid), width: RuleWidth::Points(tokens.stroke.thick) },
+        RuleKind::DropMark => RuleLook { color: color(c.line.drop), width: RuleWidth::Points(tokens.stroke.thick) },
     }
 }
 

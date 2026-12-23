@@ -145,6 +145,12 @@ pub struct LineColors {
     /// that asks for it (the Layers panel's filter-type select): `line.focus` unless an app pins the colour its
     /// reference look measures. Keyboard focus keeps `line.focus`.
     pub focus_pick: Rgba,
+    /// The line and outline that show where something dragged will land: `accent.solid` unless a theme pins it, for a
+    /// panel on which the accent fill is too dark to see as a line.
+    pub drop: Rgba,
+    /// A timeline's playhead, its head and a graph's time line, in the looks that draw them in the focus colour:
+    /// `line.focus` unless a theme pins it, so a theme can change the focus outline alone.
+    pub playhead: Rgba,
 }
 
 /// The accent family.
@@ -397,6 +403,8 @@ impl ColorTokens {
                 focus: c,
                 focus_weak: c,
                 focus_pick: c,
+                drop: c,
+                playhead: c,
             },
             accent: AccentColors {
                 solid: c,
@@ -584,6 +592,10 @@ color_tokens! {
     LineFocusWeak = "line.focus_weak" => line.focus_weak;
     /// `line.focus_pick`
     LineFocusPick = "line.focus_pick" => line.focus_pick;
+    /// `line.drop`
+    LineDrop = "line.drop" => line.drop;
+    /// `line.playhead`
+    LinePlayhead = "line.playhead" => line.playhead;
     /// `accent.solid`
     AccentSolid = "accent.solid" => accent.solid;
     /// `accent.hover`

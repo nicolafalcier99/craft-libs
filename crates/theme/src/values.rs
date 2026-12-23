@@ -296,6 +296,9 @@ pub(super) fn source(token: ColorToken, mode: Mode) -> ColorSource {
         T::LineFocusWeak => Faded(T::LineFocus, 0x80),
         // The focus line itself unless an app pins its reference look's colour; held to no minimum, as that look is.
         T::LineFocusPick => Same(T::LineFocus),
+        // The accent mark itself unless a theme pins it, so it follows the accent and the contrast pass.
+        T::LineDrop => Same(T::AccentSolid),
+        T::LinePlayhead => Same(T::LineFocus),
         T::AccentSolid => Accent(9),
         T::AccentHover => Accent(SOLID_HOVER),
         T::AccentPressed => AccentMix { from: pressed_from, to: pressed_to, t: pressed_t },

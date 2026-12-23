@@ -257,7 +257,7 @@ pub enum TimelineLook {
     /// pane's rows from its top, and the Timeline panel's timecode in a field with the flag and gear toolbar glyphs.
     #[default]
     Standard,
-    /// A video editor's (FilmCraft's): the playhead in `line.focus` with a pentagon head standing on the ruler's tick
+    /// A video editor's (FilmCraft's): the playhead in `line.playhead` with a pentagon head standing on the ruler's tick
     /// row, a grey work-area bar with brighter ends, ruler labels eight label heights apart that shade In and Out
     /// under their line, a ruler drag that snaps within a hit target, a fit that leaves 6% past the end, a docked zoom
     /// bar in its own row under the panes, a marching-ants marquee, a snap line ended by a triangle at each edge of the
@@ -962,7 +962,7 @@ impl Component for TimelineView<'_> {
         let video = cx.env::<TimelineLook>() == TimelineLook::Video;
         // A video editor's zoom bar is docked in its own row; the standard one floats over the time area's bottom.
         let bar = if video { cx.scroll_bar_of(ScrollBarKind::Docked) } else { cx.scroll_bar() };
-        let playhead = if video { cx.tokens.color.line.focus } else { cx.tokens.color.accent.solid };
+        let playhead = if video { cx.tokens.color.line.playhead } else { cx.tokens.color.accent.solid };
         let fit_gutter = if video { bar.thickness } else { 0.0 };
         TimelineViewStyle {
             metrics: Metrics::new(),
@@ -978,7 +978,7 @@ impl Component for TimelineView<'_> {
             ghost: cx.tokens.size.drop.ghost,
             well: cx.color(cx.tokens.color.surface.lane),
             drop_fill: cx.color(cx.tokens.color.accent.soft),
-            drop_edge: cx.color(cx.tokens.color.accent.solid),
+            drop_edge: cx.color(cx.tokens.color.line.drop),
             end_room: end_room(cx.tokens),
             fit_margin: if video { VIDEO_FIT_MARGIN_SHARE } else { FIT_MARGIN_SHARE },
             fit_gutter,

@@ -816,7 +816,7 @@ impl Component for TimelineRuler<'_> {
             bar: cx.color(if video { c.text.faint } else { c.text.muted }),
             cap: cx.color(if video { c.text.normal } else { c.accent.solid }),
             bracket: cx.color(c.text.muted),
-            head: cx.color(if video { c.line.focus } else { c.accent.solid }),
+            head: cx.color(if video { c.line.playhead } else { c.accent.solid }),
             rendered: cx.color(c.data.green),
             real_time: cx.color(c.data.yellow),
             needs_render: cx.color(c.data.red),
