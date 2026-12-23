@@ -578,6 +578,16 @@ impl Component for CommandRow<'_> {
     }
 }
 
+/// The key of a shortcut cell's chip at place `n`: the first has the cell's own (none while the cell records), the later
+/// ones are `<dialog key>.cell.<command key>.<place>`.
+fn later_chip_key(cell: Option<&str>, records: bool, n: usize) -> Option<String> {
+    let cell = cell?;
+    match n {
+        0 => (!records).then(|| cell.to_owned()),
+        n => Some(craft_ui::runtime::access::part_key(cell, &n.to_string()).to_string()),
+    }
+}
+
 impl CommandRow<'_> {
     /// The command's name after its dimmed menu path, with the clash mark before and the note of a shared tool key
     /// after.
@@ -621,6 +631,12 @@ impl CommandRow<'_> {
             let tip = self.env.words.now_used_by_label.fill(&[("label", holder)]);
             ui.child("note", self.cell(SHORTCUT), Text::new(craft_ui::runtime::env::Label::Empty).tooltip(tip));
         }
+    }
+
+    /// The add and restore buttons are parts of the row: `<dialog key>.row.<command key>.add`.
+    fn row_keyed<'b>(&self, button: IconButton<'b>, line: &Row, part: &str) -> IconButton<'b> {
+        let Some(rows) = self.env.rows_key.as_deref() else { return button };
+        button.automation_key(craft_ui::runtime::access::part_key(&craft_ui::runtime::access::part_key(rows, &line.key), part))
     }
 
     /// The chips of the row's shortcut cell, or of its hold cell with `hold`: the recording cell in place of the chip
@@ -670,7 +686,7 @@ impl CommandRow<'_> {
         // records, else its first chip (None when it has none), whose press records over it. The hold cell has no key.
         let cell_key = (!hold).then(|| self.env.cells_key.as_deref().map(|cells| craft_ui::runtime::access::part_key(cells, &line.key))).flatten();
         let records = cells.iter().any(|(_, recording_here)| *recording_here);
-        let chip_key = |n: usize| cell_key.clone().filter(|_| !records && n == 0);
+        let chip_key = |n: usize| later_chip_key(cell_key.as_deref(), records, n);
         for (n, (chip, recording_here)) in cells.iter().enumerate() {
             let shown = match (&recording, recording_here) {
                 (Some((_, shown)), true) => shown.clone(),
@@ -748,6 +764,7 @@ impl CommandRow<'_> {
                 .id_salt((add_salt, line.key.as_str()))
                 .label(name.clone())
                 .tooltip(name);
+            let add = self.row_keyed(add, line, add_salt);
             if clicked(&ui.child((add_salt, line.key.as_str()), rect, add)) {
                 act = Some(record(None));
             }
@@ -761,6 +778,7 @@ impl CommandRow<'_> {
                 .label(name.clone())
                 .tooltip(name)
                 .enabled(line.changed);
+            let reset = self.row_keyed(reset, line, "restore");
             if clicked(&ui.child(("reset", line.key.as_str()), rect, reset)) {
                 act = Some(RowAct::Reset);
             }

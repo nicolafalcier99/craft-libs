@@ -138,12 +138,22 @@ pub struct ThumbnailSlider<'a> {
     zoom: TileZoom,
     ends: Ends,
     placed: Option<Placed>,
+    /// Names the track for automation and explanations: the track, which the pointer rests on, is a control of its
+    /// own inside the group that [`Props::automation_key`] names.
+    track_key: Option<std::sync::Arc<str>>,
 }
 
 impl<'a> ThumbnailSlider<'a> {
+    /// Names the track for automation and explanations.
+    #[must_use]
+    pub fn track_key(mut self, key: impl Into<std::sync::Arc<str>>) -> Self {
+        self.track_key = Some(key.into());
+        self
+    }
+
     /// A slider of the tile size `value` stepping by `zoom`, named `label`.
     pub fn new(label: impl Into<Label>, value: Bind<'a, f64>, zoom: TileZoom) -> Self {
-        ThumbnailSlider { common: Common::new(), value, zoom, ends: Ends::Buttons, placed: None }.label(label)
+        ThumbnailSlider { common: Common::new(), value, zoom, ends: Ends::Buttons, placed: None, track_key: None }.label(label)
     }
 
     /// The slider's track alone, with no step buttons at its ends: a media bin's footer, whose tile size also steps
@@ -251,7 +261,11 @@ impl Component for ThumbnailSlider<'_> {
             ui.face(OUT, smaller);
         }
         let shown = value.map_or(Mixed::Mixed, Mixed::Same);
-        let track = ui.child("slider", placed.track, self.track(shown, cx.label()));
+        let mut track = self.track(shown, cx.label());
+        if let Some(key) = &self.track_key {
+            track = track.automation_key(key.clone());
+        }
+        let track = ui.child("slider", placed.track, track);
         if placed.buttons.is_some() {
             let larger = IconButton::new(IconId::new(LARGER_ICON)).label(words.larger.clone()).enabled(value.is_none_or(|v| v < *range.end()));
             ui.face(IN, larger);

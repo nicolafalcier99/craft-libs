@@ -77,7 +77,11 @@ fn contents(ui: &mut Ui, cx: &mut BodyCx<'_>, env: &mut Env<'_>, state: &mut Dia
     let mut export_pick = None;
     Row::new().enabled(idle).show(ui, |ui, _| {
         Text::new(set_label.clone()).show(ui);
-        Select::new(set_label.clone(), Bind::bound(&mut picked), &entries).show(ui);
+        let select = Select::new(set_label.clone(), Bind::bound(&mut picked), &entries);
+        match env.part_key("set") {
+            Some(key) => select.automation_key(key).show(ui),
+            None => select.show(ui),
+        };
         if modified {
             Text::new(words.modified.as_str().to_owned()).show(ui);
         }
@@ -135,11 +139,15 @@ fn publish(cx: &mut BodyCx<'_>, env: &Env<'_>, idle: bool, builtin: bool, modifi
 
 /// The strip's items. An app that writes other formats gets its own Export menu in place of the Export item.
 fn items(env: &Env<'_>, formats: bool) -> Vec<BarItem> {
-    // The file and delete items are keyed under the dialog by what they do (`<key>.import`), as the apps name them.
+    // The items are keyed under the dialog by what they do (`<key>.import`), as the apps name them.
     let item = |command: SetCommand| {
         let item = BarItem::new(command).display(ItemDisplay::Button);
         let part = match command {
+            SetCommand::New => Some("new"),
+            SetCommand::Rename => Some("rename"),
             SetCommand::Delete => Some("delete"),
+            SetCommand::Save => Some("save"),
+            SetCommand::Revert => Some("revert"),
             SetCommand::Export => Some("export"),
             SetCommand::Import => Some("import"),
             _ => None,
