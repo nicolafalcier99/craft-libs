@@ -5,8 +5,10 @@
 //! shows after the usual delay; the same box then grows, the explanation on the lines under the name. A control with no
 //! tooltip shows the explanation alone. A box with rich content keeps its content and takes no explanation.
 //!
-//! With no explainer nothing changes. The lookup runs once when the pointer or the keyboard comes to a control and once
-//! when the control's enabled state or the explainer changes: an app whose texts change hands over a new explainer.
+//! With no explainer nothing changes. For the box, the lookup runs once when the pointer or the keyboard comes to a
+//! control and once when the control's enabled state or the explainer changes: an app whose texts change hands over a new
+//! explainer. While an accessibility client is connected, the control in focus is also looked up in each pass that
+//! reports its node, for its accessible description, so a lookup is quick and gives the same answer every time.
 
 use crate::runtime::egui::memory::Service;
 use egui::Context;
