@@ -1515,20 +1515,19 @@ fn hidden_keys_mark_the_clips_corners_without_taking_its_presses() {
     let at = name(&fixture, "alpha").expect("the clip's name");
     assert!(painted_marks(&mut fixture).0.is_empty(), "nothing is hidden, nothing is drawn");
 
-    model.borrow_mut().hidden = (1, 12);
+    model.borrow_mut().hidden = (2, 13);
     fixture.settle();
     assert_eq!(fixture.by_label("alpha").expect("the clip").rect, clip, "the clip's hit area is as it was");
     let boxes = painted_marks(&mut fixture).0;
     assert_eq!(boxes.len(), 2, "one box at each end: {boxes:?}");
     assert!(boxes.iter().all(|boxed| clip.expand(0.5).contains_rect(*boxed)), "inside the clip: {boxes:?} in {clip:?}");
     let texts = painted_marks(&mut fixture).1;
-    assert!(texts.iter().any(|text| text == "1") && texts.iter().any(|text| text == "+9"), "each box holds its count: {texts:?}");
+    assert!(texts.iter().any(|text| text == "2") && texts.iter().any(|text| text == "+9"), "each box holds its count: {texts:?}");
     let moved = name(&fixture, "alpha").expect("the clip's name");
     assert!((moved - at - boxes[0].width()).abs() < 1.0, "the name moves right by the left box: {at} to {moved}");
     let node = fixture.by_label("alpha").expect("the clip").node;
     let described = fixture.tree().description_of(node);
-    let described = described.expect("the clip says what it hides");
-    assert!(described.contains('1') && described.contains("12"), "{described:?}");
+    assert_eq!(described, Some("Keyframes hidden before the start: 2, Keyframes hidden after the end: 13"));
 
     // A press on the box still picks the clip.
     fixture.click_at(boxes[1].center());
