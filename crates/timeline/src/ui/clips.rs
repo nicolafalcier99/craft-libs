@@ -1056,7 +1056,7 @@ impl<'a> ClipLane<'a> {
 
     /// The transition spans, with the lane's snap targets.
     fn spans(&self) -> TransitionSpans<'a> {
-        TransitionSpans::new(self.transitions).snap(self.snap).content(self.transition_content.clone())
+        TransitionSpans::new(self.transitions).snap(self.snap).grid(self.grid).content(self.transition_content.clone())
     }
 
     /// The transition occupies the lower part of a clip row, leaving the name and edge-grab band above it.
