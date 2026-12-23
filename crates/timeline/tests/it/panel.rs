@@ -1509,8 +1509,13 @@ fn the_razors_line_shows_where_a_cut_of_every_track_lands() {
         let row = panel.shown_row(A1);
         // inside the track's row: the ruler's ticks above stand on frames too
         let in_row = |p: Pos2| p.y >= row.rect.top() - 1.0 && p.y <= row.rect.bottom() + 1.0;
+        // with the key, one line runs through the row and on across the other tracks
+        let through = |a: Pos2, b: Pos2| a.y.min(b.y) <= row.rect.top() + 1.0 && a.y.max(b.y) >= row.rect.bottom() - 1.0;
         let upright = |a: Pos2, b: Pos2| {
-            (a.x - b.x).abs() < 0.01 && (a.x - x).abs() <= 2.0 && (a.y - b.y).abs() >= row.rect.height() / 2.0 && in_row(a) && in_row(b)
+            (a.x - b.x).abs() < 0.01
+                && (a.x - x).abs() <= 2.0
+                && (a.y - b.y).abs() >= row.rect.height() / 2.0
+                && (if mods.shift { through(a, b) } else { in_row(a) && in_row(b) })
         };
         let shown = panel.fixture.frame_shapes().iter().any(|shape| match shape {
             egui::Shape::LineSegment { points: [a, b], .. } => upright(*a, *b),

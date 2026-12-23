@@ -4,6 +4,13 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
+### craft-timeline: the Razor's line and press through every track
+
+- With `GestureKeys`' every-track key held over the panel's lanes, the Razor shows one line across every pane and a
+  press anywhere there reports the new `TimelineEdit::CutAll`; over a locked track without the key it shows the
+  not-allowed cursor. Its pointer is the `razor` icon, painted, in place of the crosshair.
+- `craft-ui-contract`: the `razor` icon is a new drawing, a blade beside an upright cut line.
+
 ### craft-timeline: selecting and moving several keys of the clips' value lines
 
 - `TimelineEdit::SelectLineKeys`: a click on a key of a clip's or a track's value line selects it, a click with Shift or

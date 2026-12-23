@@ -264,6 +264,9 @@ pub struct TimelineViewStyle {
     playhead: StyleColor,
     /// The line at the time a drag snapped to.
     snap: StyleColor,
+    /// The Razor's line through every track, and the edge around it.
+    cut: StyleColor,
+    cut_edge: StyleColor,
     /// The width of the triangles that end the snap line at the panes' top and bottom.
     snap_end: f32,
     /// Between a placeholder's ghost box and its label.
@@ -330,6 +333,8 @@ pub struct Overlay {
     panes: Cell<Option<(Rect, f32)>>,
     /// The time a drag snapped to.
     snap: Cell<Option<Tick>>,
+    /// Where the Razor would cut every track.
+    cut: Cell<Option<Tick>>,
     /// The rectangle of a marquee under way.
     marquee: Cell<Option<Rect>>,
     /// The tip of the running gesture and where it stands.
@@ -365,6 +370,11 @@ impl Overlay {
     /// A drag snapped to `at`.
     pub fn snapped(&self, at: Option<Tick>) {
         self.snap.set(at);
+    }
+
+    /// The Razor would cut every track at `at`: one line over all the panes and the room between them.
+    pub(crate) fn cut(&self, at: Option<Tick>) {
+        self.cut.set(at);
     }
 
     /// A marquee under way covers `rect`.
@@ -892,6 +902,8 @@ impl Component for TimelineView<'_> {
             look: bar.zoom_ends(cx.tokens, cx.env::<craft_ui::style::ZoomEnds>()),
             playhead: cx.color(playhead),
             snap: cx.color(cx.tokens.color.overlay.line),
+            cut: cx.color(cx.tokens.color.text.on_strong),
+            cut_edge: cx.color(cx.tokens.color.surface.canvas),
             // as wide as the ruler's playhead head
             snap_end: cx.tokens.size.handle.sm,
             tag_pad: cx.tokens.space.gap.tight,
@@ -1081,6 +1093,9 @@ impl Component for TimelineView<'_> {
                 if x >= left && x <= panes.right() {
                     draw.stroke(&PaintShape::Path(vec![Pos2::new(x, panes.top()), Pos2::new(x, panes.bottom())]), StrokeWidth::Thin, color);
                 }
+            }
+            if let Some(x) = overlay.cut.get().map(|at| axis.x_of(at, left)).filter(|x| *x >= left && *x <= panes.right()) {
+                super::clips::cut_line(&draw, x, panes.top(), panes.bottom(), style.cut, style.cut_edge);
             }
             // A head the ruler could not show whole (the playhead at the start) stands whole over the headers.
             if let Some(head) = overlay.head.borrow().clone() {

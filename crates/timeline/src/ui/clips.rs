@@ -14,8 +14,8 @@ pub(crate) mod stories;
 
 use super::gestures::{BodyDrag, EndDrag, GestureKeys};
 use craft_behavior::{
-    Axis, CursorIcon, CursorPriority, EditEvent, GestureId, HitLevel, HitPriority, MarqueeMode, MarqueeSelect, Metrics, Mixed, PartKey, PartRef,
-    PointerButton, PressCancel, PressPhase, PressState, SelectionChange, Sense,
+    Axis, Cursor, CursorIcon, CursorPriority, EditEvent, GestureId, HitLevel, HitPriority, IconId, MarqueeMode, MarqueeSelect, Metrics, Mixed,
+    PaintedCursor, PartKey, PartRef, PointerButton, PressCancel, PressPhase, PressState, SelectionChange, Sense,
 };
 use craft_theme::Opacity;
 use craft_ui::contract::{
@@ -144,16 +144,32 @@ impl TimelineTool {
     }
 
     /// The cursor over a clip body; on a locked track the Selection tool shows it refuses.
-    fn body_cursor(self, locked: bool) -> Option<CursorIcon> {
-        match self {
-            TimelineTool::Selection if locked => Some(CursorIcon::NotAllowed),
-            TimelineTool::Razor => Some(CursorIcon::Crosshair),
-            TimelineTool::Slip | TimelineTool::Slide => Some(CursorIcon::ResizeHorizontal),
-            TimelineTool::Hand => Some(CursorIcon::Grab),
-            TimelineTool::Zoom => Some(CursorIcon::ZoomIn),
-            _ => None,
-        }
+    fn body_cursor(self, locked: bool) -> Option<Cursor> {
+        let icon = match self {
+            TimelineTool::Selection | TimelineTool::Razor if locked => CursorIcon::NotAllowed,
+            TimelineTool::Razor => return Some(razor_cursor()),
+            TimelineTool::Slip | TimelineTool::Slide => CursorIcon::ResizeHorizontal,
+            TimelineTool::Hand => CursorIcon::Grab,
+            TimelineTool::Zoom => CursorIcon::ZoomIn,
+            _ => return None,
+        };
+        Some(Cursor::System(icon))
     }
+}
+
+/// The Razor's pointer: its icon, the upright line at the icon's left on the pointer, where the cut lands, and the
+/// blade to its right.
+pub(super) fn razor_cursor() -> Cursor {
+    // the icon's own working point, for an icon set that names none
+    Cursor::Painted(PaintedCursor::tool(IconId::new("razor"), Vec2::new(2.6, 12.0), None))
+}
+
+/// The Razor's line at `x` from `top` to `bottom`: a `core` inside a wider `edge`, so it reads over a lane and over a
+/// clip of any color.
+pub(super) fn cut_line(draw: &Draw<'_>, x: f32, top: f32, bottom: f32, core: StyleColor, edge: StyleColor) {
+    let line = PaintShape::Path(vec![pos2(x, top), pos2(x, bottom)]);
+    draw.stroke(&line, StrokeWidth::Thick, edge);
+    draw.stroke(&line, StrokeWidth::Thin, core);
 }
 
 /// What a secondary click asked about, resolved transition, key, edge, body, then gap. The lane builds it, and the
@@ -1732,7 +1748,7 @@ impl<'a> ClipLane<'a> {
     /// The Razor's line across the track at the time a press on the clip under the pointer would cut (the frame its
     /// press snaps to), while no press runs.
     fn paint_cut_line<C: Component>(&self, draw: &Draw<'_>, geometry: &Lane<'_>, look: &ClipLook, cx: &Cx<'_, C>) {
-        if self.tool != TimelineTool::Razor {
+        if self.tool != TimelineTool::Razor || self.locked {
             return;
         }
         for clip in &self.clips {
@@ -1746,8 +1762,7 @@ impl<'a> ClipLane<'a> {
                 let all_tracks = geometry.keys.razor_cuts_all(result.press.mods);
                 let (at, _) = geometry.snapped(geometry.razor_snap(geometry.axis.tick_at(pos.x, left), all_tracks), &[]);
                 let x = geometry.axis.x_of(at, left);
-                let line = PaintShape::Path(vec![pos2(x, geometry.lane.top()), pos2(x, geometry.lane.bottom())]);
-                draw.stroke(&line, StrokeWidth::Hairline, look.cut);
+                cut_line(draw, x, geometry.lane.top(), geometry.lane.bottom(), look.cut, look.through_outline);
                 return;
             }
         }

@@ -8,7 +8,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use super::clips::{ClipContent, ClipFill, ClipLane, ClipLook, ContextTarget, LineOwner, MoveStart, TimelineTool, boxed_line_keys, context_menu};
+use super::clips::{
+    ClipContent, ClipFill, ClipLane, ClipLook, ContextTarget, LineOwner, MoveStart, TimelineTool, boxed_line_keys, context_menu, razor_cursor,
+};
 use super::drops::{DropBand, DropHover, DropPreview, TimelineDrop, register, show_bands};
 use super::markers::{MarkerEdit, MarkerSpan, MarkerStrip, RulerWithMarkers};
 use super::ruler::{RenderSpan, SplitMarks, TimelineRuler};
@@ -20,7 +22,7 @@ use super::transition::{TransitionContent, TransitionEdit, TransitionInfo};
 use super::value_line::{LineKey, ValueLineEdit};
 use super::view::{MARQUEE_CAPTURE, MOVE_CAPTURE, Overlay, TimeAxis, TimelineLook, TimelineView, TimelineWords, WheelScroll, time_axis};
 use super::{DragEvent, LabelPalette, TimecodeField, label_palette, marked_edges, marked_range};
-use crate::clips::{ClipEdit, EdgeZones, SnapTargets};
+use crate::clips::{ClipEdit, EdgeZones, SnapTargets, snap_time_except};
 use crate::clock::FollowMode;
 use crate::markers::{MarkerColor, MarkerId};
 use crate::model::{ActionId, ClipId, ClipInfo, EditPointInfo, MasterVolume, TimelineModel, TrackId, TrackInfo, TrackKind, TrackPane, ValueLineInfo};
@@ -29,13 +31,13 @@ use crate::timecode::TimeFormat;
 use craft_behavior::dock::SplitSize;
 use craft_behavior::{
     Axis, ColumnKey, ColumnWidth, CursorIcon, CursorPriority, EditEvent, EditEvents, GestureId, IconId, MarqueeMode, MarqueeSelect, Metrics, Mixed,
-    PartKey, PressPhase, PressState, Proposal, ScrollPos, SelectionChange, Sense,
+    PartKey, PointerButton, PressPhase, PressState, Proposal, ScrollPos, SelectionChange, Sense,
 };
 use craft_keymap::Mods;
 use craft_ui::buttons::{IconButton, ToggleButton};
 use craft_ui::contract::{
     BarZoom, Bind, BodyCx, BodyLayout, CollectionEvent, CollectionResponse, ColumnEvent, Common, Component, Container, ContainerProps, Cx,
-    EditResponse, Gap, NoValue, Outcome, Pad, PadEdges, PartsCx, Pattern, Props, Remember as _, Role, Show as _, ShowCollection as _,
+    EditResponse, Gap, NoValue, Outcome, Pad, PadEdges, PartsCx, Pattern, Pointer as _, Props, Remember as _, Role, Show as _, ShowCollection as _,
     ShowContainer as _, ShownRow, SizeLimits, Sizing, SweepApply, SweepStep, ToggleEdit,
 };
 use craft_ui::display::Text;
@@ -82,6 +84,15 @@ pub enum TimelineEdit {
     Clip(EditEvent<ClipEdit>),
     /// A playhead drag or click, as a new time.
     Playhead(EditEvent<Tick>),
+    /// The Razor was pressed with the key that cuts every track held ([`GestureKeys::razor_cuts_all`]) where there is
+    /// no clip of an unlocked track: over empty time, a locked track or between the panes (on a clip the press reports
+    /// [`ClipEdit::Cut`] with `all_tracks`). The app cuts every unlocked track at `at`, a frame, or nothing where no
+    /// track has anything there.
+    #[non_exhaustive]
+    CutAll {
+        /// Where the cut lands.
+        at: Tick,
+    },
     /// A drag of the work area's range, or the span a double click sets.
     WorkArea(DragEvent<TimeRange>),
     /// A marker was dragged: where it is, as the strip's gesture.
@@ -542,6 +553,126 @@ impl Component for DropLayer<'_> {
     }
 }
 
+/// The lanes under the Razor while the key that cuts every track is held.
+const CUT_ALL: PartKey = PartKey::new("cutAll");
+
+/// Where the Razor cuts every track for a pointer at `x`: the nearest frame, snapped to `targets` within `reach`, as a
+/// press on a clip with the key held cuts.
+fn cut_all_at(axis: &TimeAxis, left: f32, x: f32, targets: Option<&SnapTargets>, reach: f32) -> Tick {
+    let at = axis.format.rate.snap_nearest(axis.tick_at(x, left));
+    targets.map_or(at, |targets| snap_time_except(targets, at, &axis.view, reach, &[]).0)
+}
+
+/// Shown over the lanes while the Razor's every-track key is held: it takes the press before the clips, the locked
+/// tracks, the transitions and the empty room under it, so one press cuts every track wherever it lands.
+#[derive(Component)]
+#[component(unregistered)]
+struct CutLayer<'d> {
+    #[common]
+    common: Common,
+    axis: TimeAxis,
+    targets: Option<&'d SnapTargets>,
+    reach: f32,
+    keys: GestureKeys,
+    /// The clips of the unlocked rows in view: the part of the row each covers, and the clip.
+    bodies: Vec<(Rect, ClipId)>,
+    /// What a press reported.
+    cut: Option<(Tick, Option<ClipId>)>,
+}
+
+/// The layer has no look of its own: the view's overlay draws the line.
+#[derive(Clone, Debug, Default, PartialEq, ComponentStyle)]
+#[non_exhaustive]
+struct CutLayerStyle {
+    #[style(metrics)]
+    metrics: Metrics,
+}
+
+impl Component for CutLayer<'_> {
+    const ROLE: Role = Role::None;
+    const OVERLAYS: bool = false;
+    type Style = CutLayerStyle;
+    type Output = LayerOutput;
+
+    fn style(_: &StyleCx<'_>, _: CutLayerStyleKey) -> CutLayerStyle {
+        CutLayerStyle::default()
+    }
+
+    fn sense(&self) -> Sense {
+        Sense::empty()
+    }
+
+    fn parts(&mut self, rect: Rect, cx: &mut PartsCx<'_, Self>) {
+        cx.part(CUT_ALL, rect)
+            .sense(Sense::CLICK | Sense::DRAG)
+            .cursor(razor_cursor())
+            .pointer_only("Add Edit to All Tracks cuts every track at the playhead without the pointer");
+    }
+
+    fn update(&mut self, cx: &mut Cx<'_, Self>) {
+        let Some(press) = cx.part_if_declared(CUT_ALL).map(|result| result.press) else { return };
+        if let PressPhase::Down { start, .. } = press.phase
+            && start.button == PointerButton::Primary
+            && self.keys.razor_cuts_all(press.mods)
+        {
+            let at = cut_all_at(&self.axis, cx.rect.left(), start.origin.x, self.targets, self.reach);
+            let clip = self.bodies.iter().find(|(body, _)| body.contains(start.origin)).map(|(_, clip)| *clip);
+            self.cut = Some((at, clip));
+        }
+    }
+
+    fn finish(self, cx: Cx<'_, Self>) -> LayerOutput {
+        // on a clip, the edit a lane's own press reports
+        let edits = self.cut.map(|(at, clip)| match clip {
+            Some(clip) => {
+                let cut = ClipEdit::Cut { clip, at, all_tracks: true };
+                TimelineEdit::Clip(EditEvent::set(Mixed::Same(cut.clone()), cut, Arc::from(cx.resolved.label), None))
+            }
+            None => TimelineEdit::CutAll { at },
+        });
+        LayerOutput { response: cx.response.clone(), edits: edits.into_iter().collect() }
+    }
+}
+
+/// The Razor (`razor` holds its keys while it is the tool) with its every-track key held: one line across every track
+/// at the pointer, and a layer over the lanes whose press cuts them all. The key is read from this pass, so both follow
+/// it with the pointer still; `held` is what the last pass read.
+fn show_cut_layer(
+    ui: &mut Ui,
+    razor: Option<GestureKeys>,
+    held: &mut bool,
+    (panes, left, axis): (Option<Rect>, Option<f32>, Option<TimeAxis>),
+    (rows, tracks, clips): (&[TimelineRow], &[TrackInfo<'_>], &[Vec<ClipInfo<'_>>]),
+    (targets, overlay): (Option<&SnapTargets>, &Overlay),
+    edits: &mut Vec<TimelineEdit>,
+) {
+    let keys = razor.filter(|keys| keys.razor_cuts_all(pointer_state::mods(ui.ctx())));
+    // Another pass when the key goes down or up: what lies under the pointer is found from the last pass.
+    if std::mem::replace(held, keys.is_some()) != keys.is_some() {
+        ui.ctx().request_repaint();
+    }
+    let (Some(keys), Some(panes), Some(left), Some(axis)) = (keys, panes, left, axis) else { return };
+    let right = rows.iter().map(|row| row.rect.right()).fold(left, f32::max);
+    let area = Rect::from_min_max(Pos2::new(left, panes.top()), Pos2::new(right, panes.bottom()));
+    let reach = ClipLook::of(&StyleCx::of_env(ui.ctx(), &Env::of(ui))).snap_reach;
+    let bodies = rows
+        .iter()
+        .filter_map(|row| Some((row, tracks.iter().position(|track| track.id == row.track && track.locked != Some(true))?)))
+        .flat_map(|(row, index)| {
+            clips.get(index).into_iter().flatten().map(move |clip| {
+                let x = |t| axis.x_of(t, row.lane_left);
+                let body = Rect::from_min_max(Pos2::new(x(clip.range.start), row.rect.top()), Pos2::new(x(clip.range.end()), row.rect.bottom()));
+                (body.intersect(row.visible), clip.id)
+            })
+        })
+        .collect();
+    let layer = CutLayer { common: Common::new(), axis, targets, reach, keys, bodies, cut: None };
+    edits.extend(layer.show_at(ui, area).edits);
+    let pointer = pointer_state::frame(ui.ctx()).pos;
+    let under = pointer.filter(|at| area.contains(*at) && ui.ctx().layer_id_at(*at) == Some(ui.layer_id()));
+    overlay.cut(under.map(|at| cut_all_at(&axis, left, at.x, targets, reach)));
+}
+
 /// A pane's empty room above or below its rows.
 const HEADER_ROOM: PartKey = PartKey::new("headerRoom");
 
@@ -633,6 +764,8 @@ fn empty_room(pane: Rect, shown: &[ShownRow<TrackId>], left: f32, right: f32) ->
 /// What the panel keeps between passes, in its root container's slot.
 #[derive(Clone, Debug, Default)]
 struct Memory {
+    /// The Razor's every-track key was held last pass.
+    cuts_all: bool,
     /// The track whose label menu is open.
     label_menu: Option<TrackId>,
     /// Whether that menu shows.
@@ -1923,6 +2056,10 @@ impl<M: TimelineModel> Timeline<'_, M> {
                     let targets = shared.targets.unwrap_or(&no_targets);
                     show_bands(&gesture_bands, pointer, area, &shown_rows, &axis, targets, &overlay);
                 }
+                let razor = (tool == TimelineTool::Razor).then_some(gesture_keys);
+                let laid = (shown_rows.as_slice(), tracks.as_slice(), clips.as_slice());
+                let lanes = (panes_rect, lane_left, axis);
+                show_cut_layer(ui, razor, &mut memory.cuts_all, lanes, laid, (shared.targets, &overlay), &mut edits);
                 let dragging = held.marquee_capture.is_some() || (held.move_capture.is_some() && reports.drag.is_some());
                 if let Some(left) = lane_left.filter(|_| dragging) {
                     // a move that only changes the track keeps the clips' time, so it pans no time

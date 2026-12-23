@@ -215,6 +215,7 @@ phosphor = "fx-off"
 name = "razor"
 directional = false
 phosphor = "razor"
+tip = { phosphor = [2.6, 12.0] }
 
 # A selection tool's solid arrow; `mouse_pointer_2` is the outlined pointer.
 [[icon]]
