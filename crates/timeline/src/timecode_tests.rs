@@ -40,6 +40,12 @@ fn parses_premiere_input() {
     assert_eq!(other(TimeDisplay::Feet16, "6+10"), Ok(250));
     assert_eq!(other(TimeDisplay::Seconds, "10.5"), Ok(262));
     assert_eq!(parse_time("00:00:10:24000", &tc.display(TimeDisplay::AudioSamples), Tick::ZERO), Ok(Tick(TICKS_PER_SECOND * 21 / 2)));
+    let samples = |input: &str| parse_time(input, &tc.display(TimeDisplay::AudioSamples), Tick(TICKS_PER_SECOND));
+    assert_eq!(samples("480"), samples("00:00:00:00480"));
+    assert_eq!(samples("1:00"), samples("00:00:01:00000"));
+    assert_eq!(samples("1:2:3"), samples("00:01:02:00003"));
+    assert_eq!(samples("+480"), samples("00:00:01:00480"));
+    assert!(samples("1:2:3:4:5").is_err() && samples("1:").is_err());
     assert_eq!(SampleRate::default().hz(), 48_000);
 }
 
