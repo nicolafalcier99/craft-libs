@@ -2897,7 +2897,7 @@ tip = { phosphor = [8.5, 12.5] }
 name = "pointer_remix"
 directional = false
 phosphor = "pointer-remix"
-tip = { phosphor = [12.5, 12.5] }
+tip = { phosphor = [16.5, 12.5] }
 
 [[icon]]
 name = "pointer_track_select"

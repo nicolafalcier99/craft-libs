@@ -6,7 +6,7 @@ use craft_host::target::{Backend, Caps, Os, Runtime, ShellInfo};
 use craft_theme::{Appearance, ColorToken, Contrast, Mode, ModeChoice, Rgba, Size, TextSize, ThemeDef, format, resolve};
 use craft_ui::runtime::cursor;
 use craft_ui::runtime::env::{RootEnv, Scale};
-use craft_ui::testing::pointer::moved;
+use craft_ui::testing::pointer::{moved, press};
 use craft_ui::testing::{Frames, install_spec, trial};
 use egui::{CustomCursorImage, Pos2, Rect, Vec2, ViewportId};
 use std::sync::Arc;
@@ -657,15 +657,15 @@ fn a_drawn_pointers_working_point_is_on_the_hot_spot_in_whole_pixels() {
 /// library's own hand, move pointer and magnifier stay as they are elsewhere.
 #[trial]
 fn drawn_pointers_stand_in_only_where_the_app_asks() {
-    use craft_ui::primitives::ToolPointers;
+    use craft_ui::primitives::{DrawingCursorLook, ToolPointers};
     let pairs = [
-        (CursorIcon::Grab, PaintedCursor::Hand),
-        (CursorIcon::Grabbing, PaintedCursor::Grabbing),
-        (CursorIcon::Move, PaintedCursor::Move),
-        (CursorIcon::ZoomIn, PaintedCursor::zoom(false)),
-        (CursorIcon::ZoomOut, PaintedCursor::zoom(true)),
+        (CursorIcon::Grab, PaintedCursor::Hand, "pointer_hand"),
+        (CursorIcon::Grabbing, PaintedCursor::Grabbing, "pointer_hand_closed"),
+        (CursorIcon::Move, PaintedCursor::Move, "pointer_move"),
+        (CursorIcon::ZoomIn, PaintedCursor::zoom(false), "pointer_zoom"),
+        (CursorIcon::ZoomOut, PaintedCursor::zoom(true), "pointer_zoom_out"),
     ];
-    for (system, family) in pairs {
+    for (system, family, name) in pairs {
         let mut plain = frames(linux(), 1.0);
         let asked = frame(&mut plain, &[(Cursor::System(system), CursorPriority::Tool)]);
         assert_eq!(cursor::current(&plain.ctx), Some(Cursor::System(system)), "{system:?} stays the system's");
@@ -674,14 +674,122 @@ fn drawn_pointers_stand_in_only_where_the_app_asks() {
         frame(&mut drawn, &[(Cursor::System(system), CursorPriority::Tool)]);
         assert_eq!(cursor::current(&drawn.ctx), Some(Cursor::Painted(family.clone())), "{system:?} is drawn");
 
+        // the same look without the family, so only the art can differ
         let mut standard = drawn_frames(1.0);
         let mut root = RootEnv::new().library_theme(tinted_theme(false)).mode(ModeChoice::Dark);
+        root.values.set(DrawingCursorLook::Monochrome);
         root.values.set(ToolPointers::Standard);
         standard.root(root);
         let library = painted(&mut standard, family.clone()).image.unwrap();
         let ours = painted(&mut drawn, family.clone()).image.unwrap();
         assert_ne!(library.rgba, ours.rgba, "{family:?} takes the family's art only under Drawn");
+        let chosen = painted(&mut drawn, tool_pointer(name)).image.unwrap();
+        assert!(ours == chosen, "{family:?} is drawn as {name}, its hot spot with it");
     }
+    // the library's hand closes while the button is down
+    let mut drawn = drawn_frames(1.0);
+    let closed = painted(&mut drawn, tool_pointer("pointer_hand_closed")).image.unwrap();
+    drawn.frame_in_viewport(ViewportId::ROOT, vec![moved(AT), press(AT)], |ui| {
+        cursor::request(ui.ctx(), Cursor::Painted(PaintedCursor::Hand), CursorPriority::Tool);
+    });
+    assert!(drawn.cursor_image() == Some(&closed), "a held hand is the fist");
+}
+
+/// Each drawing's working point is where the approved drawing puts it, told by how far its opaque pixels reach from the
+/// hot spot: left, up, right and down, at one pixel per point, the edge of one point included. A drawing cut off by its
+/// box reaches less far.
+#[trial]
+fn every_drawn_pointer_reaches_as_far_from_its_hot_spot_as_its_drawing() {
+    let table: [(&str, [i32; 4]); 17] = [
+        ("pointer_slip", [12, 10, 11, 9]),
+        ("pointer_slide", [12, 10, 11, 9]),
+        ("pointer_ripple", [6, 10, 12, 9]),
+        ("pointer_ripple_start", [13, 10, 5, 9]),
+        ("pointer_rolling", [10, 10, 9, 9]),
+        ("pointer_rate_stretch", [16, 10, 8, 9]),
+        ("pointer_rate_stretch_start", [9, 10, 15, 9]),
+        ("pointer_remix", [17, 10, 8, 9]),
+        ("pointer_track_select", [1, 1, 23, 18]),
+        ("pointer_track_select_back", [24, 1, 0, 18]),
+        ("pointer_track_select_one", [1, 1, 17, 18]),
+        ("pointer_track_select_one_back", [18, 1, 0, 18]),
+        ("pointer_hand", [10, 15, 7, 6]),
+        ("pointer_hand_closed", [9, 9, 7, 6]),
+        ("pointer_move", [12, 12, 11, 11]),
+        ("pointer_zoom", [8, 8, 12, 12]),
+        ("pointer_zoom_out", [8, 8, 12, 12]),
+    ];
+    let mut frames = drawn_frames(1.0);
+    let reached = table.map(|(name, _)| {
+        let image = painted(&mut frames, tool_pointer(name)).image.unwrap_or_else(|| panic!("{name} has an image"));
+        let [w, h] = image.size.map(i32::from);
+        let [x0, y0] = image.hotspot.map(i32::from);
+        let solid = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).filter(|&(x, y)| pixel(&image, x, y)[3] >= 128);
+        let [l, t, r, b] = solid.fold([x0, y0, x0, y0], |[l, t, r, b], (x, y)| [l.min(x), t.min(y), r.max(x), b.max(y)]);
+        (name, [x0 - l, y0 - t, r - x0, b - y0])
+    });
+    assert_eq!(reached, table);
+}
+
+/// A window that only paints its pointer inside itself shows a system pointer while the mouse is outside it: in a web
+/// page and in a child window, for the system's grab, move and zoom pointers and for the drawn tool pointers.
+#[trial]
+fn a_drawn_pointer_outside_a_window_that_takes_no_image_is_the_systems() {
+    let outside = Pos2::new(-40.0, 300.0);
+    let child = ViewportId::from_hash_of("child window");
+    let rows = [
+        (Cursor::System(CursorIcon::Grabbing), Cursor::System(CursorIcon::Grabbing)),
+        (Cursor::Painted(tool_pointer("pointer_slip")), Cursor::System(CursorIcon::ResizeHorizontal)),
+        (Cursor::Painted(tool_pointer("pointer_slide")), Cursor::System(CursorIcon::ResizeHorizontal)),
+        (Cursor::Painted(tool_pointer("pointer_ripple_start")), Cursor::System(CursorIcon::ResizeHorizontal)),
+        (Cursor::Painted(tool_pointer("pointer_rolling")), Cursor::System(CursorIcon::ResizeHorizontal)),
+        (Cursor::Painted(tool_pointer("pointer_track_select")), Cursor::System(CursorIcon::Default)),
+    ];
+    for (shell, viewport) in [(linux().runtime(Runtime::Web), ViewportId::ROOT), (linux(), child)] {
+        for (asked, system) in &rows {
+            let mut frames = frames(shell.clone(), 1.0);
+            let mut root = RootEnv::new().library_theme(tinted_theme(false)).mode(ModeChoice::Dark);
+            root.values.set(craft_ui::primitives::ToolPointers::Drawn);
+            frames.root(root);
+            let request = [(asked.clone(), CursorPriority::Drag)];
+            frame(&mut frames, &[]);
+            let inside = frame_in(&mut frames, viewport, &request);
+            assert!(inside.shapes > 0 && inside.icon == egui::CursorIcon::None, "{asked:?} in {viewport:?}: painted inside");
+            frames.frame_in_viewport(viewport, vec![moved(outside)], |ui| {
+                for (cursor, priority) in &request {
+                    cursor::request(ui.ctx(), cursor.clone(), *priority);
+                }
+            });
+            let mut seen = None;
+            frames.frame_in_viewport(viewport, vec![], |ui| {
+                seen = cursor::current(ui.ctx());
+                for (cursor, priority) in &request {
+                    cursor::request(ui.ctx(), cursor.clone(), *priority);
+                }
+            });
+            assert_eq!(seen.as_ref(), Some(system), "{asked:?} outside {viewport:?}");
+        }
+    }
+    // an app without the family keeps the painted pointer it asked for
+    let mut frames = frames(linux().runtime(Runtime::Web), 1.0);
+    frames.frame(vec![moved(outside)], |ui| {
+        cursor::request(ui.ctx(), Cursor::Painted(tool_pointer("pointer_slip")), CursorPriority::Drag);
+    });
+    assert_eq!(cursor::current(&frames.ctx), Some(Cursor::Painted(tool_pointer("pointer_slip"))));
+}
+
+/// Where the shell cannot set the system cursor, the system's own pointers stay, drawn family or not.
+#[trial]
+fn a_shell_that_cannot_set_the_cursor_keeps_the_systems_pointers() {
+    let mut shell = linux().backend(Backend::Wayland);
+    shell.caps = shell.caps.difference(Caps::SYSTEM_CURSOR);
+    let mut frames = frames(shell, 1.0);
+    let mut root = RootEnv::new().library_theme(tinted_theme(false)).mode(ModeChoice::Dark);
+    root.values.set(craft_ui::primitives::ToolPointers::Drawn);
+    frames.root(root);
+    let seen = frame(&mut frames, &[(Cursor::System(CursorIcon::Grab), CursorPriority::Tool)]);
+    assert_eq!(cursor::current(&frames.ctx), Some(Cursor::System(CursorIcon::Grab)));
+    assert_eq!(seen.icon, egui::CursorIcon::Grab);
 }
 
 /// Artwork remains visible through the crosshair and an accent cannot colour the neutral selection or hand; the precise

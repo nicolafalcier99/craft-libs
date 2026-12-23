@@ -1,7 +1,7 @@
 //! The cursor service (8.5): requests of a pass collect here, the end hook picks the winner and records it, and a
 //! painted winner reaches the window as its cursor image where the window shows one.
 
-use crate::primitives::ToolPointers;
+use crate::primitives::{ToolPointers, pointer_art};
 use crate::runtime::Shift;
 use crate::runtime::egui::areas::LayerKey;
 use crate::runtime::egui::{output, pass, viewports};
@@ -245,9 +245,21 @@ pub(crate) fn for_lift(ctx: &Context) -> CursorIcon {
 
 /// The drawn pointer that stands in for the system's `cursor` where the app asks for the drawn family
 /// ([`ToolPointers::Drawn`]): grab, grabbing, move and zoom; every other one stays. A window that only paints its pointer
-/// inside itself keeps the system's while the pointer is outside it, as in a drag to another window.
+/// inside itself cannot show one while the pointer is outside it, as in a drag to another window: there the system's
+/// stays, and a drawn tool pointer gives way to the system's ([`pointer_art::system_stand_in`]).
 fn drawn_for_system(ctx: &Context, cursor: Cursor) -> Cursor {
-    let painted = match cursor {
+    if crate::runtime::env::Env::of_root(ctx).values.get::<ToolPointers>() != ToolPointers::Drawn || !paints(ctx) {
+        return cursor;
+    }
+    let outside = || {
+        let inside = |at| pass::content_rect(ctx).contains(at);
+        image_target(ctx, WindowsToolCursorScale::Continuous).is_none() && !crate::runtime::pointer::pass_pointer(ctx).hover.is_some_and(inside)
+    };
+    let painted = match &cursor {
+        Cursor::Painted(PaintedCursor::Tool { icon, .. }) => match pointer_art::system_stand_in(icon.name()) {
+            Some(system) if outside() => return Cursor::System(system),
+            _ => return cursor,
+        },
         Cursor::System(CursorIcon::Grab) => PaintedCursor::Hand,
         Cursor::System(CursorIcon::Grabbing) => PaintedCursor::Grabbing,
         Cursor::System(CursorIcon::Move) => PaintedCursor::Move,
@@ -255,14 +267,7 @@ fn drawn_for_system(ctx: &Context, cursor: Cursor) -> Cursor {
         Cursor::System(CursorIcon::ZoomOut) => PaintedCursor::zoom(true),
         _ => return cursor,
     };
-    let outside = || {
-        let inside = |at| pass::content_rect(ctx).contains(at);
-        image_target(ctx, WindowsToolCursorScale::Continuous).is_none() && !crate::runtime::pointer::pass_pointer(ctx).hover.is_some_and(inside)
-    };
-    if crate::runtime::env::Env::of_root(ctx).values.get::<ToolPointers>() != ToolPointers::Drawn || !paints(ctx) || outside() {
-        return cursor;
-    }
-    Cursor::Painted(painted)
+    if outside() { cursor } else { Cursor::Painted(painted) }
 }
 
 fn system_fallback(won: Option<&Cursor>, hides: bool) -> CursorIcon {

@@ -3630,7 +3630,8 @@ fn a_dragged_height_edge_stays_at_the_pointer_when_the_other_tracks_grow_too() {
     assert!(panel.sequence.borrow().height.is_some_and(|height| height > 70.0), "premise: the rows grew");
 }
 
-/// What the pointer is now: a tool pointer's icon name, or the painted or system pointer's own name.
+/// What the pointer is now: a tool pointer's icon name, a painted pointer's own name, or `System(…)` for one of the
+/// system's, so the drawn fist and the system's grabbing pointer never read the same.
 fn pointer(panel: &Panel) -> String {
     use craft_behavior::{Cursor, PaintedCursor};
     match craft_ui::runtime::cursor::current(panel.fixture.ctx()) {
@@ -3639,7 +3640,7 @@ fn pointer(panel: &Panel) -> String {
         Some(Cursor::Painted(PaintedCursor::Zoom { out: false, .. })) => "zoom".to_owned(),
         Some(Cursor::Painted(PaintedCursor::Zoom { out: true, .. })) => "zoom_out".to_owned(),
         Some(Cursor::Painted(painted)) => format!("{painted:?}"),
-        Some(Cursor::System(icon)) => format!("{icon:?}"),
+        Some(Cursor::System(icon)) => format!("System({icon:?})"),
         Some(other) => format!("{other:?}"),
     }
 }
@@ -3678,7 +3679,7 @@ fn each_tool_shows_its_own_pointer_over_the_timeline() {
     use TimelineTool as T;
     // middle, start edge, end edge, empty lane, under the tracks
     let table: [(T, [&str; 5]); 11] = [
-        (T::Selection, ["Default", "ResizeHorizontal", "ResizeHorizontal", "Default", "Default"]),
+        (T::Selection, ["Default", "System(ResizeHorizontal)", "System(ResizeHorizontal)", "Default", "Default"]),
         (T::Ripple, ["pointer_ripple", "pointer_ripple_start", "pointer_ripple", "pointer_ripple", "pointer_ripple"]),
         (T::Rolling, ["pointer_rolling"; 5]),
         (
@@ -3703,26 +3704,45 @@ fn each_tool_shows_its_own_pointer_over_the_timeline() {
     }
 }
 
-/// An app that does not ask for the drawn family keeps the pointers it had.
+/// An app that does not ask for the drawn family keeps the pointers it had, at every place and through a drag.
 #[trial]
 fn the_drawn_tool_pointers_show_only_where_the_app_asks_for_them() {
     use TimelineTool as T;
-    let table = [
-        (T::Slip, "ResizeHorizontal", "ResizeHorizontal"),
-        (T::Ripple, "Default", "ResizeHorizontal"),
-        (T::TrackSelectForward, "Default", "Default"),
-        (T::Hand, "Grab", "Grab"),
-        (T::Zoom, "ZoomIn", "ZoomIn"),
+    const NONE: &str = "Default";
+    const BOTH: &str = "System(ResizeHorizontal)";
+    const GRAB: &str = "System(Grab)";
+    const ZOOM: &str = "System(ZoomIn)";
+    // middle, start edge, end edge, empty lane, under the tracks
+    let table: [(T, [&str; 5]); 11] = [
+        (T::Selection, [NONE, BOTH, BOTH, NONE, NONE]),
+        (T::Ripple, [NONE, BOTH, BOTH, NONE, NONE]),
+        (T::Rolling, [NONE, BOTH, BOTH, NONE, NONE]),
+        (T::RateStretch, [NONE, BOTH, BOTH, NONE, NONE]),
+        // Remix trims Out edges only
+        (T::Remix, [NONE, NONE, BOTH, NONE, NONE]),
+        (T::Slip, [BOTH, BOTH, BOTH, NONE, NONE]),
+        (T::Slide, [BOTH, BOTH, BOTH, NONE, NONE]),
+        (T::TrackSelectForward, [NONE; 5]),
+        (T::TrackSelectBackward, [NONE; 5]),
+        (T::Hand, [GRAB, GRAB, GRAB, GRAB, NONE]),
+        (T::Zoom, [ZOOM, ZOOM, ZOOM, ZOOM, NONE]),
     ];
-    for (tool, middle_of_clip, end) in table {
+    for (tool, expected) in table {
         let mut panel = panel();
         panel.set(|sequence| sequence.tool = tool);
-        let [mid, _, at_end, ..] = places(&panel);
-        assert_eq!(rest(&mut panel, mid), middle_of_clip, "{tool:?}");
-        assert_eq!(rest(&mut panel, at_end), end, "{tool:?} at the end");
+        let shown = places(&panel).map(|at| rest(&mut panel, at));
+        assert_eq!(shown, expected, "{tool:?}: middle, start, end, empty lane, under the tracks");
         panel.fixture.hold(Modifiers::ALT);
-        assert_eq!(rest(&mut panel, mid), middle_of_clip, "{tool:?} with Option");
-        panel.fixture.hold(Modifiers::NONE);
+        assert_eq!(places(&panel).map(|at| rest(&mut panel, at)), expected, "{tool:?} with Option");
+    }
+    // a slip and a trim keep the two-way arrow while they run
+    for (tool, from) in [(T::Slip, 0), (T::Slide, 0), (T::Ripple, 1), (T::Ripple, 2), (T::Selection, 2)] {
+        let mut panel = panel();
+        panel.set(|sequence| sequence.tool = tool);
+        let from = places(&panel)[from];
+        panel.fixture.drag_hold_at(from, Vec2::new(DRAG_TRAVEL, 0.0));
+        panel.fixture.frame(Vec::new());
+        assert_eq!(pointer(&panel), BOTH, "{tool:?} while it drags");
     }
 }
 
@@ -3732,14 +3752,15 @@ fn the_drawn_tool_pointers_show_only_where_the_app_asks_for_them() {
 fn a_locked_track_keeps_the_pointer_it_had() {
     use TimelineTool as T;
     let table = [
-        (T::Selection, "NotAllowed"),
+        (T::Selection, "System(NotAllowed)"),
         (T::Ripple, "Default"),
         (T::Rolling, "Default"),
         (T::RateStretch, "Default"),
         (T::Remix, "Default"),
         (T::TrackSelectForward, "Default"),
-        (T::Slip, "ResizeHorizontal"),
-        (T::Slide, "ResizeHorizontal"),
+        (T::TrackSelectBackward, "Default"),
+        (T::Slip, "System(ResizeHorizontal)"),
+        (T::Slide, "System(ResizeHorizontal)"),
         (T::Hand, "Hand"),
         (T::Zoom, "zoom"),
     ];
@@ -3749,6 +3770,15 @@ fn a_locked_track_keeps_the_pointer_it_had() {
         let [mid, start, ..] = places(&panel);
         assert_eq!(rest(&mut panel, mid), expected, "{tool:?}");
         assert_eq!(rest(&mut panel, start), expected, "{tool:?} at the start");
+        // nor does a key that would change the pointer of an unlocked track
+        let key = match tool {
+            T::TrackSelectForward | T::TrackSelectBackward => Modifiers::SHIFT,
+            T::Selection => Modifiers::COMMAND,
+            _ => continue,
+        };
+        panel.fixture.hold(key);
+        assert_eq!(rest(&mut panel, mid), expected, "{tool:?} with its key");
+        assert_eq!(rest(&mut panel, start), expected, "{tool:?} with its key at the start");
     }
 }
 
@@ -3791,11 +3821,11 @@ fn a_held_key_changes_the_pointer_with_the_mouse_still() {
     let mut panel = drawn_panel(T::Selection);
     panel.set(|sequence| sequence.clips.push((ClipId(3), V1, span(6.0, 9.0))));
     let [_, start, end, ..] = places(&panel);
-    assert_eq!(rest(&mut panel, end), "ResizeHorizontal");
+    assert_eq!(rest(&mut panel, end), "System(ResizeHorizontal)");
     assert_eq!(held(&mut panel, Modifiers::COMMAND), "pointer_ripple");
     assert_eq!(held(&mut panel, shift_cmd), "pointer_rolling");
-    assert_eq!(held(&mut panel, Modifiers::NONE), "ResizeHorizontal");
-    assert_eq!(rest(&mut panel, start), "ResizeHorizontal");
+    assert_eq!(held(&mut panel, Modifiers::NONE), "System(ResizeHorizontal)");
+    assert_eq!(rest(&mut panel, start), "System(ResizeHorizontal)");
     assert_eq!(held(&mut panel, Modifiers::COMMAND), "pointer_ripple_start");
     panel.fixture.hold(Modifiers::NONE);
     // and so does the setting that picks them with no key
@@ -3819,6 +3849,11 @@ fn a_drag_keeps_its_pointer_off_the_part() {
         (T::RateStretch, 1, "pointer_rate_stretch_start"),
         (T::RateStretch, 2, "pointer_rate_stretch"),
         (T::Remix, 2, "pointer_remix"),
+        // a selection box swept from empty lane space
+        (T::Ripple, 3, "pointer_ripple"),
+        (T::Rolling, 3, "pointer_rolling"),
+        (T::RateStretch, 3, "pointer_rate_stretch"),
+        (T::Remix, 3, "pointer_remix"),
         (T::Selection, 0, "Grabbing"),
         (T::Ripple, 0, "Grabbing"),
         (T::TrackSelectForward, 0, "Grabbing"),
@@ -3838,6 +3873,20 @@ fn a_drag_keeps_its_pointer_off_the_part() {
         panel.escape();
         panel.fixture.release_at(outside);
     }
+    // the Selection tool's trim keys, on an end edge and on a cut
+    let shift_cmd = Modifiers { shift: true, command: true, mac_cmd: true, ..Modifiers::NONE };
+    for (mods, expected) in [(Modifiers::COMMAND, "pointer_ripple"), (shift_cmd, "pointer_rolling")] {
+        let mut panel = drawn_panel(T::Selection);
+        panel.set(|sequence| sequence.clips.push((ClipId(3), V1, span(6.0, 9.0))));
+        let from = places(&panel)[2];
+        panel.fixture.hold(mods);
+        panel.fixture.drag_hold_at(from, Vec2::new(DRAG_TRAVEL, 0.0));
+        panel.fixture.frame(Vec::new());
+        assert_eq!(pointer(&panel), expected, "{mods:?} while it drags");
+        panel.fixture.frame(vec![moved(Pos2::new(PANEL_ROOM.x + 40.0, from.y))]);
+        panel.fixture.frame(Vec::new());
+        assert_eq!(pointer(&panel), expected, "{mods:?} outside the panel");
+    }
     // the middle button pans with any tool
     let mut panel = drawn_panel(T::Razor);
     let [mid, ..] = places(&panel);
@@ -3846,4 +3895,55 @@ fn a_drag_keeps_its_pointer_off_the_part() {
     panel.fixture.frame(vec![moved(mid + Vec2::new(DRAG_TRAVEL, 0.0))]);
     panel.fixture.frame(Vec::new());
     assert_eq!(pointer(&panel), "Grabbing", "a middle drag");
+}
+
+/// A trim is fixed at its press, so another tool taken while it runs does not change what its pointer says.
+#[trial]
+fn a_running_trim_keeps_its_pointer_when_the_tool_changes() {
+    use TimelineTool as T;
+    for (from, to, expected) in [(T::Selection, T::Ripple, "System(ResizeHorizontal)"), (T::Ripple, T::Rolling, "pointer_ripple")] {
+        let mut panel = drawn_panel(from);
+        let end = places(&panel)[2];
+        panel.fixture.drag_hold_at(end, Vec2::new(DRAG_TRAVEL, 0.0));
+        panel.fixture.frame(Vec::new());
+        assert_eq!(pointer(&panel), expected, "{from:?} while it drags");
+        panel.set(|sequence| sequence.tool = to);
+        panel.fixture.frame(Vec::new());
+        assert_eq!(pointer(&panel), expected, "{from:?} after {to:?} is taken");
+    }
+}
+
+/// Ripple and Rate Stretch turn their pointer to the edge a press at the same place trims: beside a clip too short to
+/// hold its own zones, and on a long clip with only its start in view.
+#[trial]
+fn a_trim_pointer_shows_the_edge_a_press_there_would_trim() {
+    use TimelineTool as T;
+    let check = |tool: TimelineTool, base: &str, clips: &[(ClipId, TrackId, TimeRange)], x: f32| {
+        let mut panel = drawn_panel(tool);
+        panel.set(|sequence| sequence.clips = clips.to_vec());
+        let at = Pos2::new(x, panel.at(V1, 4.0).y);
+        let hover = rest(&mut panel, at);
+        panel.fixture.drag_hold_at(at, Vec2::new(DRAG_TRAVEL, 0.0));
+        panel.fixture.frame(Vec::new());
+        let drag = pointer(&panel);
+        // a drag that trims names the edge; any other leaves the tool's plain pointer under the mouse
+        let expected = if drag.starts_with("pointer_") { drag.as_str() } else { base };
+        assert_eq!(hover, expected, "{tool:?} at x {x} of {clips:?}: the drag from there shows {drag}");
+    };
+    let panel = drawn_panel(T::Ripple);
+    let cut = panel.at(V1, 6.0).x;
+    let lane_right = panel.shown_row(V1).rect.right();
+    // three touching clips, the middle one 6 points wide
+    let short = [(ClipId(1), V1, span(CLIP_START_SECONDS, 6.0)), (ClipId(3), V1, span(6.0, 6.3)), (ClipId(4), V1, span(6.3, 10.0))];
+    // one long clip with 12 points of its start in view
+    let start = 6.0 + f64::from(lane_right - cut - 12.0) / PANEL_POINTS_PER_SECOND;
+    let long = [(ClipId(1), V1, span(start, start + 40.0))];
+    for (tool, base) in [(T::Ripple, "pointer_ripple"), (T::RateStretch, "pointer_rate_stretch")] {
+        for step in -10..=16_i16 {
+            check(tool, base, &short, cut + f32::from(step) + 0.5);
+        }
+        for inside in [1.0, 6.0, 11.0] {
+            check(tool, base, &long, lane_right - 12.0 + inside);
+        }
+    }
 }

@@ -718,6 +718,8 @@ impl Grab {
 #[derive(Clone, Debug, PartialEq)]
 struct Pressed {
     grab: Grab,
+    /// The tool that pressed: an edge's trim is fixed here, so its pointer goes on naming it under another tool.
+    tool: TimelineTool,
     track: Option<TrackId>,
     /// The time under the pointer at the press.
     from: Tick,
@@ -848,7 +850,15 @@ impl MoveStart {
 
 impl Default for Pressed {
     fn default() -> Self {
-        Pressed { grab: Grab::Empty, track: None, from: Tick::ZERO, moving: Vec::new(), linked: true, held: Vec::new() }
+        Pressed {
+            grab: Grab::Empty,
+            tool: TimelineTool::Selection,
+            track: None,
+            from: Tick::ZERO,
+            moving: Vec::new(),
+            linked: true,
+            held: Vec::new(),
+        }
     }
 }
 
@@ -1503,14 +1513,22 @@ impl<'a> ClipLane<'a> {
                 _ => Vec::new(),
             };
             let held = geometry.clips.iter().map(|info| Held { id: info.id, range: info.range, source: info.source }).collect();
-            *cx.press_slot::<Pressed>() =
-                Some(Pressed { grab, track: geometry.track, from, moving, linked: !geometry.keys.end_has(mods, EndDrag::OneSide), held });
+            *cx.press_slot::<Pressed>() = Some(Pressed {
+                grab,
+                tool: self.tool,
+                track: geometry.track,
+                from,
+                moving,
+                linked: !geometry.keys.end_has(mods, EndDrag::OneSide),
+                held,
+            });
         }
         let Some(pressed) = cx.press_slot::<Pressed>().clone() else { return };
         let Some(rest) = geometry.rest(&pressed) else { return };
         // The running gesture keeps its grab's cursor over whatever the pointer crosses.
+        let tool = if matches!(pressed.grab, Grab::Edge { .. }) { pressed.tool } else { self.tool };
         if phase.is_drag()
-            && let Some(cursor) = pressed.grab.cursor(self.tool, geometry.drawn)
+            && let Some(cursor) = pressed.grab.cursor(tool, geometry.drawn)
         {
             cx.cursor(cursor, CursorPriority::Drag);
         }
@@ -1866,28 +1884,42 @@ impl<'a> ClipLane<'a> {
         None
     }
 
-    /// What a held key makes of the pointer under the mouse: the Zoom tool's minus, Track Select's one track, and the
-    /// Selection tool's Ripple or Rolling at an edge. Read in this pass, so it follows the key with the mouse still.
+    /// What the place under the mouse and the held keys make of the pointer: the Zoom tool's minus, Track Select's one
+    /// track, the Selection tool's Ripple or Rolling at an edge, and the edge Ripple and Rate Stretch turn to. That edge
+    /// is the one a press here would trim, which the edge part under the mouse need not be: parts grow to the hit target.
+    /// Read in this pass, so it follows the key with the mouse still.
     fn held_pointer<C: Component>(&self, geometry: &Lane<'_>, cx: &Cx<'_, C>) -> Option<Cursor> {
-        let clip_parts = self.clips.iter().flat_map(|clip| [CLIP, CLIP_START, CLIP_END].map(|key| (key != CLIP, key.at(clip.id.0))));
-        let hovered = clip_parts
-            .filter_map(|(edge, part)| {
-                let result = cx.part_if_declared(part).filter(|result| result.hovered)?;
-                Some((edge, result.press.mods, cx.hover_pos(part)?))
-            })
-            .next();
-        // empty lane space, where no clip part is under the mouse
-        let (on_edge, mods, pos) = match hovered {
-            Some((edge, mods, pos)) => (edge, mods, Some(pos)),
-            None => (false, cx.part_if_declared(BACKDROP).filter(|result| result.hovered)?.press.mods, None),
+        use TimelineTool as T;
+        let reads = match self.tool {
+            T::Zoom => true,
+            T::Selection | T::Ripple | T::RateStretch | T::TrackSelectForward | T::TrackSelectBackward => !self.locked,
+            _ => false,
         };
+        if !reads {
+            return None;
+        }
+        let mut clip_parts = self.clips.iter().flat_map(|clip| [CLIP, CLIP_START, CLIP_END].map(|key| (key != CLIP, key.at(clip.id.0))));
+        let hovered = clip_parts.find_map(|(edge, part)| {
+            let result = cx.part_if_declared(part).filter(|result| result.hovered)?;
+            Some((Some(part), edge, result.press.mods))
+        });
+        // empty lane space, where no clip part is under the mouse
+        let (part, on_edge, mods) = match hovered {
+            Some(hovered) => hovered,
+            None => (None, false, cx.part_if_declared(BACKDROP).filter(|result| result.hovered)?.press.mods),
+        };
+        let grab = || Some(geometry.grab(cx.hover_pos(part?)?.x, mods));
         match self.tool {
-            TimelineTool::Zoom => geometry.keys.zooms_out(mods).then_some(Cursor::System(CursorIcon::ZoomOut)),
+            T::Zoom => geometry.keys.zooms_out(mods).then_some(Cursor::System(CursorIcon::ZoomOut)),
             // the key the panel reads at the press
-            TimelineTool::TrackSelectForward | TimelineTool::TrackSelectBackward if !self.locked && mods.shift => self.tool.own_pointer(None, true),
-            TimelineTool::Selection if !self.locked && on_edge => match geometry.grab(pos?.x, mods) {
+            T::TrackSelectForward | T::TrackSelectBackward if mods.shift => self.tool.own_pointer(None, true),
+            T::Selection if on_edge => match grab()? {
                 Grab::Edge { edge, kind, .. } => self.tool.trim_pointer(edge, kind),
                 _ => None,
+            },
+            T::Ripple | T::RateStretch => match grab()? {
+                Grab::Edge { edge, kind, .. } => self.tool.trim_pointer(edge, kind),
+                _ => self.tool.own_pointer(None, false),
             },
             _ => None,
         }

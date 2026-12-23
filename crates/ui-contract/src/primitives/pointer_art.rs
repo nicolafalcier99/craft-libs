@@ -17,7 +17,7 @@ pub(crate) use art::Art;
 #[doc(hidden)]
 pub use art::raster_builds;
 use art::{Mark, Outline};
-use craft_behavior::{CountMark, CursorBadge, IconId, OutlineWeight, PaintedCursor, PointerGlyph, RingTone};
+use craft_behavior::{CountMark, CursorBadge, CursorIcon, IconId, OutlineWeight, PaintedCursor, PointerGlyph, RingTone};
 use craft_i18n::Direction;
 use egui::{Color32, Pos2, Rect, Stroke, Vec2};
 use fit::Fit;
@@ -49,6 +49,22 @@ const DRAWN_TOOLS: [&str; 17] = [
     "pointer_zoom",
     "pointer_zoom_out",
 ];
+
+/// The system pointer that stands for the drawn family's `name` where the window cannot show the drawing: the two-way
+/// arrow for the pointers that trim, slip or slide, the arrow for the others. `None` for any other icon.
+pub(crate) fn system_stand_in(name: &str) -> Option<CursorIcon> {
+    DRAWN_TOOLS.contains(&name).then_some(match name {
+        "pointer_slip"
+        | "pointer_slide"
+        | "pointer_ripple"
+        | "pointer_ripple_start"
+        | "pointer_rolling"
+        | "pointer_rate_stretch"
+        | "pointer_rate_stretch_start"
+        | "pointer_remix" => CursorIcon::ResizeHorizontal,
+        _ => CursorIcon::Default,
+    })
+}
 
 /// What is painted for `cursor`: where `env` asks for the drawn family, its drawing for the library's hand (the fist
 /// while `closed`), move pointer and magnifier; else `cursor` itself.

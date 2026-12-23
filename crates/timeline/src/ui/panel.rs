@@ -1083,6 +1083,18 @@ fn keep_pen_pointer(cx: &mut BodyCx<'_>, report: Option<&MarqueeReport>) {
     }
 }
 
+/// A tool that shows its drawn pointer over empty lane space keeps it while its selection box runs: the box's press
+/// is held by a part with no pointer of its own.
+fn keep_tool_pointer(cx: &mut BodyCx<'_>, tool: TimelineTool, drawn: bool, report: Option<&MarqueeReport>) {
+    if drawn
+        && tool.shows_over_empty()
+        && report.is_some_and(|report| report.keys.is_none() && !report.ended)
+        && let Some(cursor) = tool.own_pointer(None, false)
+    {
+        cx.cursor(cursor, CursorPriority::Drag);
+    }
+}
+
 /// Scrolls the time area towards a held drag that is near one of its edges or past it: time at the sides, the tracks of
 /// the pane nearest the pointer above and below. `left` is where the lanes begin; without `sideways` time stays still.
 fn scroll_at_edges(ui: &Ui, pane_rects: &[(Side, Rect)], left: f32, sideways: bool, reports: &mut Reports) {
@@ -2015,6 +2027,8 @@ impl<M: TimelineModel> Timeline<'_, M> {
                 }
                 carry_marquee(cx, &mut held.marquee_capture, &mut reports.marquee, &mut edits);
                 keep_pen_pointer(cx, reports.marquee.as_ref());
+                let drawn = Env::of(ui).get::<ToolPointers>() == ToolPointers::Drawn;
+                keep_tool_pointer(cx, tool, drawn, reports.marquee.as_ref());
                 let mut marquee_rect = None;
                 match (&reports.marquee, &axis, lane_left) {
                     (Some(report), Some(axis), Some(lane_left)) => {

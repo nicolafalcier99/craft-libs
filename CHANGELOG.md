@@ -14,6 +14,8 @@ All crates share the workspace version. See [the versioning policy](docs/version
   pointer it had. The Zoom tool shows a minus while a zoom-out key is held.
 - With it `PaintedCursor::Hand`, `Grabbing`, `Zoom` and `Move` are drawn in the same family, and so are the system's
   grab, grabbing, move and zoom pointers wherever a component asks for them.
+- A window that takes no cursor image (a child window, a web page) cannot show a drawn pointer outside itself: there the
+  system's pointer stays, the two-way arrow for the trim, slip and slide pointers.
 - `craft-ui-contract`: seventeen `pointer_*` icons; under the monochrome look they are white in a black edge.
 
 ### craft-timeline: a track header's padlocks show their state
