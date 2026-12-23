@@ -302,7 +302,9 @@ fn dragged(
     // Filter before finding the closest target: an unreachable target must not hide a reachable one.
     if let Some(targets) = snap {
         let mut reachable = SnapTargets::new();
-        reachable.extend(targets.times().filter(|target| *target >= lo && *target <= hi && step.snap_nearest(*target) == *target));
+        // On a grid of its own a span snaps to any time, as a clip trim does; else to the view's frames.
+        let lands = |target: Tick| grid.is_some() || step.snap_nearest(target) == target;
+        reachable.extend(targets.times().filter(|target| *target >= lo && *target <= hi && lands(*target)));
         at = snap_time(&reachable, at, &axis.view, tolerance).0;
     }
     let span = match drag.grab {

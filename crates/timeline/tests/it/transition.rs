@@ -19,7 +19,7 @@ fn seconds(value: f64) -> Tick {
 type Kept<T> = Rc<RefCell<Vec<T>>>;
 
 fn lane(targets: SnapTargets, one_sided: bool) -> (Fixture, Kept<TransitionEdit>, Kept<EditEvent<TransitionEdit>>) {
-    lane_with(targets, one_sided, 10.0, Rc::new(RefCell::new(TimeView::new(Tick::ZERO, 80.0))))
+    lane_with(targets, one_sided, 10.0, Rc::new(RefCell::new(TimeView::new(Tick::ZERO, 80.0))), None)
 }
 
 /// `lane` in a sequence `end` seconds long, over the host's `view`.
@@ -28,6 +28,7 @@ fn lane_with(
     one_sided: bool,
     end: f64,
     view: Rc<RefCell<TimeView>>,
+    grid: Option<FrameRate>,
 ) -> (Fixture, Kept<TransitionEdit>, Kept<EditEvent<TransitionEdit>>) {
     let events = Rc::new(RefCell::new(Vec::new()));
     let seen = events.clone();
@@ -58,7 +59,8 @@ fn lane_with(
         let out = TimelineView::new("Timeline", Bind::bound(&mut *view), TimeFormat::timecode(FrameRate::FPS_24), seconds(end))
             .strip()
             .show(ui, |ui, _| {
-                TransitionLane::new("Transition", &info, if one_sided { None } else { Some(&a) }, Some(&b)).snap(Some(&targets)).show(ui)
+                let lane = TransitionLane::new("Transition", &info, if one_sided { None } else { Some(&a) }, Some(&b)).snap(Some(&targets));
+                lane.grid(grid).show(ui)
             })
             .inner;
         if let Some(event) = out.and_then(|out| out.edit) {
@@ -121,7 +123,7 @@ fn a_drag_whose_span_scrolls_out_of_the_row_still_ends() {
     // gesture still gets its close.
     for reach in [300.0, 500.0] {
         let view = Rc::new(RefCell::new(TimeView::new(Tick::ZERO, 80.0)));
-        let (mut fixture, _, phases) = lane_with(SnapTargets::new(), false, 60.0, view.clone());
+        let (mut fixture, _, phases) = lane_with(SnapTargets::new(), false, 60.0, view.clone(), None);
         let rect = fixture.by_label("Dissolve").expect("the transition is visible").rect;
         let from = pos2(rect.left() + rect.width() * 0.3, rect.center().y);
         fixture.drag_hold_at(from, vec2(reach / 2.0, 0.0));
@@ -153,6 +155,28 @@ fn a_dragged_span_snaps_to_the_nearest_target_it_can_reach() {
         events.borrow()
     );
     assert_eq!(events.borrow().len(), 1, "a second pass cannot repeat a release");
+}
+
+/// With a grid of its own, audio samples here, a span drag snaps to a target that is off that grid, as a clip trim
+/// does: a frame of 29.97 fps is 1601.6 samples at 48 kHz.
+#[trial]
+fn a_dragged_span_on_a_grid_of_its_own_snaps_to_a_target_off_that_grid() {
+    let samples = FrameRate::new(48_000, 1);
+    let target = FrameRate::FPS_29_97.tick_of(209);
+    assert_ne!(samples.snap_nearest(target), target, "premise: the target is between two samples");
+    let mut targets = SnapTargets::new();
+    targets.push(target);
+    let view = Rc::new(RefCell::new(TimeView::new(Tick::ZERO, 80.0)));
+    let (mut fixture, events, _) = lane_with(targets, false, 10.0, view, Some(samples));
+    let rect = fixture.by_label("Dissolve").expect("the transition is visible").rect;
+    // the end stands at 6 s; the pointer stops two points short of the target
+    let by = ((target - seconds(6.0)).seconds() * 80.0) as f32 - 2.0;
+    fixture.drag_at(pos2(rect.right() - 1.0, rect.center().y), vec2(by, 0.0));
+    assert!(
+        matches!(committed(&events.borrow()), Some(TransitionEdit::Span { span, .. }) if span.end() == target),
+        "the end snaps to the target: {:?}",
+        events.borrow()
+    );
 }
 
 /// A clip lane with two clips and a transition over their cut, with a context menu hung on the lane, and the picks it
