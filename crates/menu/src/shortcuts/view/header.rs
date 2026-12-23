@@ -58,11 +58,12 @@ fn holds(ui: &mut Ui, env: &mut Env<'_>, state: &mut DialogState) {
     let mut on = was_on;
     let mut delay = Some(was_delay);
     Row::new().show(ui, |ui, _| {
-        Switch::new(Bind::bound(&mut on)).label(words.hold_shortcuts.clone()).id_salt("holds").show(ui);
+        env.keyed(Switch::new(Bind::bound(&mut on)).label(words.hold_shortcuts.clone()).id_salt("holds"), "holds").show(ui);
         if was_on {
             let label = words.hold_delay.clone();
             Field::new(label.clone()).id_salt("shortcuts.holdDelay").sizing(Sizing::Content).show(ui, |ui, _| {
-                NumberField::new(label.clone(), Bind::bound(&mut delay)).id_salt("holdDelay").range(range.clone()).step(HOLD_DELAY_STEP).show(ui);
+                let field = NumberField::new(label.clone(), Bind::bound(&mut delay)).id_salt("holdDelay").range(range.clone()).step(HOLD_DELAY_STEP);
+                env.keyed(field, "holdDelay").show(ui);
             });
         }
     });
@@ -192,7 +193,7 @@ fn search(ui: &mut Ui, now: f64, env: &mut Env<'_>, state: &mut DialogState) {
     }
     if env.options.match_case {
         let mut on = state.match_case;
-        Checkbox::new(Bind::bound(&mut on)).label(words.match_case.clone()).id_salt("matchCase").show(ui);
+        env.keyed(Checkbox::new(Bind::bound(&mut on)).label(words.match_case.clone()).id_salt("matchCase"), "matchCase").show(ui);
         if on != state.match_case {
             state.set_match_case(on);
         }

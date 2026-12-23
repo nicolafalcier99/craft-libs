@@ -85,7 +85,7 @@ fn contents(ui: &mut Ui, cx: &mut BodyCx<'_>, env: &mut Env<'_>, state: &mut Dia
         if modified {
             Text::new(words.modified.as_str().to_owned()).show(ui);
         }
-        BarItems::new(items(env, formats)).show(ui);
+        env.keyed(BarItems::new(items(env, formats)), "sets").show(ui);
         if formats {
             export_pick = export_menu(ui, env);
         }
@@ -143,16 +143,16 @@ fn items(env: &Env<'_>, formats: bool) -> Vec<BarItem> {
     let item = |command: SetCommand| {
         let item = BarItem::new(command).display(ItemDisplay::Button);
         let part = match command {
-            SetCommand::New => Some("new"),
-            SetCommand::Rename => Some("rename"),
-            SetCommand::Delete => Some("delete"),
-            SetCommand::Save => Some("save"),
-            SetCommand::Revert => Some("revert"),
-            SetCommand::Export => Some("export"),
-            SetCommand::Import => Some("import"),
-            _ => None,
+            SetCommand::New => "new",
+            SetCommand::Rename => "rename",
+            SetCommand::Delete => "delete",
+            SetCommand::Save => "save",
+            SetCommand::Revert => "revert",
+            SetCommand::Export => "export",
+            SetCommand::Import => "import",
+            SetCommand::Summarize => "summarize",
         };
-        match part.and_then(|part| env.part_key(part)) {
+        match env.part_key(part) {
             Some(key) => item.automation_key(key),
             None => item,
         }
@@ -172,7 +172,7 @@ fn items(env: &Env<'_>, formats: bool) -> Vec<BarItem> {
 /// the JSON and the format's position plus one for the others.
 fn export_menu(ui: &mut Ui, env: &Env<'_>) -> Option<usize> {
     let words = env.text.words();
-    let opener = Button::new(words.export.as_str().to_owned()).show(ui);
+    let opener = env.keyed(Button::new(words.export.as_str().to_owned()), "export").show(ui);
     let mut entries = vec![Entry::new(0usize, words.keyboard_shortcuts_json.as_str().to_owned())];
     entries.extend(env.options.export_formats.iter().enumerate().map(|(i, f)| Entry::new(i + 1, f.label)));
     Menu::new(words.export.as_str().to_owned()).values().opened_by(&opener, Trigger::Click).pick(ui, &entries).picked
@@ -193,7 +193,7 @@ fn form(ui: &mut Ui, env: &mut Env<'_>, state: &mut DialogState, idle: bool, nam
     let cancel_label = words.cancel.as_str().to_owned();
     Row::new().enabled(idle).show(ui, |ui, _| {
         Text::new(name_label.clone()).show(ui);
-        let field = TextField::new(name_label.clone(), Bind::bound(&mut form.name)).show(ui);
+        let field = env.keyed(TextField::new(name_label.clone(), Bind::bound(&mut form.name)), "setForm.name").show(ui);
         if std::mem::take(&mut form.focus) {
             focus::request(ui.ctx(), FocusTarget::Id(field.response.id));
         }
@@ -203,10 +203,10 @@ fn form(ui: &mut Ui, env: &mut Env<'_>, state: &mut DialogState, idle: bool, nam
             Text::new(based_label.clone()).show(ui);
             let mut entries = vec![Entry::new(None, current.clone())];
             entries.extend(names.iter().map(|n| Entry::new(Some(n.clone()), n.clone())));
-            Select::new(based_label.clone(), Bind::bound(based_on), &entries).show(ui);
+            env.keyed(Select::new(based_label.clone(), Bind::bound(based_on), &entries), "setForm.basedOn").show(ui);
         }
         let valid = set_name(&form.name).is_some();
-        submit |= clicked(&Button::new(ok.clone()).enabled(valid).show(ui));
+        submit |= clicked(&env.keyed(Button::new(ok.clone()).enabled(valid), "setForm.ok").show(ui));
         cancel |= clicked(&Button::new(cancel_label.clone()).show(ui));
     });
     if cancel {

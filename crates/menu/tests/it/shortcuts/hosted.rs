@@ -3,13 +3,14 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use craft_keymap::{Binding, CommandRef, Platform};
-use craft_menu::shortcuts::HostedShortcuts;
+use craft_keymap::{Binding, CommandRef, Overrides, Platform, Profiles};
+use craft_menu::shortcuts::{DialogState, HostedShortcuts, Layout};
+use craft_ui::contract::Role;
 use craft_ui::dialog::{DialogHost, DialogResult};
 use craft_ui::testing::{Fixture, trial};
 use serde_json::json;
 
-use super::fixture::keymap;
+use super::fixture::{builtins, keymap, options};
 
 /// A keyed dialog keys a command's shortcut cell `<key>.cell.<command key>`: a click on it records, and the recording
 /// field, which holds key focus, carries the cell's key, so one key names the cell before and while it records.
@@ -206,4 +207,103 @@ fn reset_all_restores_the_defaults_in_the_dialog_and_ok_hands_them_back() {
     fixture.click(&ok).settle();
     let Some(DialogResult::Ok(answer)) = host.borrow_mut().take::<HostedShortcuts>() else { panic!("OK answers") };
     assert_eq!(answer.keymap.bindings(&save), defaults.bindings(&save), "OK hands back the default");
+}
+
+/// Every button of the detail pane, of the questions and of the forms under the table has a key of its own, so an app
+/// can press it by script and explain it. Guards against a button that takes a shortcut away with no key.
+#[trial]
+fn the_detail_pane_and_the_answers_are_keyed() {
+    let mut profiles = Profiles::default();
+    for name in ["Mine", "Other"] {
+        profiles.save_as(name, Overrides::new(), &builtins()).expect("a new set");
+    }
+    let mut options = options();
+    options.keyboard = true;
+    let host = Rc::new(RefCell::new(DialogHost::new()));
+    let shown = Rc::clone(&host);
+    let mut fixture = Fixture::new(move |ui| shown.borrow_mut().run(ui));
+    fixture.room(egui::vec2(1400.0, 1000.0));
+    let dialog = HostedShortcuts::new(keymap(Platform::Mac)).sets(profiles, builtins()).options(options).automation_key("shortcuts");
+    let id = host.borrow_mut().open(dialog);
+    fixture.settle();
+    let ctx = fixture.ctx().clone();
+    let set = |fixture: &mut Fixture, field: &str, value: serde_json::Value| {
+        assert_eq!(host.borrow_mut().set_json_field(&ctx, id, field, value), Ok(()), "{field}");
+        fixture.settle();
+    };
+    let node = |fixture: &Fixture, key: &str| {
+        let keyed = fixture.tree().find_key(&format!("shortcuts.{key}"));
+        let [node] = keyed.as_slice() else { panic!("{key} names one node, not {}", keyed.len()) };
+        *node
+    };
+    let click = |fixture: &mut Fixture, key: &str| {
+        let target = fixture.target(node(fixture, key)).expect("the node is on screen");
+        fixture.click(&target).settle();
+    };
+    let named = |fixture: &Fixture, keys: &[&str]| {
+        for key in keys {
+            let _ = node(fixture, key);
+        }
+    };
+
+    set(&mut fixture, "command", json!("file.save"));
+    named(&fixture, &["detail.replace.0", "detail.remove.0", "detail.new", "detail.typeMore", "detail.context"]);
+    named(&fixture, &["detail.assign", "detail.useDefault", "detail.clear", "sets", "context"]);
+    click(&mut fixture, "key.S");
+    named(&fixture, &["assignKey", "keyHolder.0"]);
+
+    click(&mut fixture, "new");
+    named(&fixture, &["setForm.name", "setForm.basedOn", "setForm.ok"]);
+    fixture.key(egui::Key::Escape, egui::Modifiers::NONE).settle();
+    click(&mut fixture, "rename");
+    named(&fixture, &["setForm.name", "setForm.ok"]);
+    fixture.key(egui::Key::Escape, egui::Modifiers::NONE).settle();
+
+    click(&mut fixture, "delete");
+    named(&fixture, &["prompt.delete"]);
+    click(&mut fixture, "prompt.cancel");
+
+    set(&mut fixture, "pressed", json!("Cmd+E"));
+    named(&fixture, &["detail.holder.0"]);
+    set(&mut fixture, "replace", json!({"old": "Cmd+S", "new": "Cmd+E"}));
+    named(&fixture, &["conflict.takeIt", "conflict.takeAndGo", "conflict.keepBoth", "conflict.undo"]);
+    click(&mut fixture, "conflict.takeIt");
+    named(&fixture, &["message.undo"]);
+    let live = |host: &DialogHost, command: &str| {
+        let command = CommandRef::parse_key(command).expect("a command key");
+        host.get::<HostedShortcuts>().map(|dialog| dialog.keymap().bindings(&command).len())
+    };
+    assert_eq!(live(&host.borrow(), "file.export"), Some(0), "the premise: the key moved");
+
+    click(&mut fixture, "resetAll");
+    named(&fixture, &["prompt.resetAll"]);
+    click(&mut fixture, "prompt.cancel");
+    click(&mut fixture, "set");
+    let other = fixture.by_role(Role::LIST_BOX_OPTION).into_iter().find(|entry| fixture.tree().name_of(entry.node) == Some("Mine"));
+    fixture.click(&other.expect("the other set")).settle();
+    named(&fixture, &["prompt.save", "prompt.dontSave"]);
+    click(&mut fixture, "prompt.dontSave");
+
+    set(&mut fixture, "command", json!("file.save"));
+    let before = live(&host.borrow(), "file.save");
+    click(&mut fixture, "detail.remove.0");
+    assert_eq!(live(&host.borrow(), "file.save"), before.map(|held| held - 1), "the key names the button that removes");
+}
+
+/// The command lists give their buttons the keys the detail pane gives its own.
+#[trial]
+fn the_command_lists_buttons_are_keyed_as_the_detail_panes() {
+    let mut options = options();
+    options.layout = Layout::CommandLists;
+    let mut state = DialogState::new();
+    state.select(&CommandRef::from("file.save"));
+    let host = Rc::new(RefCell::new(DialogHost::new()));
+    let shown = Rc::clone(&host);
+    let mut fixture = Fixture::new(move |ui| shown.borrow_mut().run(ui));
+    fixture.room(egui::vec2(1000.0, 700.0));
+    host.borrow_mut().open(HostedShortcuts::new(keymap(Platform::Mac)).options(options).state(state).automation_key("shortcuts"));
+    fixture.settle();
+    for key in ["search", "detail.assign", "detail.remove", "detail.new", "detail.typeMore"] {
+        assert_eq!(fixture.tree().find_key(&format!("shortcuts.{key}")).len(), 1, "{key} names one node");
+    }
 }
