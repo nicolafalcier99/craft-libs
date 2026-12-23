@@ -1053,8 +1053,9 @@ impl Header {
         let headers = if self.headless { &[][..] } else { &self.cells[..] };
         let names: Vec<String> = headers.iter().map(|cell| cx.env.resolve(&self.specs[cell.spec].header).as_str().to_owned()).collect();
         let owner = cx.resolved.automation_key;
-        // The header cell the keyboard is on is explained on its own node, as every other part is on its.
-        let explainer = if focused.is_some() && cx.state.flags.contains(Flags::FOCUSED) { explain::explainer(ctx) } else { None };
+        // The header cell the keyboard is on is explained on its own node, as every other part is on its. With no node
+        // nothing is looked up.
+        let explainer = if cx.node && focused.is_some() && cx.state.flags.contains(Flags::FOCUSED) { explain::explainer(ctx) } else { None };
         let explanation = |at: usize, key: Option<&str>| {
             let explainer = explainer.as_ref().filter(|_| focused == Some(at))?;
             explainer.explain(&Explained::key(key?).enabled(cx.resolved.enabled))

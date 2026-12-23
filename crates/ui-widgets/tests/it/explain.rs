@@ -737,6 +737,37 @@ fn a_column_header_and_its_grip_are_explained_by_their_own_keys() {
     assert!(shown(&fixture, "clips.header.name works").is_some(), "the eyes see it");
 }
 
+/// The description of the header the keyboard is on is for assistive technology alone.
+#[trial]
+fn a_focused_column_header_is_looked_up_in_each_pass_only_for_assistive_technology() {
+    let mut fixture = Fixture::new(|ui| {
+        let _ = List::new("Clips")
+            .columns(vec![ColumnSpec::new(ColumnKey::new("name"), "Name", ColumnWidth::Fixed(120.0)).sortable()])
+            .automation_key("clips")
+            .show_items(ui, &Rows, &mut |at, icx| ListRow::new(format!("Clip {at}")).cells(icx.cells()));
+    });
+    let lookups = Arc::new(AtomicUsize::new(0));
+    let count = lookups.clone();
+    let explainer = Explainer::new(5.0, move |control| {
+        count.fetch_add(1, Ordering::Relaxed);
+        by_state(control)
+    });
+    set_explainer(fixture.ctx(), Some(explainer));
+    fixture.settle();
+    fixture.key(Key::Tab, Modifiers::NONE).key(Key::Tab, Modifiers::SHIFT);
+    wait(&mut fixture, 5.5);
+    assert!(shown(&fixture, "clips.header.name works").is_some(), "the premise: the keyboard is on the header");
+    let in_three_passes = |fixture: &mut Fixture| {
+        fixture.idle(2);
+        let before = lookups.load(Ordering::Relaxed);
+        fixture.idle(3);
+        lookups.load(Ordering::Relaxed) - before
+    };
+    assert!(in_three_passes(&mut fixture) >= 3, "the premise: its node is described in each pass");
+    fixture.ctx().disable_accesskit();
+    assert_eq!(in_three_passes(&mut fixture), 0, "no node to describe: nothing is looked up again");
+}
+
 /// Shows the button "split" of [`split_view`]: a view that replays its last run while nothing it reads changes.
 #[derive(MemoProps)]
 struct Split {}
