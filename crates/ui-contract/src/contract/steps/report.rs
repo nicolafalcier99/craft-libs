@@ -379,10 +379,25 @@ impl<'a> PartIndex<'a> {
     }
 }
 
-/// The automation key of the part `part`, as its node reports it.
-pub(crate) fn part_key(p: &dyn ErasedPass<'_>, part: PartRef) -> Option<std::sync::Arc<str>> {
+/// What the node of a part tells an app's explanation of it.
+pub(crate) struct PartFacts {
+    /// The part's automation key.
+    pub key: Option<std::sync::Arc<str>>,
+    /// The node's own enabled state.
+    pub enabled: bool,
+    /// The name of the button the node is.
+    pub button: Option<String>,
+}
+
+/// The facts of the part `part`, as its node reports them: it builds the component's whole access data.
+pub(crate) fn part_facts(p: &dyn ErasedPass<'_>, part: PartRef) -> Option<PartFacts> {
     let (access, _) = p.access();
-    key_of_part(&access, part, p.core_ref().resolved.automation_key)
+    let node = access.nodes.iter().find(|node| node.part == part)?;
+    let button = match &node.name {
+        access::Name::Text(name) if node.role == Role::BUTTON => Some(name.clone()),
+        _ => None,
+    };
+    Some(PartFacts { key: key_of_part(&access, part, p.core_ref().resolved.automation_key), enabled: node.enabled, button })
 }
 
 /// The key `access` gives the part `part` of the component keyed `owner`.
@@ -399,12 +414,14 @@ pub(crate) fn report_parts(core: &CxCore<'_>, decls: &Decls, nodes: &mut [SubNod
     if let Some(explainer) = focused
         && let Some(node) = nodes.iter_mut().find(|node| core.active == Some(node.part))
     {
+        let greyed = core.results.get(&(node.part.key, node.part.index)).is_some_and(|result| result.inactive)
+            || faces.iter().any(|face| face.part == node.part && !face.enabled);
         let key = node
             .key
             .clone()
             .or_else(|| node.key_part.as_deref().zip(core.resolved.automation_key).map(|(part, owner)| access::part_key(owner, part)));
         if let Some(key) = key
-            && let Some(text) = explainer.explain(&explain::Explained::key(&key).enabled(core.resolved.enabled && node.enabled))
+            && let Some(text) = explainer.explain(&explain::Explained::key(&key).enabled(core.resolved.enabled && node.enabled && !greyed))
         {
             node.description = Some(match node.description.take() {
                 Some(description) => format!("{description}\n{text}"),

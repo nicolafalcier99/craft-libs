@@ -945,9 +945,12 @@ pub(crate) struct MemberNode {
     pub reported: bool,
     /// The item component's `Props::automation_key`, written as the author id of the member node.
     pub automation_key: Option<std::sync::Arc<str>>,
+    /// The collection's focus and visible focus, on the member the keyboard is on.
+    pub focus: Flags,
 }
 
-/// What a member's show leaves for the collection: its output, and its tooltip while the pointer rests on it.
+/// What a member's show leaves for the collection: its output, and its tooltip while the pointer rests on it or the
+/// keyboard is on it.
 pub(crate) struct MemberShown<O> {
     pub output: O,
     pub tip: Option<crate::contract::tooltip::MemberTip>,
@@ -1018,37 +1021,43 @@ pub(crate) fn member_show<C: Show>(
     item.paint_over(&mut super::paint_ui(ui, env, cx.core, &*style), &cx);
     steps::unfade(ui, cx.core, fade);
     ui.set_clip_rect(outer_clip);
+    let mut reported = None;
     if node.reported {
         let mut access = Access::default();
         #[cfg(feature = "testing")]
         crate::runtime::measure::count_access_build(&ctx);
         item.access(&mut access, &cx);
-        let member_node = report_member(cx.core, &access, node, C::ROLE);
+        let member_node = report_member(cx.core, &access, (node, enabled), C::ROLE);
         let paint = cx.core.paint.borrow();
         steps::report_parts(cx.core, &decls, &mut access.nodes, &paint.faces, member_node);
+        reported = Some(access);
     }
     crate::contract::cx::write_cursor(cx.core);
-    // The hovered part's key, built only while the app has explanations.
-    let cell = crate::contract::tooltip::cell_under(&ctx, id, cx.core.response.layer_id);
-    let explains = cx.core.response.hovered() && crate::contract::explain::explainer(&ctx).is_some();
-    let under = explains
-        .then(|| decls.parts().iter().find(|decl| cx.core.results.get(&(decl.key, decl.index)).is_some_and(|result| result.hovered)))
-        .flatten()
-        .map(|decl| PartRef { key: decl.key, index: decl.index });
-    let explained = under.and_then(|part| {
-        let mut access = Access::default();
-        item.access(&mut access, &cx);
-        let key = steps::key_of_part(&access, part, cx.core.resolved.automation_key)?;
-        Some((part, key, crate::runtime::access::sub_node_id(cx.core.id, part)))
-    });
-    let explained = cell.map(|cell| (cell.part, cell.key, cell.node)).or(explained);
+    use crate::contract::tooltip::{MemberPartFacts, MemberPartOf, member_part};
+    let part_facts = |part| {
+        let facts = |access: &Access| {
+            let enabled = access.nodes.iter().find(|node| node.part == part).is_none_or(|node| node.enabled);
+            MemberPartFacts { key: steps::key_of_part(access, part, cx.core.resolved.automation_key), enabled }
+        };
+        match &reported {
+            Some(access) => facts(access),
+            None => member_part(&ctx, MemberPartOf { member: id, part, enabled, key: node.automation_key.clone() }, || {
+                let mut access = Access::default();
+                #[cfg(feature = "testing")]
+                crate::runtime::measure::count_access_build(&ctx);
+                item.access(&mut access, &cx);
+                facts(&access)
+            }),
+        }
+    };
+    let explained = member_target(cx.core, &decls, (node, row, enabled), &part_facts);
     let tip = member_tip(cx.core, &decls, node.part, tooltip, row, explained);
     MemberShown { output: item.finish(cx), tip }
 }
 
 /// The member's own sub-node of the collection's node: the facts the item's `access` declared, its row's place and
 /// flags. Returns the node's id, which its parts' nodes attach to.
-fn report_member(core: &CxCore<'_>, access: &Access, node: &MemberNode, role: crate::contract::Role) -> Id {
+fn report_member(core: &CxCore<'_>, access: &Access, (node, enabled): (&MemberNode, bool), role: crate::contract::Role) -> Id {
     use crate::runtime::access::{Name, SubDecl, SubNode};
     let name = match &access.name {
         Name::FromLabel => Name::Text(core.paint.borrow().elided.clone().unwrap_or_else(|| core.resolved.label.to_owned())),
@@ -1057,6 +1066,17 @@ fn report_member(core: &CxCore<'_>, access: &Access, node: &MemberNode, role: cr
     let mut sub = SubNode::new(node.part, access.role.unwrap_or(role));
     sub.name = name;
     sub.description = access.description.clone().or_else(|| core.resolved.description.map(str::to_owned));
+    // The member the keyboard is on is explained on its own node, as a focused component is on its.
+    if node.focus.contains(Flags::FOCUSED)
+        && let Some(key) = &node.automation_key
+        && let Some(explainer) = crate::contract::explain::explainer(&core.ctx)
+        && let Some(text) = explainer.explain(&crate::contract::explain::Explained::key(key).enabled(enabled))
+    {
+        sub.description = Some(match sub.description.take() {
+            Some(description) => format!("{description}\n{text}"),
+            None => text,
+        });
+    }
     sub.value = access.value.clone();
     sub.color = access.color;
     sub.numeric = access.numeric.clone();
@@ -1088,34 +1108,75 @@ fn report_member(core: &CxCore<'_>, access: &Access, node: &MemberNode, role: cr
     crate::runtime::access::sub_node_id(node.owner, node.part)
 }
 
-/// The tooltip of a hovered member: its hovered part's, else its own. A part's subject is keyed by the member, so two
-/// members' same part are two subjects. A hovered part with a key and no tooltip gives a tip with no text, for the
-/// app's explanation of it (`explained`: the part, its key and its node).
+/// A member's part as the collection's tooltip knows it: keyed by the member, so two members' same part are two.
+fn part_of_member(member: PartRef, part: PartRef) -> PartRef {
+    let hash = member.index.unwrap_or(0);
+    part.key.at(part.index.map_or(hash, |index| hash ^ index.rotate_left(32)))
+}
+
+/// What the app may explain of a member the pointer or the keyboard is on: the toggle cell or the part under the pointer,
+/// else the member itself, by its own key. `part_facts` gives a part's key and its node's enabled state. `None` while
+/// the app has no explanations, and while a press or a drag that is not on the member runs.
+fn member_target(
+    core: &CxCore<'_>,
+    decls: &crate::contract::cx::Decls,
+    (node, row, enabled): (&MemberNode, Rect, bool),
+    part_facts: &dyn Fn(PartRef) -> crate::contract::tooltip::MemberPartFacts,
+) -> Option<crate::contract::tooltip::MemberTarget> {
+    use crate::contract::tooltip::{MemberTarget, cell_under, part_under};
+    use crate::runtime::{access::sub_node_id, drag, pointer};
+    let (ctx, id) = (&core.ctx, core.id);
+    // (a disabled member reports no hover, but explains itself all the same)
+    let over = core.response.hovered() || (!enabled && pointer::hovers(ctx, id));
+    if !(over || node.focus.contains(Flags::FOCUS_VISIBLE)) || crate::contract::explain::explainer(ctx).is_none() {
+        return None;
+    }
+    if let Some((cell, pressed)) = cell_under(ctx, id, core.response.layer_id) {
+        return Some(cell.target(pressed));
+    }
+    let pressed = core.press.phase.is_press();
+    let elsewhere = pointer::press_captured(ctx) && !pressed;
+    if over
+        && !elsewhere
+        && !drag::running(ctx)
+        && let Some((part, result)) = part_under(core, decls.parts(), id)
+    {
+        let acts = decls.parts().iter().any(|decl| decl.key == part.key && decl.index == part.index && decl.sense.takes_press());
+        let crate::contract::tooltip::MemberPartFacts { key, enabled: on } = part_facts(part);
+        // The close button of a tab, with a text or without one, is not the tab.
+        if acts || key.is_some() {
+            let enabled = enabled && on && !result.inactive;
+            let (part, node) = (part_of_member(node.part, part), sub_node_id(id, part));
+            return Some(MemberTarget { part, rect: result.rect, node, key, enabled, falls_back: false, pressed });
+        }
+    }
+    let (key, of) = (node.automation_key.clone(), sub_node_id(node.owner, node.part));
+    Some(MemberTarget { part: node.part, rect: row, node: of, key, enabled, falls_back: true, pressed })
+}
+
+/// The tooltip of a hovered member: its hovered part's, else its own. A member the app may explain (`explained`) gives a
+/// tip with no text where it has no tooltip, and where only the keyboard is on it.
 fn member_tip(
     core: &CxCore<'_>,
     decls: &crate::contract::cx::Decls,
     member: PartRef,
     own: Option<crate::contract::Tooltip>,
     row: Rect,
-    explained: Option<(PartRef, std::sync::Arc<str>, Id)>,
+    explained: Option<crate::contract::tooltip::MemberTarget>,
 ) -> Option<crate::contract::tooltip::MemberTip> {
     use crate::contract::tooltip::MemberTip;
-    if !core.response.hovered() && explained.is_none() {
-        return None;
-    }
+    let hovered = core.response.hovered();
     let pressed = core.press.phase.is_press();
-    let hash = member.index.unwrap_or(0);
-    let subject = |part: PartRef| part.key.at(part.index.map_or(hash, |index| hash ^ index.rotate_left(32)));
-    let part = decls.iter().find_map(|(decl, extras)| {
+    let tip =
+        |part: PartRef, spec: Option<crate::contract::TooltipSpec>, rect: Rect| MemberTip { part, hovered, spec, rect, pressed, explained: None };
+    let part = decls.iter().filter(|_| hovered).find_map(|(decl, extras)| {
         let result = core.results.get(&(decl.key, decl.index)).filter(|result| result.hovered)?;
-        let tip = extras.tooltip.as_ref()?;
-        let part = subject(PartRef { key: decl.key, index: decl.index });
-        Some(MemberTip { part, spec: Some(tip.spec().clone()), rect: result.rect, pressed, explained: None })
+        let spec = extras.tooltip.as_ref()?.spec().clone();
+        Some(tip(part_of_member(member, PartRef { key: decl.key, index: decl.index }), Some(spec), result.rect))
     });
-    let tip = part.or_else(|| own.map(|tip| MemberTip { part: member, spec: Some(tip.spec().clone()), rect: row, pressed, explained: None }));
-    let Some((under, key, node)) = explained else { return tip };
-    let rect = core.results.get(&(under.key, under.index)).map_or(row, |result| result.rect);
-    let mut tip = tip.unwrap_or_else(|| MemberTip { part: subject(under), spec: None, rect, pressed, explained: None });
-    tip.explained = Some((key, node));
-    Some(tip)
+    let named = part.or_else(|| own.filter(|_| hovered).map(|own| tip(member, Some(own.spec().clone()), row)));
+    let Some(explained) = explained else { return named };
+    let hovered = hovered || crate::runtime::pointer::hovers(&core.ctx, core.id);
+    let shown = named.unwrap_or_else(|| tip(explained.part, None, explained.rect));
+    Some(MemberTip { hovered, explained: Some(explained), ..shown })
 }

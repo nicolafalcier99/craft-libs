@@ -3,12 +3,11 @@
 use super::{ITEM_NODE, ItemsHooks, Placement, TOGGLE_CELL, key_hash, section_part};
 use crate::contract::collection::{ActivateOn, CollectionEvent, ContextMenuRequest, LeadSource, OpenChange};
 use crate::contract::cx::Pointer as _;
-use crate::contract::tooltip::{CellKey, CellKeys};
+use crate::contract::tooltip::{self, CellKey};
 use crate::contract::{Collection, Cx};
 use crate::runtime::access::{self, Role};
 use crate::runtime::focus;
-use crate::runtime::pass_state;
-use craft_behavior::ColumnKey;
+use craft_behavior::{ColumnKey, PressState};
 use egui::{Context, Id, Rect};
 
 impl<C: Collection> ItemsHooks<'_, '_, C> {
@@ -73,8 +72,9 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
         &self,
         ctx: &Context,
         (id, item, row_key): (Id, Id, Option<&str>),
-        key: &C::Key,
-        cells: &[(ColumnKey, Rect)],
+        (at, key): (usize, &C::Key),
+        (cells, enabled): (&[(ColumnKey, Rect)], bool),
+        press: PressState,
         env: &crate::runtime::env::EnvView<'_>,
     ) {
         if crate::contract::explain::explainer(ctx).is_none() {
@@ -88,11 +88,12 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
                 let whole = self.header.toggle_cell(ctx, item, &column, env).and_then(|cell| cell.key);
                 let name = whole.or_else(|| Some(access::part_key(row_key?, toggle.automation_part.unwrap_or(&column.part()))))?;
                 let part = TOGGLE_CELL.at(key_hash(&(super::members::item_hash(ctx, id, key), &column)));
-                Some(CellKey { part, rect: *rect, key: name, node: access::sub_node_id(id, part) })
+                let enabled = enabled && self.source.enabled(at) && self.toggle_open(at, &column);
+                Some(CellKey { part, rect: *rect, key: name, node: access::sub_node_id(id, part), enabled })
             })
             .collect();
-        let pass = ctx.cumulative_pass_nr();
-        pass_state::with::<CellKeys, _>(ctx, |held| held.0.insert(item, (pass, left)));
+        let pressed_at = press.phase.start().filter(|_| press.phase.is_press()).map(|start| start.origin);
+        tooltip::leave_cells(ctx, item, left, pressed_at);
     }
 
     /// The collection's node for the section row `at` that the component does not lay out itself: a heading named by

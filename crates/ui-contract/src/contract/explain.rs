@@ -5,7 +5,8 @@
 //! shows after the usual delay; the same box then grows, the explanation on the lines under the name. A control with no
 //! tooltip shows the explanation alone. A box with rich content keeps its content and takes no explanation.
 //!
-//! With no explainer nothing changes. The lookup runs only while the pointer or the keyboard is on a control.
+//! With no explainer nothing changes. The lookup runs once when the pointer or the keyboard comes to a control and once
+//! when the control's enabled state or the explainer changes: an app whose texts change hands over a new explainer.
 
 use crate::runtime::egui::memory::Service;
 use egui::Context;
@@ -53,16 +54,25 @@ pub struct Explainer {
     lookup: Arc<Lookup>,
 }
 
+/// The longest rest before an explanation, in seconds: an hour.
+const LONGEST_WAIT: f64 = 3600.0;
+
 impl Explainer {
-    /// Explanations from `lookup`, shown after `wait` seconds of rest.
+    /// Explanations from `lookup`, shown after `wait` seconds of rest. A wait below 0 counts as 0, one above an hour
+    /// (infinity too) as an hour, and one that is not a number as an hour, so a broken setting shows no box early.
     pub fn new(wait: f64, lookup: impl Fn(&Explained<'_>) -> Option<String> + Send + Sync + 'static) -> Self {
-        let wait = if wait.is_finite() { wait.max(0.0) } else { 0.0 };
+        let wait = if wait.is_nan() { LONGEST_WAIT } else { wait.clamp(0.0, LONGEST_WAIT) };
         Explainer { wait, lookup: Arc::new(lookup) }
     }
 
     /// The seconds of rest before an explanation shows.
     pub fn wait(&self) -> f64 {
         self.wait
+    }
+
+    /// Whether `other` is this explainer or a clone of it.
+    pub(crate) fn same(&self, other: &Explainer) -> bool {
+        Arc::ptr_eq(&self.lookup, &other.lookup)
     }
 
     /// The explanation of `control`, if the app has one.

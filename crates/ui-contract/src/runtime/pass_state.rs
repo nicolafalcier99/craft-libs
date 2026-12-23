@@ -94,6 +94,7 @@ pass_state! {
         elisions: crate::runtime::egui::painted::Elisions,
         tooltip_grace: crate::contract::tooltip::Grace,
         tooltip_cells: crate::contract::tooltip::CellKeys,
+        tooltip_member: crate::contract::tooltip::MemberPart,
         gestures: crate::runtime::edit::Gestures,
         reveals: crate::contract::steps::scroll_owner::Reveals,
         scroll_moves: crate::contract::steps::scroll_owner::ScrollMoves,

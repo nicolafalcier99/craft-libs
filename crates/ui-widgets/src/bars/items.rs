@@ -580,8 +580,11 @@ impl Component for BarItems {
         }
         if let Some(laid) = &self.laid {
             for &(index, _) in &laid.shown {
-                if let Some(key) = &laid.present[index].item.automation_key {
-                    access.node(ITEM.at(index as u64), Role::BUTTON).full_key(key.clone());
+                let shown = &laid.present[index];
+                if let Some(key) = &shown.item.automation_key {
+                    let node = access.node(ITEM.at(index as u64), Role::BUTTON);
+                    node.enabled = shown.item.enabled && shown.resolved.enabled;
+                    node.full_key(key.clone());
                 }
             }
         }

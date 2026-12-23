@@ -18,14 +18,21 @@
 //!
 //! An app's explanation of a control ([`explain`](super::explain)) joins the same box after its own, longer rest,
 //! counted from the pointer's or the keyboard's arrival: the grace that shows a neighbour's name at once never brings
-//! an explanation early. The box takes the side the grown card fits on from the start, so it does not jump as it grows.
+//! an explanation early. A press hides it until the pointer leaves what it explains. The box takes the side and the
+//! place the grown card fits in from the start, so it does not jump as it grows. The app is asked for the text once for
+//! each part the pointer comes to, not in every pass, and not while a press or a drag keeps the box hidden.
+//!
+//! What is explained is the toggle cell, the member or the part under the pointer, by its own key and its own enabled
+//! state. One the app has no text for is explained as the component it belongs to, unless it is a control of its own.
+//!
+//! A box that fades out stays what and where it was: the pointer has left what it would be built from.
 
 use super::cx::{Decls, PartExtras};
 use super::explain::{self, Explained, Explainer};
 use super::overlay::{self, Anchor, Layer, Overlay, Place};
 use super::{Common, Component, Cx, Props as _, Show, TipFn, Tooltip, TooltipAt, TooltipSpec, TooltipWhen};
 use crate::primitives::sensing::PartDecl;
-use crate::primitives::{TextEnv, TextRun, Wrap};
+use crate::primitives::{PartResult, TextEnv, TextRun, Wrap};
 use crate::runtime::access::scope::LabelPatch;
 use crate::runtime::access::{Access, Name};
 use crate::runtime::egui::memory as store;
@@ -48,8 +55,12 @@ pub const DELAY: f64 = 0.6;
 pub const GRACE: f64 = 0.3;
 /// A menu needs this much room on one side, in points, for a tooltip to appear beside it.
 const MIN_BESIDE: f32 = 120.0;
+/// How wide a card with an explanation wraps, in points: lines short enough to read.
+const EXPLAIN_WRAP: f32 = 300.0;
+/// The least room, in points, an explanation wraps into beside the window's edge. With less, the box moves off the edge.
+const EXPLAIN_LEAST: f32 = 200.0;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct TipState {
     since: Option<f64>,
     shown: bool,
@@ -57,17 +68,121 @@ struct TipState {
     subject: Option<PartRef>,
     /// A press on the subject hid the tooltip; it stays hidden until neither the pointer nor the keyboard is on it.
     dismissed: bool,
-    /// When the pointer or the keyboard arrived on what the explanation explains, and on which part.
-    explain: Option<(Option<PartRef>, f64)>,
+    /// The rest on what the app may explain; `None` while the pointer and the keyboard are off it.
+    rest: Option<Rest>,
+    /// What the box showed last, for its fade.
+    drawn: Option<Drawn>,
 }
 
-/// The explanation a call's control has, and where it hangs when the box holds nothing else.
-struct Explanation {
-    text: String,
-    wait: f64,
+/// What tells one thing to explain from the next. While it stays the same the app is not asked again.
+#[derive(Clone, PartialEq)]
+struct Target {
+    /// The part, `None` for the component itself.
+    part: Option<PartRef>,
+    /// The key the app knows it by, where it is known without the component's access data: a member's, a toggle cell's
+    /// and the component's own.
+    key: Option<std::sync::Arc<str>>,
+    command: Option<std::sync::Arc<str>>,
+    enabled: bool,
+    /// The part takes a press: one that greys out may only stop to.
+    takes_press: bool,
+}
+
+/// The app's text for a target.
+#[derive(Clone)]
+struct Found {
+    text: std::sync::Arc<str>,
+    /// The part it explains, `None` for the whole component.
+    part: Option<PartRef>,
+}
+
+/// The pointer's or the keyboard's rest on a target.
+#[derive(Clone)]
+struct Rest {
+    target: Target,
+    explainer: Explainer,
+    /// The app's answer; the outer `None` until it is asked.
+    found: Option<Option<Found>>,
+    since: f64,
+    /// A press on it hid the explanation until the pointer leaves what it explains.
+    dismissed: bool,
+}
+
+impl Rest {
+    /// The rest in this pass: `held` while it is on the same target. A target explained by the same text as the one
+    /// before (two parts of one button) keeps its time and its press. `quiet` while a press or a drag keeps every box
+    /// hidden: the app is asked, and the wait starts, once that is over.
+    fn on(held: Option<Rest>, explain: &Explain<'_>, quiet: bool, now: f64) -> Rest {
+        let (mut rest, before) = match held {
+            Some(rest) if rest.target == explain.target && rest.explainer.same(&explain.explainer) => (rest, None),
+            before => {
+                let (target, explainer) = (explain.target.clone(), explain.explainer.clone());
+                (Rest { target, explainer, found: None, since: now, dismissed: false }, before)
+            }
+        };
+        // (a pressed target needs no text: it shows none until the pointer has left it)
+        if rest.found.is_none() && !quiet && !rest.dismissed {
+            let found = (explain.look)(&rest.explainer);
+            rest.since = now;
+            if let Some(before) = before
+                && let (Some(held), Some(new)) = (before.found.as_ref().and_then(Option::as_ref), &found)
+                && held.part == new.part
+            {
+                (rest.since, rest.dismissed) = (before.since, before.dismissed);
+            }
+            rest.found = Some(found);
+        }
+        rest.dismissed |= explain.pressed;
+        rest
+    }
+
+    /// The explanation the box shows or will show, with the moment it is due.
+    fn due(&self) -> Option<(&Found, f64)> {
+        let found = self.found.as_ref()?.as_ref().filter(|_| !self.dismissed)?;
+        Some((found, self.since + self.explainer.wait()))
+    }
+}
+
+/// Where an explanation hangs when the box holds nothing else, and the node it describes.
+#[derive(Clone, Copy)]
+struct Spot {
     part: Option<PartRef>,
     rect: Rect,
+    node: egui::Id,
+}
+
+/// What the app may explain under the pointer or the keyboard.
+struct Explain<'a> {
+    explainer: Explainer,
+    target: Target,
+    /// Where the target is.
+    spot: Spot,
+    /// Where the component is, for a target explained as the component.
+    whole: Spot,
+    /// A press on the target or the component runs.
+    pressed: bool,
+    /// Asks the app. It may build the component's access data.
+    look: &'a dyn Fn(&Explainer) -> Option<Found>,
+}
+
+impl Explain<'_> {
+    fn spot_of(&self, found: &Found) -> Spot {
+        if found.part.is_some() { self.spot } else { self.whole }
+    }
+}
+
+/// A box as it was last shown.
+#[derive(Clone)]
+struct Drawn {
+    place: Place,
+    /// What it hung from, in screen space.
+    anchor: Rect,
+    subject: Option<PartRef>,
     describes: Option<egui::Id>,
+    text: String,
+    grown: bool,
+    wrap: Option<f32>,
+    size: Option<Vec2>,
 }
 
 /// When the last tooltip of the context hid.
@@ -82,20 +197,51 @@ pub(crate) struct CellKey {
     pub rect: Rect,
     pub key: std::sync::Arc<str>,
     pub node: egui::Id,
+    /// The cell takes a press.
+    pub enabled: bool,
 }
 
-/// The toggle cells left for the row under the pointer, by the row's id, each with the pass that left them.
-#[derive(Default)]
-pub(crate) struct CellKeys(pub std::collections::HashMap<egui::Id, (u64, Vec<CellKey>)>);
+/// The toggle cells of one row, as its collection left them.
+struct LeftCells {
+    viewport: egui::ViewportId,
+    pass: u64,
+    row: egui::Id,
+    cells: Vec<CellKey>,
+    /// Where the press the collection holds began, in screen space.
+    press: Option<egui::Pos2>,
+}
 
-/// The toggle cell left for the row `row` that holds the pointer.
-pub(crate) fn cell_under(ctx: &egui::Context, row: egui::Id, layer: areas::Layer) -> Option<CellKey> {
-    // Only the row under the pointer has an entry, and only while the app has explanations.
-    let pass = ctx.cumulative_pass_nr();
-    let left = pass_state::with::<CellKeys, _>(ctx, |cells| cells.0.get(&row).filter(|(left_in, _)| *left_in == pass).map(|(_, left)| left.clone()))?;
+/// The toggle cells left for the rows under the pointer in the running pass; the ones of older passes are dropped as
+/// new ones come.
+#[derive(Default)]
+pub(crate) struct CellKeys(Vec<LeftCells>);
+
+/// Leaves the toggle cells of the row `row` for its tooltip. `press` is where a press the collection holds began: the
+/// collection takes the press on a cell, not the row.
+pub(crate) fn leave_cells(ctx: &egui::Context, row: egui::Id, cells: Vec<CellKey>, press: Option<egui::Pos2>) {
+    if cells.is_empty() {
+        return;
+    }
+    let (viewport, pass) = (pass::current_viewport(ctx), ctx.cumulative_pass_nr());
+    pass_state::with::<CellKeys, _>(ctx, |held| {
+        held.0.retain(|left| left.viewport != viewport || left.pass == pass);
+        held.0.push(LeftCells { viewport, pass, row, cells, press });
+    });
+}
+
+/// The toggle cell left for the row `row` that holds the pointer, and whether the collection holds a press on it.
+pub(crate) fn cell_under(ctx: &egui::Context, row: egui::Id, layer: areas::Layer) -> Option<(CellKey, bool)> {
+    let (viewport, pass) = (pass::current_viewport(ctx), ctx.cumulative_pass_nr());
+    let (cells, press) = pass_state::with::<CellKeys, _>(ctx, |held| {
+        // Empty for every row unless the app has explanations and the pointer is on a row with toggle cells.
+        let left = held.0.iter().find(|left| left.row == row && left.pass == pass && left.viewport == viewport)?;
+        Some((left.cells.clone(), left.press))
+    })?;
     let pos = ctx.input(|input| input.pointer.latest_pos())?;
     let to_screen = areas::layer_to_screen(ctx, layer);
-    left.into_iter().find(|cell| (to_screen * cell.rect).contains(pos))
+    let cell = cells.into_iter().find(|cell| (to_screen * cell.rect).contains(pos))?;
+    let pressed = press.is_some_and(|origin| (to_screen * cell.rect).contains(origin));
+    Some((cell, pressed))
 }
 
 /// What step 16 hands the tooltip: the component's facts and the pass's `Ui`.
@@ -112,8 +258,8 @@ pub(crate) struct TipIn<'a> {
     pub canvas_control: bool,
     /// The validity message no enclosing container shows as its status line (step 16's report).
     pub message: Option<String>,
-    /// The automation key of one of the component's parts.
-    pub part_key: &'a dyn Fn(PartRef) -> Option<std::sync::Arc<str>>,
+    /// What the node of one of the component's parts tells of it. It builds the component's access data.
+    pub part_facts: &'a dyn Fn(PartRef) -> Option<super::steps::PartFacts>,
 }
 
 /// The text a tooltip shows for `spec`: the disabled text while disabled.
@@ -200,16 +346,32 @@ pub fn with_chord(base: &str, chord: &craft_keymap::Chord, os: craft_keymap::Pla
     format!("{base} ({})", chord.display(os))
 }
 
-/// The tooltip of a member of a collection's run (`Collection::MEMBERS`) the pointer rests on: shown by the
-/// collection's step 16 as a part's, under the collection's timer, with the member's part as its subject.
+/// The tooltip of a member of a collection's run (`Collection::MEMBERS`) the pointer rests on, or of the one the
+/// keyboard is on: shown by the collection's step 16 as a part's, under the collection's timer, with the member's part
+/// as its subject.
 pub(crate) struct MemberTip {
     pub part: PartRef,
-    /// `None` for a part that only has an explanation.
+    /// The pointer is on it, not only the keyboard.
+    pub hovered: bool,
+    /// `None` for one that may only have an explanation.
     pub spec: Option<TooltipSpec>,
     pub rect: Rect,
     pub pressed: bool,
-    /// The automation key of the hovered part and its node, for the app's explanation.
-    pub explained: Option<(std::sync::Arc<str>, egui::Id)>,
+    /// What the app may explain of it, while the app has explanations.
+    pub explained: Option<MemberTarget>,
+}
+
+/// The member, its part or its toggle cell the app may explain.
+#[derive(Clone)]
+pub(crate) struct MemberTarget {
+    pub part: PartRef,
+    pub rect: Rect,
+    pub node: egui::Id,
+    pub key: Option<std::sync::Arc<str>>,
+    pub enabled: bool,
+    /// With no text of its own it is explained as its component: not a part or a toggle cell, whose action is its own.
+    pub falls_back: bool,
+    pub pressed: bool,
 }
 
 /// A part's tooltip, for the part the pointer is over or the keyboard is on.
@@ -291,8 +453,6 @@ pub(crate) fn run(core: &super::CxCore<'_>, input: TipIn<'_>) {
     let part = part.filter(|_| cut.is_none());
     let member_pressed =
         core.member_tip.as_ref().filter(|member| part.as_ref().is_some_and(|tip| tip.part == member.part)).map(|member| member.pressed);
-    // A member's part with no tooltip is pressed in the member, not in the collection.
-    let explained_pressed = core.member_tip.as_ref().is_some_and(|member| member.spec.is_none() && member.pressed);
     let (spec, rect, hovered, subject) = match (&part, &cut) {
         (Some(part), _) => (Some(part.spec), part.rect, part.hovered || keyboard, Some(part.part)),
         (None, Some(cut)) => (None, cut.rect, cut.hovered || keyboard, Some(cut.part)),
@@ -301,7 +461,10 @@ pub(crate) fn run(core: &super::CxCore<'_>, input: TipIn<'_>) {
         (None, None) => (
             core.resolved.tooltip.map(Tooltip::spec),
             core.rect,
-            core.response.hovered() || (!core.response.enabled() && crate::runtime::pointer::hovers(&core.ctx, core.id)) || keyboard,
+            core.response.hovered()
+                || (!core.response.enabled() && crate::runtime::pointer::hovers(&core.ctx, core.id))
+                || core.member_tip.as_ref().is_some_and(|member| member.explained.is_some())
+                || keyboard,
             None,
         ),
     };
@@ -321,10 +484,24 @@ pub(crate) fn run(core: &super::CxCore<'_>, input: TipIn<'_>) {
             .unwrap_or_else(|| core.press.phase.is_press()),
         None => core.press.phase.is_press() || core.results.values().any(|result| result.press.phase.is_press()),
     };
-    let (declared, part_key) = (input.parts, input.part_key);
-    let cell = cell_under(&core.ctx, core.id, core.response.layer_id);
+    // Only an item of a collection has toggle cells, and a member of a run took its own.
+    let cell = core.env.facts_of(core.id).and_then(|_| cell_under(&core.ctx, core.id, core.response.layer_id));
     let hovered = hovered || cell.is_some();
-    let explaining = || explanation_of(core, cell.as_ref(), declared, part_key, keyboard);
+    let plain = part.is_some() || input.rich.is_none();
+    let explainer = if hovered && input.env.tooltips && plain { explain::explainer(&core.ctx) } else { None };
+    let explained = explainer.map(|explainer| (explainer, target_of(core, cell, input.parts, keyboard)));
+    let look = |explainer: &Explainer| {
+        let (_, pointed) = explained.as_ref()?;
+        look_up(core, explainer, pointed, input.parts, input.part_facts)
+    };
+    let explain = explained.as_ref().map(|(explainer, pointed)| Explain {
+        explainer: explainer.clone(),
+        target: pointed.target.clone(),
+        spot: pointed.spot,
+        whole: Spot { part: None, rect: core.rect, node: core.id },
+        pressed: pointed.pressed || core.press.phase.is_press() || core.results.values().any(|result| result.press.phase.is_press()),
+        look: &look,
+    });
     let call = TipCall {
         ctx: &core.ctx,
         owner: core.memory.owner(),
@@ -337,88 +514,183 @@ pub(crate) fn run(core: &super::CxCore<'_>, input: TipIn<'_>) {
         spec,
         at_pointer: false,
         wants_input: hovered,
-        pressed: pressed || explained_pressed,
+        pressed,
         // A list, menu or panel the component opened hangs where its tooltip would, so none of its tooltips shows over it,
         // however it was opened.
         opened: core.state.flags.contains(Flags::OPEN),
         subject,
         describes: subject.is_none().then_some(core.id),
-        explain: &explaining,
+        explain,
     };
     show_tip(call);
 }
 
 /// The part under the pointer, else the keyboard's active one. A disabled part reports no hover, so a part whose rect
 /// holds the pointer counts while the component is hovered.
-fn pointed_part(core: &super::CxCore<'_>, parts: &Decls, keyboard: bool) -> Option<(PartRef, Rect)> {
+fn pointed_part<'a>(core: &'a super::CxCore<'_>, parts: &Decls, keyboard: bool) -> Option<(PartRef, &'a PartResult)> {
+    if let Some(found) = part_under(core, parts.parts(), core.id) {
+        return Some(found);
+    }
+    let active = core.active.filter(|_| keyboard)?;
+    core.results.get(&(active.key, active.index)).map(|result| (active, result))
+}
+
+/// The part under the pointer of the component or the member `id`, a disabled one too.
+pub(crate) fn part_under<'a>(core: &'a super::CxCore<'_>, parts: &[PartDecl], id: egui::Id) -> Option<(PartRef, &'a PartResult)> {
     let at = |decl: &PartDecl| {
         let part = PartRef { key: decl.key, index: decl.index };
         core.results.get(&(part.key, part.index)).map(|result| (part, result))
     };
-    if let Some(found) = parts.parts().iter().filter_map(at).find(|(_, result)| result.hovered) {
-        return Some((found.0, found.1.rect));
+    if let Some(found) = parts.iter().filter_map(at).find(|(_, result)| result.hovered) {
+        return Some(found);
     }
-    if core.response.hovered() || pointer::hovers(&core.ctx, core.id) {
-        let pos = core.ctx.input(|input| input.pointer.latest_pos())?;
-        let under = parts
-            .parts()
-            .iter()
-            .filter_map(at)
-            .find(|(_, result)| (areas::layer_to_screen(&core.ctx, core.response.layer_id) * result.rect).contains(pos));
-        if let Some((part, result)) = under {
-            return Some((part, result.rect));
-        }
+    if !core.response.hovered() && !pointer::hovers(&core.ctx, id) {
+        return None;
     }
-    let active = core.active.filter(|_| keyboard)?;
-    core.results.get(&(active.key, active.index)).map(|result| (active, result.rect))
+    let pos = core.ctx.input(|input| input.pointer.latest_pos())?;
+    let to_screen = areas::layer_to_screen(&core.ctx, core.response.layer_id);
+    parts.iter().filter_map(at).find(|(_, result)| (to_screen * result.rect).contains(pos))
 }
 
-/// The app's explanation of the part under the pointer or the keyboard, else of the component.
-fn explanation_of(
-    core: &super::CxCore<'_>,
-    cell: Option<&CellKey>,
-    parts: &Decls,
-    part_key: &dyn Fn(PartRef) -> Option<std::sync::Arc<str>>,
-    keyboard: bool,
-) -> Option<Explanation> {
-    let explainer: Explainer = explain::explainer(&core.ctx)?;
+/// What the pointer or the keyboard is on, found with none of the component's access data.
+struct Pointed {
+    target: Target,
+    spot: Spot,
+    pressed: bool,
+    from: From,
+}
+
+/// What a target is: how the app is asked for its text.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum From {
+    /// A member or a toggle cell: its key is known.
+    Keyed {
+        falls_back: bool,
+    },
+    /// A part of the component: its node knows its key.
+    Part(PartRef),
+    Component,
+}
+
+/// The member, the toggle cell or the part under the pointer or the keyboard, else the component.
+fn target_of(core: &super::CxCore<'_>, cell: Option<(CellKey, bool)>, parts: &Decls, keyboard: bool) -> Pointed {
+    let member = core.member_tip.as_ref().and_then(|member| member.explained.clone());
+    let cell = cell.map(|(cell, pressed)| cell.target(pressed));
+    if let Some(member) = member.or(cell) {
+        let MemberTarget { part, rect, node, key, enabled, falls_back, pressed } = member;
+        let target = Target { part: Some(part), key, command: None, enabled, takes_press: true };
+        return Pointed { target, spot: Spot { part: Some(part), rect, node }, pressed, from: From::Keyed { falls_back } };
+    }
+    let key = core.resolved.automation_key.map(std::sync::Arc::from);
+    let command = core.command.as_deref().map(|command| std::sync::Arc::from(command.command.id.as_ref()));
     let enabled = core.resolved.enabled;
-    if let Some(member) = &core.member_tip
-        && let Some((key, node)) = &member.explained
-        && let Some(text) = explainer.explain(&Explained::key(key).enabled(enabled))
-    {
-        return Some(Explanation { text, wait: explainer.wait(), part: Some(member.part), rect: member.rect, describes: Some(*node) });
-    }
-    if let Some(cell) = cell
-        && let Some(text) = explainer.explain(&Explained::key(&cell.key).enabled(enabled))
-    {
-        return Some(Explanation { text, wait: explainer.wait(), part: Some(cell.part), rect: cell.rect, describes: Some(cell.node) });
-    }
-    if let Some((part, rect)) = pointed_part(core, parts, keyboard)
-        && let Some(key) = part_key(part)
-        && let Some(text) = explainer.explain(&Explained::key(&key).enabled(enabled))
-    {
-        let describes = Some(crate::runtime::access::sub_node_id(core.id, part));
-        return Some(Explanation { text, wait: explainer.wait(), part: Some(part), rect, describes });
+    let Some((part, result)) = pointed_part(core, parts, keyboard) else {
+        let target = Target { part: None, key, command, enabled, takes_press: true };
+        return Pointed { target, spot: Spot { part: None, rect: core.rect, node: core.id }, pressed: false, from: From::Component };
+    };
+    let greyed = result.inactive || core.paint.borrow().faces.iter().any(|face| face.part == part && !face.enabled);
+    let enabled = enabled && !greyed;
+    let target = Target { part: Some(part), key, command, enabled, takes_press: result.sense.takes_press() };
+    let spot = Spot { part: Some(part), rect: result.rect, node: crate::runtime::access::sub_node_id(core.id, part) };
+    Pointed { target, spot, pressed: false, from: From::Part(part) }
+}
+
+/// Asks the app for the text of `pointed`, else of the component it belongs to.
+fn look_up(
+    core: &super::CxCore<'_>,
+    explainer: &Explainer,
+    pointed: &Pointed,
+    parts: &Decls,
+    part_facts: &dyn Fn(PartRef) -> Option<super::steps::PartFacts>,
+) -> Option<Found> {
+    let enabled = pointed.target.enabled;
+    let of_target = |key: Option<&str>, enabled: bool| {
+        let text = explainer.explain(&Explained::key(key?).enabled(enabled))?;
+        Some(Found { text: text.into(), part: pointed.spot.part })
+    };
+    match pointed.from {
+        From::Keyed { falls_back } => {
+            let found = of_target(pointed.target.key.as_deref(), enabled);
+            if found.is_some() || !falls_back {
+                return found;
+            }
+        }
+        From::Part(part) => {
+            let facts = part_facts(part);
+            let key = facts.as_ref().and_then(|facts| facts.key.as_deref());
+            let found = of_target(key, enabled && facts.as_ref().is_none_or(|facts| facts.enabled));
+            if found.is_some() || is_own_control(core, parts, part, facts.and_then(|facts| facts.button).as_deref()) {
+                return found;
+            }
+        }
+        From::Component => {}
     }
     let command = core.command.as_deref().map(|command| command.command.id.as_ref());
-    let control = Explained { key: core.resolved.automation_key, command, enabled };
-    let text = explainer.explain(&control)?;
-    Some(Explanation { text, wait: explainer.wait(), part: None, rect: core.rect, describes: Some(core.id) })
+    let control = Explained { key: core.resolved.automation_key, command, enabled: core.resolved.enabled };
+    Some(Found { text: explainer.explain(&control)?.into(), part: None })
+}
+
+/// Whether the part `part` is a control of its own inside the component: it takes a press, and it has a name that is
+/// not the component's, in a tooltip or as a button (`button` on its node, or on its painted face). The app's text for
+/// the component says nothing true of it: the star on a theme's chip does not pick the theme.
+fn is_own_control(core: &super::CxCore<'_>, parts: &Decls, part: PartRef, button: Option<&str>) -> bool {
+    let Some((decl, extras)) = parts.iter().find(|(decl, _)| decl.key == part.key && decl.index == part.index) else { return false };
+    if !decl.sense.takes_press() {
+        return false;
+    }
+    let text = |tooltip: &Tooltip| resolve_spec(&core.env, tooltip.spec(), core.resolved.enabled);
+    let tooltip = extras.tooltip.as_ref().map(text);
+    let whole = core.resolved.tooltip.map(text);
+    let own = |name: &str| !name.is_empty() && name != core.resolved.label && whole.as_deref() != Some(name);
+    let paint = core.paint.borrow();
+    let mut faces = paint.faces.iter().filter(|face| face.part == part && face.role == crate::contract::Role::BUTTON);
+    tooltip.as_deref().is_some_and(own) || button.is_some_and(own) || faces.any(|face| matches!(&face.name, Name::Text(name) if own(name)))
+}
+
+/// What tells one member's part under the pointer from the next.
+#[derive(Clone, PartialEq)]
+pub(crate) struct MemberPartOf {
+    pub member: egui::Id,
+    pub part: PartRef,
+    pub enabled: bool,
+    /// The member's own key.
+    pub key: Option<std::sync::Arc<str>>,
+}
+
+/// The key and the enabled state of a member's part, from the part's node.
+#[derive(Clone)]
+pub(crate) struct MemberPartFacts {
+    pub key: Option<std::sync::Arc<str>>,
+    pub enabled: bool,
+}
+
+/// What the access data of the member's part under the pointer said, kept while the pointer stays on it: a member has no
+/// lifetime memory of its own.
+#[derive(Default)]
+pub(crate) struct MemberPart(Option<(MemberPartOf, MemberPartFacts)>);
+
+/// The facts of the member's part `of`. `build` reads them from the member's access data, once for each part the pointer
+/// comes to.
+pub(crate) fn member_part(ctx: &egui::Context, of: MemberPartOf, build: impl FnOnce() -> MemberPartFacts) -> MemberPartFacts {
+    let held = pass_state::with::<MemberPart, _>(ctx, |held| held.0.as_ref().filter(|(held, _)| *held == of).map(|(_, facts)| facts.clone()));
+    held.unwrap_or_else(|| {
+        let facts = build();
+        pass_state::with::<MemberPart, _>(ctx, |held| held.0 = Some((of, facts.clone())));
+        facts
+    })
+}
+
+impl CellKey {
+    /// The cell as the app may explain it. `pressed` while its collection holds a press on it.
+    pub(crate) fn target(self, pressed: bool) -> MemberTarget {
+        let CellKey { part, rect, key, node, enabled } = self;
+        MemberTarget { part, rect, node, key: Some(key), enabled, falls_back: false, pressed }
+    }
 }
 
 /// Shows `tooltip` for a raw egui response during the app migration: the same delay, grace and placement as a
 /// component's tooltip, none of its pipeline.
 pub fn attach(response: &egui::Response, tooltip: &Tooltip) {
-    attach_with(response, tooltip, None);
-}
-
-/// [`attach`] for a response the app's explanations know by `key` ([`explain`](super::explain)).
-pub fn attach_explained(response: &egui::Response, tooltip: &Tooltip, key: &str) {
-    attach_with(response, tooltip, Some(key));
-}
-
-fn attach_with(response: &egui::Response, tooltip: &Tooltip, key: Option<&str>) {
     let ctx = &response.ctx;
     let Some(env) = Env::root_of(ctx) else { return };
     memory::register_owner(ctx, response.id);
@@ -440,12 +712,7 @@ fn attach_with(response: &egui::Response, tooltip: &Tooltip, key: Option<&str>) 
         opened: false,
         subject: None,
         describes: Some(response.id),
-        explain: &|| {
-            let explainer = explain::explainer(ctx)?;
-            let control = Explained { key, command: None, enabled: response.enabled() };
-            let text = explainer.explain(&control)?;
-            Some(Explanation { text, wait: explainer.wait(), part: None, rect: response.rect, describes: Some(response.id) })
-        },
+        explain: None,
     };
     show_tip(call);
 }
@@ -476,7 +743,7 @@ pub fn at_pointer(ui: &Ui, owner: egui::Id, tip: Option<&Tooltip>, at: Option<eg
         opened: false,
         subject: None,
         describes: Some(owner),
-        explain: &|| None,
+        explain: None,
     };
     show_tip(call);
 }
@@ -507,8 +774,8 @@ struct TipCall<'a> {
     subject: Option<PartRef>,
     /// The node the tooltip describes; `None` for a part's tooltip.
     describes: Option<egui::Id>,
-    /// Finds the app's explanation; `show_tip` calls it only while the pointer or the keyboard is on the subject.
-    explain: &'a dyn Fn() -> Option<Explanation>,
+    /// What the app may explain; `None` unless the pointer or the keyboard is on it.
+    explain: Option<Explain<'a>>,
 }
 
 fn show_tip(call: TipCall<'_>) {
@@ -535,14 +802,10 @@ fn show_tip(call: TipCall<'_>) {
     let state_id = sub(id, "tip_state");
     let built = std::cell::OnceCell::new();
     let text = || built.get_or_init(build).as_deref().filter(|text| !text.is_empty());
-    let explanation = if wants_input && env.tooltips && rich.is_none() { explain() } else { None };
     let named = wants_input && (rich.is_some() || text().is_some());
-    let wants = named || explanation.is_some();
-    // With no name, what is explained is the subject: a press on one part does not silence the next.
-    let subject = subject.or_else(|| explanation.as_ref().filter(|_| !named).and_then(|found| found.part));
     // A component no pointer or keyboard wants a tooltip of, with no timer or fading layer left from before, has
     // nothing to advance.
-    if !wants && !store::exists::<TipState>(ctx, state_id) {
+    if !named && explain.is_none() && !store::exists::<TipState>(ctx, state_id) {
         return;
     }
     let now = frame::clock(ctx);
@@ -551,7 +814,7 @@ fn show_tip(call: TipCall<'_>) {
         TipState::default()
     });
     if state.subject != subject {
-        state = TipState { subject, ..TipState::default() };
+        state = TipState { subject, rest: state.rest.take(), drawn: state.drawn.take(), ..TipState::default() };
     }
     let when_now = spec.is_some_and(|spec| spec.when == TooltipWhen::Now);
     let screen = areas::layer_to_screen(ctx, rect_layer) * rect;
@@ -560,25 +823,24 @@ fn show_tip(call: TipCall<'_>) {
     } else if pressed && !at_pointer {
         state.dismissed = true;
     }
-    let suppressed =
-        pressed || opened || state.dismissed || overlay_blocks(ctx, screen.center()) || pointer::press_captured(ctx) || drag::running(ctx);
-    if wants {
+    let blocked = pressed || opened || overlay_blocks(ctx, screen.center()) || pointer::press_captured(ctx) || drag::running(ctx);
+    state.rest = explain.as_ref().map(|explain| Rest::on(state.rest.take(), explain, blocked || explain.pressed, now));
+    if named {
         state.since.get_or_insert(now);
     } else {
         state.since = None;
     }
-    state.explain = explanation.as_ref().map(|found| match state.explain {
-        Some((part, since)) if part == found.part => (part, since),
-        _ => (found.part, now),
-    });
-    let due = state.since.filter(|_| named).map(|since| since + if when_now { 0.0 } else { DELAY });
-    let explain_due = explanation.as_ref().zip(state.explain).map(|(found, (_, since))| since + found.wait);
+    // A press on the subject silences its name, and what is explained under that name.
+    let silent = named && state.dismissed;
+    let due = state.since.map(|since| since + if when_now { 0.0 } else { DELAY });
+    let coming = state.rest.as_ref().and_then(Rest::due).filter(|_| !silent).map(|(found, due)| (found.clone(), due));
     let in_grace = pass_state::with::<Grace, _>(ctx, |grace| grace.0.is_some_and(|hid| now - hid < GRACE));
-    let grown = !suppressed && explain_due.is_some_and(|due| now >= due);
-    let show = !suppressed && (grown || due.is_some_and(|due| now >= due || in_grace));
+    let grown = !blocked && coming.as_ref().is_some_and(|(_, due)| now >= *due);
+    let show = grown || (!blocked && !silent && due.is_some_and(|due| now >= due || in_grace));
     // One request, for the next moment the box changes.
-    let next = [due.filter(|_| !show), explain_due].into_iter().flatten().filter(|due| *due > now).reduce(f64::min);
-    if let Some(next) = next.filter(|_| !suppressed) {
+    let next =
+        [due.filter(|_| !show && !silent), coming.as_ref().map(|(_, due)| *due)].into_iter().flatten().filter(|due| *due > now).reduce(f64::min);
+    if let Some(next) = next.filter(|_| !blocked) {
         repaint::request_after(ctx, pass::current_viewport(ctx), next - now);
     }
     if state.shown && !show {
@@ -587,32 +849,88 @@ fn show_tip(call: TipCall<'_>) {
     state.shown = show;
     let tip_id = sub(id, "tip");
     let presence = motion::layer_presence(ctx, tip_id, owner, env.motion, show, overlay_motion());
-    if state.shown || state.since.is_some() || state.dismissed || presence.visible {
-        store::put(ctx, state_id, state);
-    }
     if !presence.visible {
+        state.drawn = None;
+        if state.since.is_some() || state.dismissed || state.rest.is_some() {
+            store::put(ctx, state_id, state);
+        }
         overlay::forget_layer(ctx, tip_id, owner);
         return;
     }
-    let at_pointer = at_pointer || spec.is_some_and(|spec| spec.at == TooltipAt::Pointer);
-    // A box with no name hangs from what it explains; a part's explanation describes the part.
-    let alone = explanation.as_ref().filter(|_| !named);
-    let rect = alone.map_or(rect, |found| found.rect);
-    let screen = alone.map_or(screen, |found| areas::layer_to_screen(ctx, rect_layer) * found.rect);
-    let describes = explanation.as_ref().filter(|_| grown).map_or(describes, |found| found.describes);
-    let shown = std::cell::OnceCell::new();
-    let full = || {
-        let found = explanation.as_ref();
-        shown.get_or_init(|| match (text(), found) {
-            (Some(name), Some(found)) => format!("{name}\n{}", found.text),
-            (Some(name), None) => name.to_owned(),
-            (None, found) => found.map(|found| found.text.clone()).unwrap_or_default(),
-        })
+    let drawn = match state.drawn.take().filter(|_| !show) {
+        // The name of the same subject may still change as it fades, and one taken away under the pointer (a message that
+        // is true no more) goes at once; what the rest was built from is gone.
+        Some(mut last) => {
+            if !last.grown
+                && last.subject == subject
+                && rich.is_none()
+                && let Some(text) = text().or(wants_input.then_some(""))
+            {
+                text.clone_into(&mut last.text);
+            }
+            last
+        }
+        None => {
+            let found = coming.as_ref().map(|(found, _)| found);
+            let spot = found.zip(explain.as_ref()).map(|(found, explain)| explain.spot_of(found));
+            // A box with no name hangs from what it explains; a part's explanation describes the part.
+            let rect = spot.filter(|_| !named).map_or(rect, |spot| spot.rect);
+            let describes = spot.filter(|_| grown).map_or(describes, |spot| Some(spot.node));
+            let anchor = areas::layer_to_screen(ctx, rect_layer) * rect;
+            let name = if rich.is_some() { None } else { text() };
+            let at_pointer = at_pointer || spec.is_some_and(|spec| spec.at == TooltipAt::Pointer);
+            draw_box(ctx, env, (rect, anchor), at_pointer, (name, found.map(|found| &*found.text), grown), (subject, describes))
+        }
     };
-    let mut anchor = screen;
+    let tooltip = Overlay::tooltip().place(drawn.place.clone());
+    let layer =
+        Layer { id: tip_id, owner, overlay: &tooltip, anchor: drawn.anchor, env, exiting: !show, fade: presence.t, size: drawn.size, region: None };
+    state.drawn = Some(drawn.clone());
+    store::put(ctx, state_id, state);
+    let mut rich = rich;
+    overlay::host(ctx, &layer, &mut |ui| match rich.take() {
+        Some(content) => content(ui),
+        // A rich tip that shows with plain tooltips off fades out empty once its host has none: the plain text the
+        // control takes back must not show in its layer.
+        None if !env.tooltips => {}
+        None => {
+            if !drawn.text.is_empty() {
+                let (text, grown, wrap) = (drawn.text.as_str(), drawn.grown, drawn.wrap);
+                let tip = TipText { common: Common::default(), text, grown, wrap }.id_salt(tip_id).show(ui);
+                if let Some(node) = drawn.describes {
+                    // The described control's node was written earlier in the pass; the relation joins it.
+                    let patch = LabelPatch::DescribedBy { node, label: tip.id };
+                    crate::runtime::egui::access::write_label_patch(ctx, &patch);
+                }
+            }
+        }
+    });
+}
+
+/// The box over `rect`, `anchor` on the screen: the name `name`, with the explanation `more` under it once it has
+/// `grown`. While the explanation is still to come, the name's box stands where the grown card will.
+fn draw_box(
+    ctx: &egui::Context,
+    env: &Env,
+    (rect, anchor): (Rect, Rect),
+    at_pointer: bool,
+    (name, more, grown): (Option<&str>, Option<&str>, bool),
+    (subject, describes): (Option<PartRef>, Option<egui::Id>),
+) -> Drawn {
+    let full = match (name, more) {
+        (Some(name), Some(more)) => Some(format!("{name}\n{more}")),
+        (None, Some(more)) => Some(more.to_owned()),
+        (_, None) => None,
+    };
+    let mut anchor = anchor;
+    // The wrap width and the size of the grown card.
+    let mut card = full.as_deref().map(|full| {
+        let wrap = widest_card(ctx, env).min(EXPLAIN_WRAP);
+        (wrap, card_size(ctx, env, full, wrap, true))
+    });
     let place = if at_pointer {
         Place::anchored(Anchor::Pointer, Side::Below, Align::Start)
-    } else if let Some(menu) = menu_at(ctx, screen.center()) {
+    } else if let Some(menu) = menu_at(ctx, anchor.center()) {
         // Menu tooltips sit outside the menu, including tooltips for individual icons.
         let room = overlay::layer_room(ctx);
         let beside = (menu.left() - room.left()).max(room.right() - menu.right());
@@ -625,54 +943,74 @@ fn show_tip(call: TipCall<'_>) {
             Side::End
         };
         Place::anchored(Anchor::Rect(anchor), side, Align::Start)
+    } else if let Some(full) = full.as_deref() {
+        let (across, wrap, size) = place_card(ctx, env, anchor, name, full);
+        card = Some((wrap, size));
+        // Both boxes line up with the grown card's own edges, so the one starts where the other ends up.
+        let side = side_for(ctx, env, anchor, size.y);
+        anchor.min.x = across.min;
+        anchor.max.x = across.max;
+        Place::anchored(Anchor::Rect(anchor), side, Align::Start)
     } else {
-        // With an explanation to come, the side is the grown card's from the start.
-        let side = if explanation.is_some() { side_for(ctx, env, screen, full()) } else { Side::Below };
-        Place::anchored(Anchor::Rect(rect), side, Align::Start)
+        Place::anchored(Anchor::Rect(rect), Side::Below, Align::Start)
     };
-    let tooltip = Overlay::tooltip().place(place);
-    // A grown card is placed by the size it takes in this pass: by the name card's size, the one the layer had, it would
-    // stand over its subject near the window's edge until something repainted.
-    let size = grown.then(|| card_size(ctx, env, full()));
-    let layer = Layer { id: tip_id, owner, overlay: &tooltip, anchor, env, exiting: !show, fade: presence.t, size, region: None };
-    let mut rich = rich;
-    overlay::host(ctx, &layer, &mut |ui| match rich.take() {
-        Some(content) => content(ui),
-        // A rich tip that shows with plain tooltips off fades out empty once its host has none: the plain text the
-        // control takes back must not show in its layer.
-        None if !env.tooltips => {}
-        None => {
-            let text = if grown { Some(full().as_str()) } else { text() };
-            if let Some(text) = text {
-                let tip = TipText { common: Common::default(), text, grown }.id_salt(tip_id).show(ui);
-                if let Some(node) = describes {
-                    // The described control's node was written earlier in the pass; the relation joins it.
-                    let patch = LabelPatch::DescribedBy { node, label: tip.id };
-                    crate::runtime::egui::access::write_label_patch(ctx, &patch);
-                }
-            }
-        }
-    });
+    let (wrap, size) = card.unzip();
+    Drawn {
+        place,
+        anchor,
+        subject,
+        describes,
+        text: full.filter(|_| grown).or_else(|| name.map(str::to_owned)).unwrap_or_default(),
+        grown,
+        wrap: wrap.filter(|_| grown),
+        // A grown card is placed by the size it takes in this pass: by the name card's size, the one the layer had, it
+        // would stand over its subject near the window's edge until something repainted.
+        size: size.filter(|_| grown),
+    }
 }
 
-/// The size the card of `text` takes.
-fn card_size(ctx: &egui::Context, env: &Env, text: &str) -> Vec2 {
-    let style = crate::style::resolve_style(&StyleCx::of_env(ctx, env), TipTextStyleKey, ctx, <TipText<'static> as Component>::style);
+/// The width the tooltip's layer offers a card.
+fn widest_card(ctx: &egui::Context, env: &Env) -> f32 {
     let room = overlay::layer_room(ctx);
+    Overlay::tooltip().capped_size(room.size(), env.tokens.space.inset.screen).x.min(room.width())
+}
+
+/// The size the card of `text` takes, wrapped at `wrap`; a `grown` card has the air of a one-line one around it.
+fn card_size(ctx: &egui::Context, env: &Env, text: &str, wrap: f32, grown: bool) -> Vec2 {
+    let style = crate::style::resolve_style(&StyleCx::of_env(ctx, env), TipTextStyleKey, ctx, <TipText<'static> as Component>::style);
     let ink = egui::Color32::PLACEHOLDER;
     let text_env = TextEnv { tokens: &env.tokens, direction: env.direction, ink, fonts: crate::fonts::stack_facts(ctx) };
     let run = TextRun::new(text).wrap(Wrap::Wrap);
-    let air = style.air(TextRun::new("x").layout(ctx, &text_env, f32::INFINITY).size().y);
-    // the tooltip's layer offers no more than its cap, so the card wraps at that width
-    let width = Overlay::tooltip().capped_size(room.size(), env.tokens.space.inset.screen).x.min(room.width());
-    style.card_size(width, |width| run.layout(ctx, &text_env, width).size() + Vec2::new(0.0, air))
+    let air = if grown { style.air(TextRun::new("x").layout(ctx, &text_env, f32::INFINITY).size().y) } else { 0.0 };
+    style.card_size(wrap, |width| run.layout(ctx, &text_env, width).size() + Vec2::new(0.0, air))
 }
 
-/// The side of `anchor` a card of `text` takes, as the overlay's placement would choose it for a card that size:
-/// below, or above when the room below is too short and the room above is larger.
-fn side_for(ctx: &egui::Context, env: &Env, anchor: Rect, text: &str) -> Side {
+/// Where the grown card of `full` stands across the window, its wrap width and its size. It wraps into the room between
+/// the name's box over `anchor` and the window's edge, so it starts where that box does; with too little room there it
+/// takes its own width and stands against the edge.
+fn place_card(ctx: &egui::Context, env: &Env, anchor: Rect, name: Option<&str>, full: &str) -> (egui::Rangef, f32, Vec2) {
     let room = overlay::layer_room(ctx);
-    let height = card_size(ctx, env, text).y;
+    let rtl = env.layer_direction().is_rtl();
+    let widest = widest_card(ctx, env);
+    let named = name.map_or(0.0, |name| card_size(ctx, env, name, widest, false).x);
+    let want = EXPLAIN_WRAP.max(named).min(widest);
+    let beside = if rtl { anchor.right() - room.left() } else { room.right() - anchor.left() };
+    let wrap = if beside >= EXPLAIN_LEAST.max(named) { want.min(beside) } else { want };
+    let size = card_size(ctx, env, full, wrap, true);
+    let across = if rtl {
+        let right = anchor.right().max(room.left() + size.x).min(room.right());
+        egui::Rangef::new(right - size.x, right)
+    } else {
+        let left = anchor.left().min(room.right() - size.x).max(room.left());
+        egui::Rangef::new(left, left + size.x)
+    };
+    (across, wrap, size)
+}
+
+/// The side of `anchor` a card `height` high takes, as the overlay's placement would choose it: below, or above when
+/// the room below is too short and the room above is larger.
+fn side_for(ctx: &egui::Context, env: &Env, anchor: Rect, height: f32) -> Side {
+    let room = overlay::layer_room(ctx);
     let (below, above) = (room.bottom() - anchor.bottom(), anchor.top() - room.top());
     let gap = env.tokens.space.inset.screen;
     if below < height + gap && above > below { Side::Above } else { Side::Below }
@@ -794,11 +1132,13 @@ pub(crate) struct TipText<'a> {
     text: &'a str,
     /// The card holds an explanation: its lines keep the room above and below that a one-line card has.
     grown: bool,
+    /// How wide the card wraps, in place of the room its layer offers.
+    wrap: Option<f32>,
 }
 
 impl TipText<'static> {
     fn sample() -> Self {
-        TipText { common: Common::default(), text: "Hides the layer", grown: false }
+        TipText { common: Common::default(), text: "Hides the layer", grown: false, wrap: None }
     }
 }
 
@@ -821,8 +1161,9 @@ impl Component for TipText<'_> {
 
     fn measure(&mut self, cx: &super::MeasureCx<'_, Self>) -> Vec2 {
         let run = TextRun::new(self.text).wrap(Wrap::Wrap);
-        let room = if self.grown { cx.style.air(cx.layout_at(&TextRun::new("x"), f32::INFINITY).size().y) } else { 0.0 };
-        cx.style.card_size(cx.room.unwrap_or(f32::INFINITY), |width| cx.layout_at(&run, width).size() + Vec2::new(0.0, room))
+        let air = if self.grown { cx.style.air(cx.layout_at(&TextRun::new("x"), f32::INFINITY).size().y) } else { 0.0 };
+        let room = cx.room.unwrap_or(f32::INFINITY).min(self.wrap.unwrap_or(f32::INFINITY));
+        cx.style.card_size(room, |width| cx.layout_at(&run, width).size() + Vec2::new(0.0, air))
     }
 
     fn sense(&self) -> craft_behavior::Sense {

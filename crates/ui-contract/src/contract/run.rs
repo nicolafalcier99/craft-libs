@@ -1608,8 +1608,8 @@ fn report_steps(p: &mut Pass<'_, '_, '_>, ui: &mut Ui, env: &Env, h: &HostStep) 
     let shows_label = e.shows_label();
     let rich = p.tip.take();
     let shared: &dyn ErasedPass<'_> = &*e;
-    // Asked only for a part under the pointer while the app has explanations.
-    let part_key = |part| steps::part_key(shared, part);
+    // Asked once for each part the pointer comes to while the app has explanations.
+    let part_facts = |part| steps::part_facts(shared, part);
     let tip_in = tooltip::TipIn {
         ui: &*ui,
         env,
@@ -1618,7 +1618,7 @@ fn report_steps(p: &mut Pass<'_, '_, '_>, ui: &mut Ui, env: &Env, h: &HostStep) 
         shows_label,
         canvas_control: facts.canvas_control,
         message,
-        part_key: &part_key,
+        part_facts: &part_facts,
     };
     tooltip::run(shared.core_ref(), tip_in);
     // Activations accumulate across the passes of a viewport mount; step 17 fires the bound command once, with the
