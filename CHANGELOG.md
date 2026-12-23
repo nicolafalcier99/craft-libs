@@ -7,7 +7,10 @@ All crates share the workspace version. See [the versioning policy](docs/version
 ### craft-timeline: keys on a lane's edges, and a ruler's keys inside its span
 
 - `PropertyRows::lane_margins` leaves room at the lanes' left and right edges, so a key at either end of the view is drawn
-  whole and the rows' scroll bar can stand past the lanes.
+  whole and the rows' scroll bar can stand past the lanes. With margins a key shows only while its middle is on the lane,
+  and the margins take the empty lane's clicks and marquees, off the scroll bar.
+- `TimelineView::trailing_extent` leaves room at the time area's end edge: what counts as in view, the playhead's line and
+  the edge scroll stop before it. A strip over rows with margins leaves the same.
 - Changed: `KeyGroup::limits` no longer pulls a key that is already outside its row's bounds into them: it stays, or moves
   toward them.
 - Changed: Shift with an arrow moves the selected keys the rest of the way when their bounds leave less than a frame; it did

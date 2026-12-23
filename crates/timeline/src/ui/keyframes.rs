@@ -20,9 +20,10 @@ use craft_ui::runtime::edit::next_gesture_id;
 use craft_ui::runtime::env::Label;
 use craft_ui::runtime::focus::KeyUse;
 use craft_ui::style::{ComponentStyle, Ink, StyleColor, StyleCx};
-use egui::{CornerRadius, Pos2, Rect, Response, Vec2, pos2, vec2};
+use egui::{CornerRadius, Pos2, Rangef, Rect, Response, Vec2, pos2, vec2};
 
 use super::clips::context_menu;
+use super::view::EDGE_ROUNDING;
 use super::{TimeAxis, time_axis};
 use crate::time::{FrameRate, TICKS_PER_SECOND, Tick, TimeRange};
 use crate::timecode::format_time;
@@ -239,6 +240,8 @@ pub struct KeyframeLane<'a> {
     /// `<row key>.keyframe.<tail>` beside the lane's `<row key>.lane`.
     #[prop(into)]
     parts_key: Option<Arc<str>>,
+    /// Where the lane shows its time, when that is less than its rect ([`time_span`](Self::time_span)).
+    time_span: Option<Rangef>,
     report: Report,
 }
 
@@ -272,10 +275,31 @@ impl<'a> KeyframeLane<'a> {
             bounds: None,
             group: None,
             parts_key: None,
+            time_span: None,
             report: Report::default(),
         }
         .label(label)
         .ltr_axis()
+    }
+
+    /// Shows the time over `span` alone, screen x inside the lane's rect, and leaves the rest of the rect as room beside
+    /// it: the room takes the empty lane's presses, and a key shows only while its middle stands in the span, so none
+    /// lies in the room but the outer half of one at the span's edge. The lane's access node covers the span.
+    pub(super) fn time_span(mut self, span: Rangef) -> Self {
+        self.time_span = Some(span);
+        self
+    }
+
+    /// Where a lane in `rect` shows its time.
+    fn time_area(&self, rect: Rect) -> Rect {
+        self.time_span.map_or(rect, |span| Rect::from_x_y_ranges(span, rect.y_range()))
+    }
+
+    /// Whether a key drawn in `at` shows on a lane that shows its time in `area`.
+    fn shows(&self, at: Rect, area: Rect) -> bool {
+        // without room beside the time a key shows until its whole hit area has left the lane
+        let past = if self.time_span.is_some() { EDGE_ROUNDING } else { at.width() };
+        area.x_range().expand(past).contains(at.center().x)
     }
 
     fn sorted(&self) -> Vec<&'a KeyframeMark> {
@@ -358,10 +382,11 @@ impl Component for KeyframeLane<'_> {
     fn parts(&mut self, rect: Rect, cx: &mut PartsCx<'_, Self>) {
         let Some(axis) = time_axis(&cx.env) else { return };
         let glyph = cx.style.glyph;
+        let area = self.time_area(rect);
         let keys = self.sorted();
         for key in keys {
-            let at = Self::glyph_rect(key.time, &axis, rect, glyph);
-            if !rect.expand(glyph / 2.0).intersects(at) {
+            let at = Self::glyph_rect(key.time, &axis, area, glyph);
+            if !self.shows(at, area) {
                 continue;
             }
             let part = cx
@@ -378,7 +403,7 @@ impl Component for KeyframeLane<'_> {
     fn update(&mut self, cx: &mut Cx<'_, Self>) {
         let Some(axis) = time_axis(&cx.env) else { return };
         let (glyph, reach) = (cx.style.glyph, cx.style.snap_reach);
-        let lane = cx.rect;
+        let lane = self.time_area(cx.rect);
         let sorted = self.sorted();
         let mut out = Report::default();
         let mut seen = Seen::default();
@@ -491,7 +516,7 @@ impl Component for KeyframeLane<'_> {
                 Tick::ZERO
             };
             let rect = Self::glyph_rect(key.time + delta, &axis, lane, glyph);
-            if lane.expand(glyph / 2.0).intersects(rect) {
+            if self.shows(rect, lane) {
                 out.places.push((key.id, rect));
             }
         }
@@ -504,7 +529,7 @@ impl Component for KeyframeLane<'_> {
                 out.select = restore(marquee.selection(items), selection);
             }
             if !out.marquee_ended {
-                seen.marquee = Some(marquee.rect().intersect(lane));
+                seen.marquee = Some(marquee.rect().intersect(cx.rect));
             }
         }
         *cx.memory::<Seen>() = seen;
@@ -518,7 +543,7 @@ impl Component for KeyframeLane<'_> {
 
     fn paint(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {
         let Some(axis) = time_axis(&cx.env) else { return };
-        let (style, lane) = (cx.style, cx.rect);
+        let (style, lane) = (cx.style, self.time_area(cx.rect));
         let seen = cx.recall::<Seen>();
         let enabled = cx.resolved.enabled;
         let draw = ui.draw();
@@ -532,7 +557,7 @@ impl Component for KeyframeLane<'_> {
                 Tick::ZERO
             };
             let at = Self::glyph_rect(key.time + delta, &axis, lane, style.glyph);
-            if !lane.expand(style.glyph / 2.0).intersects(at) {
+            if !self.shows(at, lane) {
                 continue;
             }
             let color = match (enabled, on) {
@@ -552,6 +577,9 @@ impl Component for KeyframeLane<'_> {
     /// A list box, one option per key named by its time.
     fn access(&self, access: &mut Access, cx: &Cx<'_, Self>) {
         let Some(axis) = time_axis(&cx.env) else { return };
+        if self.time_span.is_some() {
+            access.bounds(self.time_area(cx.rect));
+        }
         let sorted = self.sorted();
         for (at, key) in sorted.iter().enumerate() {
             let node = access.node(KEY.at(key.id.get()), Role::LIST_BOX_OPTION);

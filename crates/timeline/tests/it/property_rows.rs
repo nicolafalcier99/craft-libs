@@ -9,6 +9,7 @@ use craft_timeline::ui::{Cell, KeyframeId, KeyframeInterpolation, KeyframeMark, 
 use craft_timeline::{FrameRate, Tick, TimeFormat, TimeRange, TimeView};
 use craft_ui::contract::{Bind, CollectionEvent, Props as _, Role, Show as _, ShowContainer as _};
 use craft_ui::menu::{Menu, MenuItem};
+use craft_ui::runtime::env::Direction;
 use craft_ui::testing::{Fixture, Target, pointer, trial};
 use craft_ui::text::NumberField;
 use egui::{Key, Modifiers, Pos2, Rect, pos2, vec2};
@@ -55,6 +56,11 @@ struct Seen {
     view: TimeView,
     /// The grid the rows' key drags land on in place of the frames.
     grid: Option<FrameRate>,
+    /// The room the lanes leave at their left and right edges ([`PropertyRows::lane_margins`]).
+    margins: (f32, f32),
+    playhead: Tick,
+    /// The view the next pass starts from, in place of the one the rows left.
+    jump: Option<TimeView>,
 }
 
 impl Seen {
@@ -70,6 +76,9 @@ impl Seen {
             opener: Vec::new(),
             view: TimeView::new(Tick::ZERO, POINTS_PER_SECOND),
             grid: None,
+            margins: (0.0, 0.0),
+            playhead: Tick::ZERO,
+            jump: None,
         }
     }
 
@@ -80,8 +89,18 @@ impl Seen {
 
     /// Where the key at `at` seconds of `row` sits.
     fn key_at(&self, row: u64, at: f64) -> Pos2 {
-        let lane = self.cell(row, &LANE);
-        pos2(lane.left() + (at * POINTS_PER_SECOND) as f32, lane.center().y)
+        let lane = self.lane(row);
+        pos2(self.view.x_of(seconds(at), lane.left()), lane.center().y)
+    }
+
+    /// Where `row`'s lane shows its time: its cell less the margins.
+    fn lane(&self, row: u64) -> Rect {
+        let cell = self.cell(row, &LANE);
+        Rect::from_min_max(cell.min + vec2(self.margins.0, 0.0), cell.max - vec2(self.margins.1, 0.0))
+    }
+
+    fn pressed_a_row(&self) -> bool {
+        self.events.iter().any(|(_, event)| *event == RowEvent::Pressed)
     }
 
     fn selected(&self) -> Vec<u64> {
@@ -104,6 +123,7 @@ fn rows_with(specs: Vec<Spec>, selected: &[u64], detail_height: f32, off: Rc<std
     let view = Rc::new(RefCell::new(TimeView::new(Tick::ZERO, POINTS_PER_SECOND)));
     let mut fixture = Fixture::new(move |ui| {
         let (mut seen, mut view) = (shown.borrow_mut(), view.borrow_mut());
+        *view = seen.jump.take().unwrap_or(*view);
         let marks: Vec<Vec<KeyframeMark>> = specs
             .iter()
             .map(|spec| {
@@ -125,10 +145,12 @@ fn rows_with(specs: Vec<Spec>, selected: &[u64], detail_height: f32, off: Rc<std
             })
             .collect();
         let selection = seen.selection.clone();
-        let grid = seen.grid;
+        let (grid, (left, right), playhead) = (seen.grid, seen.margins, seen.playhead);
         let out = PropertyRows::new("Rows", &rows, &selection, Bind::bound(&mut seen.key_drag), Bind::bound(&mut *view), format(), seconds(10.0))
             .list_width(LIST_WIDTH)
             .grid(grid)
+            .lane_margins(left, right)
+            .playhead(playhead)
             .show(ui, |ui, _, cell| {
                 if matches!(cell, Cell::DetailList) {
                     ui.allocate_space(vec2(10.0, detail_height));
@@ -160,25 +182,28 @@ fn rows_with(specs: Vec<Spec>, selected: &[u64], detail_height: f32, off: Rc<std
     (fixture, seen)
 }
 
+/// A turn of the wheel with Alt held at `over`, and the frames its zoom eases in.
+fn zoom_over(fixture: &mut Fixture, over: Pos2) {
+    let turn = egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::Vec2::Y * 100.0,
+        phase: egui::TouchPhase::Move,
+        modifiers: Modifiers::ALT,
+        source: egui::MouseWheelSource::Wheel,
+    };
+    fixture.frame(vec![pointer::moved(over)]);
+    fixture.hold(Modifiers::ALT).frame(vec![turn]).hold(Modifiers::NONE);
+    for _ in 0..30 {
+        fixture.advance(1.0 / 60.0).frame(Vec::new());
+    }
+}
+
 /// Alt with the wheel zooms the rows' time also with the pointer over the list of names: only the full timeline panel
 /// takes that wheel for its track heights, and rows have nothing else to do with it.
 #[trial]
 fn alt_with_the_wheel_over_the_list_of_names_zooms_the_rows_time() {
     let (mut fixture, seen) = rows_in(vec![spec(1, "Position", &[(11, 1.0)]), spec(2, "Scale", &[(21, 2.0)])], &[], 0.0);
-    let turn = |fixture: &mut Fixture, over: Pos2| {
-        let turn = egui::Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Point,
-            delta: egui::Vec2::Y * 100.0,
-            phase: egui::TouchPhase::Move,
-            modifiers: Modifiers::ALT,
-            source: egui::MouseWheelSource::Wheel,
-        };
-        fixture.frame(vec![pointer::moved(over)]);
-        fixture.hold(Modifiers::ALT).frame(vec![turn]).hold(Modifiers::NONE);
-        for _ in 0..30 {
-            fixture.advance(1.0 / 60.0).frame(Vec::new());
-        }
-    };
+    let turn = zoom_over;
     let before = seen.borrow().view.points_per_second;
     let over_lane = seen.borrow().cell(1, &LANE).center();
     turn(&mut fixture, over_lane);
@@ -309,6 +334,182 @@ fn a_key_outside_its_rows_range_stays_or_moves_in() {
     assert_eq!(dragged(&group, 1, -50.0), Tick::ZERO, "the key before the start holds the group from going further out");
     assert_eq!(dragged(&group, 1, 25.0), seconds(0.5), "and does not push it in");
     assert_eq!(dragged(&group, 1, 200.0), seconds(3.0), "the key inside still stops at the end");
+}
+
+/// The room the margin trials leave at the lanes' left and right edges: unlike each other, each wider than half a key,
+/// the right one with the scroll bar's room as well.
+const MARGINS: (f32, f32) = (14.0, 30.0);
+/// A zoom at which the lanes show a little over a second.
+const CLOSE: f64 = 500.0;
+
+/// `rows_in` with [`MARGINS`] beside the lanes, showing the time from `start` at `points_per_second`.
+fn rows_beside_margins(specs: Vec<Spec>, selected: &[u64], start: Tick, points_per_second: f64) -> (Fixture, Rc<RefCell<Seen>>) {
+    let (mut fixture, seen) = rows_in(specs, selected, 0.0);
+    seen.borrow_mut().margins = MARGINS;
+    show_from(&mut fixture, &seen, start, points_per_second);
+    (fixture, seen)
+}
+
+/// `rows_beside_margins` in a right-to-left interface, where the scroll bar and its wider margin stand at the left.
+fn mirrored_rows_beside_margins(specs: Vec<Spec>, selected: &[u64]) -> (Fixture, Rc<RefCell<Seen>>) {
+    let (mut fixture, seen) = rows_in(specs, selected, 0.0);
+    seen.borrow_mut().margins = (MARGINS.1, MARGINS.0);
+    fixture.direction(Direction::Rtl).settle();
+    assert!(seen.borrow().cell(1, &LANE).right() <= seen.borrow().cell(1, &LIST).left() + 0.5, "premise: the lanes stand left of the list");
+    (fixture, seen)
+}
+
+/// Shows the time from `start` at `points_per_second`.
+fn show_from(fixture: &mut Fixture, seen: &Rc<RefCell<Seen>>, start: Tick, points_per_second: f64) {
+    seen.borrow_mut().jump = Some(TimeView::new(start, points_per_second));
+    fixture.frame(Vec::new());
+    for _ in 0..30 {
+        fixture.advance(1.0 / 60.0).frame(Vec::new());
+    }
+    assert_eq!(seen.borrow().view, TimeView::new(start, points_per_second), "premise: the rows keep the view they are given");
+}
+
+/// The time `points` past the right edge of `row`'s lane.
+fn time_past_the_edge(seen: &Seen, points: f32) -> f64 {
+    let lane = seen.lane(1);
+    seen.view.time_at(lane.right() + points, lane.left()).seconds()
+}
+
+/// Lanes with margins start and end inside their cell by those margins, and Alt with the wheel zooms about the key
+/// under the pointer, so the rows and what the host lines up over them agree on where a time stands.
+#[trial]
+fn lane_margins_inset_the_lanes_and_the_time_the_wheel_zooms_about() {
+    for mirrored in [false, true] {
+        let specs = vec![spec(1, "Scale", &[(11, 0.0), (12, 6.0)])];
+        let (mut fixture, seen) =
+            if mirrored { mirrored_rows_beside_margins(specs, &[]) } else { rows_beside_margins(specs, &[], Tick::ZERO, POINTS_PER_SECOND) };
+        let (cell, margins, first, at) = {
+            let seen = seen.borrow();
+            (seen.cell(1, &LANE), seen.margins, seen.key_at(1, 0.0), seen.key_at(1, 6.0))
+        };
+        let lane = fixture.by_role(Role::LIST_BOX).into_iter().next().expect("the lane").rect;
+        assert!((lane.left() - cell.left() - margins.0).abs() < 0.5, "the lane starts the left margin inside its cell: {lane:?} in {cell:?}");
+        assert!((cell.right() - lane.right() - margins.1).abs() < 0.5, "and ends the right one before its end: {lane:?} in {cell:?}");
+
+        // The key on the first time takes a press on its outer half, which stands in the margin.
+        fixture.click_at(first - vec2(6.0, 0.0));
+        assert_eq!(seen.borrow().selected(), vec![11], "the first key is whole");
+
+        zoom_over(&mut fixture, at);
+        let seen = seen.borrow();
+        assert!(seen.view.points_per_second > POINTS_PER_SECOND, "premise: the wheel zoomed: {:?}", seen.view);
+        assert!((seen.key_at(1, 6.0).x - at.x).abs() < 0.5, "the key under the pointer stays there: {at:?} then {:?}", seen.key_at(1, 6.0));
+    }
+}
+
+/// The playhead stands in view only over the lanes: a jump to a time that would show in the margin scrolls it in, and
+/// its line never runs down the margin, where the scroll bar stands.
+#[trial]
+fn the_playhead_never_stands_in_the_lanes_margin() {
+    let (mut fixture, seen) = rows_beside_margins(vec![spec(1, "Scale", &[(11, 0.0)])], &[], Tick::ZERO, CLOSE);
+    let past = time_past_the_edge(&seen.borrow(), 15.0);
+    seen.borrow_mut().playhead = seconds(past);
+    fixture.settle();
+    {
+        let seen = seen.borrow();
+        let (at, lane) = (seen.key_at(1, past), seen.lane(1));
+        assert!(at.x >= lane.left() && at.x <= lane.right(), "the jump scrolled the playhead into the lane: {at:?} in {lane:?}");
+    }
+
+    let line_at = |fixture: &mut Fixture, x: f32| {
+        fixture.frame(Vec::new());
+        fixture.shape_bounds().iter().any(|shape| (shape.center().x - x).abs() < 1.0 && shape.width() < 4.0 && shape.height() > ROOM.y / 2.0)
+    };
+    let at = seen.borrow().key_at(1, past);
+    assert!(line_at(&mut fixture, at.x), "premise: the playhead's line shows in the lane");
+    // The view moves under a playhead that stays: nothing reveals it.
+    show_from(&mut fixture, &seen, Tick::ZERO, CLOSE);
+    let at = seen.borrow().key_at(1, past);
+    assert!(at.x > seen.borrow().lane(1).right(), "premise: its time lies in the margin: {at:?}");
+    assert!(!line_at(&mut fixture, at.x), "no line runs down the margin");
+}
+
+/// A drag held at the lanes' right edge scrolls the time on, also one that began in the margin.
+#[trial]
+fn a_drag_at_the_lanes_edge_scrolls_the_time_from_the_edge_not_the_margins_end() {
+    for from_margin in [false, true] {
+        let (mut fixture, seen) = rows_beside_margins(vec![spec(1, "Scale", &[(11, 0.0)])], &[], Tick::ZERO, CLOSE);
+        let lane = seen.borrow().lane(1);
+        let edge = lane.right_center() - vec2(1.0, 0.0);
+        let from = if from_margin { lane.right_center() + vec2(MARGINS.1 / 2.0, 0.0) } else { lane.center() };
+        fixture.drag_hold_at(from, edge - from);
+        for _ in 0..10 {
+            fixture.advance(1.0 / 60.0).frame(Vec::new());
+        }
+        assert!(seen.borrow().view.start > Tick::ZERO, "the time scrolled on under the held drag, begun in the margin: {from_margin}");
+        fixture.release_at(edge);
+    }
+}
+
+/// In a zoomed view a key just past the lanes' end does not show in the margin, so it takes no press there and no
+/// marquee; one exactly on the edge is whole and takes a press on both of its sides.
+#[trial]
+fn a_key_past_the_lanes_edge_stays_out_of_the_margin() {
+    const PAST: f32 = 4.0;
+    let (mut fixture, seen) = rows_beside_margins(vec![spec(1, "Scale", &[(11, 3.0)])], &[], Tick::ZERO, CLOSE);
+    let width = seen.borrow().lane(1).width();
+    let start_for = |points: f32| seconds(3.0) - Tick::from_seconds_f64(f64::from(width + points) / CLOSE);
+    show_from(&mut fixture, &seen, start_for(PAST), CLOSE);
+    let at = seen.borrow().key_at(1, 3.0);
+    assert!((at.x - seen.borrow().lane(1).right() - PAST).abs() < 0.5, "premise: the key's time lies in the margin");
+    fixture.click_at(at);
+    assert!(seen.borrow().selected().is_empty(), "a press there takes no key");
+    let marquee = vec2(-60.0, 6.0);
+    fixture.drag_at(at + vec2(8.0, -3.0), marquee);
+    assert!(seen.borrow().selected().is_empty(), "nor does a marquee over it");
+
+    show_from(&mut fixture, &seen, start_for(0.0), CLOSE);
+    let at = seen.borrow().key_at(1, 3.0);
+    for side in [-6.0, 6.0] {
+        seen.borrow_mut().selection = Selection::default();
+        fixture.click_at(at + vec2(side, 0.0));
+        assert_eq!(seen.borrow().selected(), vec![11], "the key on the edge is whole: {side} points from its middle");
+    }
+}
+
+/// The margins belong to the lanes: a click there lets go of the selected keys as one on the empty lane does, presses no
+/// row, and a marquee begun there takes the key at the edge from its outer side.
+#[trial]
+fn the_lanes_margins_take_the_clicks_and_marquees_of_the_empty_lane() {
+    let (mut fixture, seen) = rows_beside_margins(vec![spec(1, "Scale", &[(11, 0.0), (12, 4.0)])], &[12], Tick::ZERO, POINTS_PER_SECOND);
+    let cell = seen.borrow().cell(1, &LANE);
+    for x in [cell.left() + 2.0, cell.right() - 2.0] {
+        seen.borrow_mut().selection = Selection::new(vec![KeyframeId::new(12)], None, None);
+        fixture.click_at(pos2(x, cell.center().y));
+        assert!(seen.borrow().selected().is_empty(), "a click at {x} in {cell:?} lets go of the keys");
+    }
+    assert!(!seen.borrow().pressed_a_row(), "and presses no row: {:?}", seen.borrow().events);
+
+    fixture.drag_at(cell.left_top() + vec2(2.0, 2.0), vec2(20.0, cell.height() - 4.0));
+    assert_eq!(seen.borrow().selected(), vec![11], "a marquee from the outer side of the first key takes it");
+}
+
+/// Rows longer than their room show the scroll bar in the right margin, and it takes the presses there: a drag of its
+/// thumb scrolls the rows and sweeps no marquee, while the rest of the margin stays the lanes'.
+#[trial]
+fn the_scroll_bar_takes_the_presses_in_the_margin_where_it_shows() {
+    for mirrored in [false, true] {
+        let specs = (1..=40).map(|row| spec(row, "Scale", &[(100 + row, 4.0)])).collect();
+        let (mut fixture, seen) =
+            if mirrored { mirrored_rows_beside_margins(specs, &[101]) } else { rows_beside_margins(specs, &[101], Tick::ZERO, POINTS_PER_SECOND) };
+        let (cell, lane) = (seen.borrow().cell(1, &LANE), seen.borrow().lane(1));
+        let (beside, bar) = if mirrored { (lane.left() - 10.0, cell.left() + 3.0) } else { (lane.right() + 10.0, cell.right() - 3.0) };
+        fixture.click_at(pos2(beside, cell.center().y));
+        assert!(seen.borrow().selected().is_empty(), "beside the bar the margin is the lane's");
+
+        seen.borrow_mut().selection = Selection::new(vec![KeyframeId::new(101)], None, None);
+        let top = seen.borrow().rows[0].1.top();
+        fixture.drag_at(pos2(bar, cell.center().y), vec2(0.0, 80.0));
+        fixture.settle();
+        let seen = seen.borrow();
+        assert!(seen.rows[0].0 != RowKey::new(1) || seen.rows[0].1.top() < top, "the thumb scrolled the rows: {:?}", seen.rows[0]);
+        assert_eq!(seen.selected(), vec![101], "and swept no keys");
+    }
 }
 
 /// Edit Audio Between Frames: rows whose keys the host edits on audio samples give the rows that grid. A drag of

@@ -25,7 +25,7 @@ use egui::{CornerRadius, Rect, Response, Ui, Vec2, pos2, vec2};
 
 use super::keyframes::{KeyGroup, KeyframeId, KeyframeLane, KeyframeLaneOutput, KeyframeMark, KeyframeWords};
 use super::stack::set_event;
-use super::view::{Overlay, TimelineView};
+use super::view::{EDGE_ROUNDING, Overlay, TimelineView};
 use crate::time::{FrameRate, Tick, TimeRange, TimeView};
 use crate::timecode::TimeFormat;
 
@@ -311,8 +311,12 @@ impl<'a> PropertyRows<'a> {
     }
 
     /// Room the lanes leave at their left and right edges, in points: a key on the first or last time of the view is
-    /// then drawn whole, and the rows' scroll bar can stand past the lanes. The host's view spans the lane column less
-    /// both, and whatever it lines up over the lanes (a ruler, a zoom bar) leaves the same. None by default.
+    /// then drawn whole, and the rows' scroll bar can stand past the lanes. A key shows only while its middle is on the
+    /// lane, so none stands in the room but the outer half of one at an edge. The room is still the lanes': a click there,
+    /// off the scroll bar, clears the selection of keys and a drag sweeps a marquee. The host's view spans the lane column
+    /// less both, and whatever it lines up over the lanes (a ruler, a zoom bar) leaves the same: a
+    /// [`TimelineView`] over them does with [`header_extent`](TimelineView::header_extent) and
+    /// [`trailing_extent`](TimelineView::trailing_extent). None by default.
     #[must_use]
     pub fn lane_margins(mut self, left: f32, right: f32) -> Self {
         self.lane_margins = (left.max(0.0), right.max(0.0));
@@ -352,7 +356,9 @@ impl<'a> PropertyRows<'a> {
         let PropertyRows { label, rows, selection, mut key_drag, view, format, end, playhead, list_width, divider_key, grid, lane_margins } = self;
         let env = Env::of(ui);
         let (left, right) = lane_margins;
-        let before_lanes = list_width + if env.view().direction().is_rtl() { right } else { left };
+        let rtl = env.view().direction().is_rtl();
+        let (leading, trailing) = if rtl { (right, left) } else { (left, right) };
+        let bar = StyleCx::of_env(ui.ctx(), &env).scroll_bar().thickness;
         let sizes = RowSizes::of(&env.tokens);
         let sizes = sizes.column(sizes.value_column(list_width));
         let words = env.words::<PropertyRowsWords>();
@@ -405,7 +411,9 @@ impl<'a> PropertyRows<'a> {
         let area = TimelineView::new(label.clone(), view, format, end)
             .lanes()
             .follow(crate::clock::FollowMode::None, false, playhead)
-            .header_extent(before_lanes)
+            .header_extent(list_width + leading)
+            .leading_room(leading)
+            .trailing_extent(trailing)
             .overlay(&overlay);
         type Shown = (CollectionResponse<RowKey, RowEvent>, KeyEvents, Option<(KeyframeId, Response)>, Option<EditEvent<f32>>);
         let mut shown: Option<Shown> = None;
@@ -415,6 +423,8 @@ impl<'a> PropertyRows<'a> {
             let mut added: Vec<(RowKey, RowEvent)> = Vec::new();
             let clip = response.response.rect;
             let mut lane_left = None;
+            // The bar shows while the rows run past their room, over the lanes' end.
+            let bar = if rows_overflow(&response, rows.len()) { bar } else { 0.0 };
             // The controls and lanes are shown over the rows' cells, clipped to the collection.
             let previous_clip = ui.clip_rect();
             ui.set_clip_rect(previous_clip.intersect(clip));
@@ -422,8 +432,9 @@ impl<'a> PropertyRows<'a> {
                 let Some(index) = rows.iter().position(|row| row.key == at.key) else { continue };
                 let row = &rows[index];
                 let cell_of = |column: &ColumnKey| at.cells.iter().find(|(key, _)| key == column).map(|(_, rect)| *rect);
-                let (Some(list), lane) = (cell_of(&LIST), cell_of(&LANE)) else { continue };
-                let lane = lane.map(|cell| {
+                let (Some(list), whole) = (cell_of(&LIST), cell_of(&LANE)) else { continue };
+                // the lane's time, inside its cell by the margins
+                let lane = whole.map(|cell| {
                     let start = cell.left() + left;
                     Rect::from_min_max(pos2(start, cell.top()), pos2((cell.right() - right).max(start), cell.bottom()))
                 });
@@ -433,14 +444,25 @@ impl<'a> PropertyRows<'a> {
                 for (part, rect) in places.host_cells(row, list, lane) {
                     Stack::new().enabled(row.enabled).show_at(ui, rect, |ui, _| cell(ui, row.key, part));
                 }
-                if let (RowKind::Property { .. }, Some(lane)) = (&row.kind, lane) {
+                if let (RowKind::Property { .. }, Some(cell), Some(lane)) = (&row.kind, whole, lane) {
                     // The lane is `<row key>.lane`; its keys sit under the row, `<row key>.keyframe.<tail>`.
                     let lane_view = KeyframeLane::new(row.label.clone(), row.keys, selection).group(&group).enabled(row.enabled);
                     let lane_view = match &row.automation_key {
                         Some(key) => lane_view.automation_key(format!("{key}.lane")).parts_key(Arc::clone(key)),
                         None => lane_view,
                     };
-                    let mut out = lane_view.show_at(ui, lane);
+                    // With margins the lane fills its cell and shows its time between them; the scroll bar keeps its
+                    // place in the margin, off the lane.
+                    let mut out = if (left, right) == (0.0, 0.0) {
+                        lane_view.show_at(ui, lane)
+                    } else {
+                        let clear = if rtl {
+                            cell.with_min_x((cell.left() + bar).min(lane.left()))
+                        } else {
+                            cell.with_max_x((cell.right() - bar).max(lane.right()))
+                        };
+                        lane_view.time_span(lane.x_range()).show_at(ui, clear)
+                    };
                     if row.enabled {
                         if let Some(event) = &out.delta {
                             write_drag(&mut key_drag, event, row.label.as_str());
@@ -483,6 +505,14 @@ impl<'a> PropertyRows<'a> {
         };
         PropertyRowsOutput { items, keys, context_opener, list_width }
     }
+}
+
+/// Whether the `count` rows of `shown` run past their room, so the collection shows its scroll bar.
+fn rows_overflow(shown: &CollectionResponse<RowKey, RowEvent>, count: usize) -> bool {
+    let room = shown.response.rect;
+    let above = shown.shown.first().is_some_and(|row| row.rect.top() < room.top() - EDGE_ROUNDING);
+    let below = shown.shown.last().is_some_and(|row| row.rect.bottom() > room.bottom() + EDGE_ROUNDING);
+    shown.shown.len() < count || above || below
 }
 
 /// The lanes' outputs of one pass, merged: the first `Some` of each field, since at most one lane holds a press.
