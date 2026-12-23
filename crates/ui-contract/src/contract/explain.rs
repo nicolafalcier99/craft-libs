@@ -5,10 +5,11 @@
 //! shows after the usual delay; the same box then grows, the explanation on the lines under the name. A control with no
 //! tooltip shows the explanation alone. A box with rich content keeps its content and takes no explanation.
 //!
-//! With no explainer nothing changes. For the box, the lookup runs once when the pointer or the keyboard comes to a
-//! control and once when the control's enabled state or the explainer changes: an app whose texts change hands over a new
-//! explainer. While an accessibility client is connected, the control in focus is also looked up in each pass that
-//! reports its node, for its accessible description, so a lookup is quick and gives the same answer every time.
+//! With no explainer no explanation is looked up or shown. For the box, the lookup runs once when the pointer or the
+//! keyboard comes to a control and once when the control's enabled state or the explainer changes: an app whose texts
+//! change hands over a new explainer. While an accessibility client is connected, the control in focus is also looked up
+//! in each pass that reports its node, for its accessible description, so a lookup is quick and gives the same answer
+//! every time.
 
 use crate::runtime::egui::memory::Service;
 use egui::Context;
@@ -18,9 +19,11 @@ use std::sync::Arc;
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct Explained<'a> {
-    /// The control's or the part's automation key.
+    /// The control's or the part's automation key. A part, a member or a toggle cell of a control is looked up by this
+    /// alone.
     pub key: Option<&'a str>,
-    /// The id of the command the control is bound to.
+    /// The id of the command the control is bound to; `None` in the lookup of a part, a member or a toggle cell, even of
+    /// one that runs a command (an item of a toolbar): the app knows it by its key.
     pub command: Option<&'a str>,
     /// Whether the control can be used now: a lookup can say what a disabled one needs.
     pub enabled: bool,

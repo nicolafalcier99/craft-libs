@@ -9,7 +9,8 @@ All crates share the workspace version. See [the versioning policy](docs/version
 - `contract::explain`: an app hands a context an `Explainer`, a lookup from a control's automation key, command and
   enabled state to a text and the seconds of rest before it shows. The tooltip box then grows by that text; a control
   with no tooltip shows it alone; the control the keyboard is on has it in its accessible description. With no
-  explainer the tooltips stay as they were.
+  explainer no explanation is looked up or shown. A row of a menu is not explained. The lookup gets the command only for
+  a whole control: a part, a member of a collection or a toggle cell is looked up by its automation key alone.
 - `AppearancePage::keys` (craft-theme-store) keys the appearance page's lists and theme chips, a chip's star as
   `<chip>.favorite`. `ThumbnailSlider::track_key` (craft-ui-widgets) keys the slider's own track.
 - New automation keys. An app that explains its controls writes a text for each one it shows:
@@ -24,7 +25,7 @@ All crates share the workspace version. See [the versioning policy](docs/version
   - craft-menu, the shortcuts window, each under `<dialog>.`:
     - the set row: `set`, `new`, `rename`, `save`, `revert`, `summarize`, `export` also for the Export menu's button, and
       `sets` for the strip (`sets.more`); its form: `setForm.name`, `setForm.basedOn`, `setForm.ok`.
-    - the header: `filter`, `searchKey`, `keyboard`, `matchCase`, `holds`, `holdDelay`; `search` also in the command
+    - the header: `filter`, `searchKey`, `searchRecorder` for the field that records the key, `keyboard`, `matchCase`, `holds`, `holdDelay`; `search` also in the command
       lists layout.
     - the table: `row.<command>.add`, `row.<command>.addHold`, `row.<command>.addClick`, `row.<command>.restore`, and
       `cell.<command>.<n>` for the chips after the first.
@@ -38,6 +39,8 @@ All crates share the workspace version. See [the versioning policy](docs/version
       `message.undo`, `pending.takeAndGo`, `pending.undo`, `accept`, `clashes`.
 - Changed: a greyed-out entry of `Segmented` and a greyed-out keyed item of `BarItems` report their own accessible node
   as disabled.
+- Changed, with an explainer or without one: a tooltip that fades out after the pointer has left keeps its text, its size
+  and its place.
 
 ### craft-timeline: selecting and moving several keys of the clips' value lines
 
