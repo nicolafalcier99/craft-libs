@@ -691,6 +691,53 @@ fn a_key_a_trim_left_just_past_the_lanes_end_can_be_dragged_in() {
     assert!(seen.borrow().selected().is_empty(), "a scrolled-out key takes no press");
 }
 
+/// On a stretched clip the time of a key on the first or the last frame comes back from the clip's own time a tick or so
+/// off: that is rounding, not a key left outside. Such a key keeps the press on its own middle beside a close neighbour.
+/// One left a whole frame outside gives way to that neighbour.
+#[trial]
+fn a_key_a_tick_past_its_range_keeps_the_press_on_its_middle() {
+    let (first, last) = (2.0, 8.0);
+    let (tick, frame) = (Tick(1).seconds(), format().rate.tick_of(1).seconds());
+    let row_with = |outer: f64, near: f64| {
+        let mut row = spec(1, "Scale", &[(11, first - outer), (12, first + near), (13, last - near), (14, last + outer)]);
+        row.bounds = Some((first, last));
+        row
+    };
+    let width = rows_beside_margins(vec![row_with(tick, 1.0)], &[], Tick::ZERO, POINTS_PER_SECOND).1.borrow().lane(1).width();
+    let zoom = f64::from(width) / (last - first);
+    let near = 3.0 / zoom;
+    for (outer, keeps) in [(tick, true), (frame, false)] {
+        for (id, inner, at) in [(11, 12, first - outer), (14, 13, last + outer)] {
+            let (mut fixture, seen) = rows_beside_margins(vec![row_with(outer, near)], &[], seconds(first), zoom);
+            assert!(seconds(at) < seconds(first) || seconds(at) > seconds(last), "premise: the key is past the range");
+            let key = seen.borrow().key_at(1, at);
+            fixture.click_at(key);
+            assert_eq!(seen.borrow().selected(), vec![if keeps { id } else { inner }], "a press on the middle of the key {outer} s outside");
+        }
+    }
+}
+
+/// The same on an inline graph, whose keys end with the time its host shows, here at 10 s.
+#[trial]
+fn a_graphs_key_a_tick_past_the_end_keeps_the_press_on_its_middle() {
+    let (tick, frame) = (Tick(1).seconds(), format().rate.tick_of(1).seconds());
+    let rows = |near: f64, outer: f64| {
+        let mut graph = spec(1, "Scale", &[(11, 1.0), (12, 10.0 - near), (13, 10.0 + outer)]);
+        graph.detail = true;
+        let (fixture, seen) = rows_beside_margins(vec![graph], &[], Tick::ZERO, POINTS_PER_SECOND);
+        seen.borrow_mut().level = true;
+        (fixture, seen)
+    };
+    let zoom = f64::from(rows(1.0, tick).1.borrow().lane(1).width()) / 10.0;
+    for (outer, takes) in [(tick, 13), (frame, 12)] {
+        let (mut fixture, seen) = rows(1.0 / zoom, outer);
+        show_from(&mut fixture, &seen, Tick::ZERO, zoom);
+        let dot = fixture.by_label(&format!("Scale {}", format_time(seconds(10.0 + outer), &format()))).expect("the outer key's dot").center();
+        fixture.click_at(dot);
+        assert_eq!(seen.borrow().selected(), vec![takes], "a press on the middle of the graph's key {outer} s past the end");
+    }
+}
+
 /// A graph's key that a trim left just past the end of the time its host shows: its dot shows in the margin and takes a
 /// press there, under a key on the end itself, and once selected its handles show and can be dragged. Of a key that is
 /// only scrolled out the handles alone do.

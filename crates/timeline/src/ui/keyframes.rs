@@ -23,7 +23,7 @@ use craft_ui::style::{ComponentStyle, Ink, StyleColor, StyleCx};
 use egui::{CornerRadius, Pos2, Rect, Response, Vec2, pos2, vec2};
 
 use super::clips::context_menu;
-use super::view::{EDGE_ROUNDING, LaneTime};
+use super::view::{EDGE_ROUNDING, LaneTime, outside};
 use super::{TimeAxis, time_axis};
 use crate::time::{FrameRate, TICKS_PER_SECOND, Tick, TimeRange};
 use crate::timecode::format_time;
@@ -311,9 +311,10 @@ impl<'a> KeyframeLane<'a> {
     }
 
     /// Whether the key at `time` gives way to the others, under them in paint and in a press: with room beside the time,
-    /// one outside the bounds or out of the host's view's reach.
+    /// one outside the bounds or out of the host's view's reach, by more than rounding.
     fn gives_way(&self, time: Tick) -> bool {
-        self.time_span.is_some_and(|lane| lane.out_of_reach(time) || self.bounds.is_some_and(|bounds| time < bounds.start || time > bounds.end()))
+        self.time_span
+            .is_some_and(|lane| lane.out_of_reach(time) || self.bounds.is_some_and(|bounds| outside(time, Some(bounds.start), bounds.end())))
     }
 
     fn sorted(&self) -> Vec<&'a KeyframeMark> {

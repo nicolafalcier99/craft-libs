@@ -6,7 +6,7 @@
 
 use super::ruler::{SHIFT_STEP_FRAMES, STEP_FRAMES};
 use crate::clock::{Follow, FollowMode};
-use crate::time::{Tick, TimeRange, TimeView, VIEW_EXTENT_PAST_END};
+use crate::time::{TICKS_PER_SECOND, Tick, TimeRange, TimeView, VIEW_EXTENT_PAST_END};
 use crate::timecode::TimeFormat;
 use craft_behavior::scroll::ScrollSpan;
 use craft_behavior::{Axis, EditEvent, Granularity, Intent, Metrics, Mixed, MoveMods, NavMove, PartKey, Sense, Wheel};
@@ -171,6 +171,15 @@ pub fn time_axis(env: &EnvView<'_>) -> Option<TimeAxis> {
     env.get::<InTimeline>().0
 }
 
+/// How far past an end of a range a key's time may lie by rounding alone: a host that keeps a clip's keys in the clip's
+/// own time gets the time of one on the last frame back some ticks off. A microsecond is less than an audio sample.
+const TIME_ROUNDING: Tick = Tick(TICKS_PER_SECOND / 1_000_000);
+
+/// Whether a key at `time` lies before `first` or after `last` by more than [`TIME_ROUNDING`].
+pub(super) fn outside(time: Tick, first: Option<Tick>, last: Tick) -> bool {
+    first.is_some_and(|first| first - time > TIME_ROUNDING) || time - last > TIME_ROUNDING
+}
+
 /// Where a lane with room beside its time shows that time, and how far the time goes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct LaneTime {
@@ -183,9 +192,9 @@ pub(super) struct LaneTime {
 }
 
 impl LaneTime {
-    /// Whether no view of the host reaches `time`.
+    /// Whether no view of the host reaches `time`, by more than rounding.
     pub(super) fn out_of_reach(&self, time: Tick) -> bool {
-        self.start.is_some_and(|start| time < start) || time > self.end
+        outside(time, self.start, self.end)
     }
 
     /// Whether `time` lies past the end of the host's time that the lane shows: a key there is not just scrolled out.
