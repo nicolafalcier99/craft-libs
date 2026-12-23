@@ -699,13 +699,8 @@ struct HeaderRoom {
 }
 
 impl HeaderRoom {
-    fn new(target: Option<ContextTarget>) -> Self {
-        HeaderRoom { common: Common::new(), target, pointer: None, asked: None }
-    }
-
-    fn pointer(mut self, pointer: Option<Cursor>) -> Self {
-        self.pointer = pointer;
-        self
+    fn new(target: Option<ContextTarget>, pointer: Option<Cursor>) -> Self {
+        HeaderRoom { common: Common::new(), target, pointer, asked: None }
     }
 }
 
@@ -1891,7 +1886,7 @@ impl<M: TimelineModel> Timeline<'_, M> {
                     mapping.action_menu(ui, &out.response, &mut memory, &mut edits);
                     let (pane_rect, columns) = (out.response.rect, out.response.rect.left() + header.extent());
                     if let Some(room) = empty_room(pane_rect, &out.shown, pane_rect.left(), columns) {
-                        edits.extend(HeaderRoom::new(None).show_at(ui, room).edits);
+                        edits.extend(HeaderRoom::new(None, None).show_at(ui, room).edits);
                     }
                     if let Some(room) = empty_room(pane_rect, &out.shown, columns, pane_rect.right()) {
                         // A held trim tool shows its pointer under and over the tracks too.
@@ -1899,7 +1894,7 @@ impl<M: TimelineModel> Timeline<'_, M> {
                             .own_pointer(None, false)
                             .filter(|_| tool.shows_over_empty() && tool.track_select().is_none())
                             .filter(|_| Env::of(ui).get::<ToolPointers>() == ToolPointers::Drawn);
-                        edits.extend(HeaderRoom::new(Some(ContextTarget::Room)).pointer(pointer).show_at(ui, room).edits);
+                        edits.extend(HeaderRoom::new(Some(ContextTarget::Room), pointer).show_at(ui, room).edits);
                     }
                     if let (true, Some(volume)) = (mix, &master) {
                         edits.extend(mix_row(ui, &words, volume, &header, key.as_deref()).into_iter().map(TimelineEdit::MasterVolume));

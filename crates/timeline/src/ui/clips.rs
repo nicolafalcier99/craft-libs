@@ -42,6 +42,8 @@ use crate::timecode::append_time;
 const HATCH_STEP_SHARE: f32 = 0.25;
 /// Within this share of the edge zone of a cut, the Selection tool with its no-modifier trims rolls.
 const ROLL_SHARE: f32 = 0.5;
+/// The middle of an icon's 24-unit box: the working point where an icon set names none.
+const ICON_MIDDLE: f32 = 12.0;
 
 /// The clip body of `CLIP.at(id)`; its start and end edges are `CLIP_START.at(id)` and `CLIP_END.at(id)`, which rank
 /// above the body.
@@ -185,7 +187,7 @@ impl TimelineTool {
             _ => return None,
         };
         // every icon set draws these from the base set, which names the working point
-        Some(Cursor::Painted(PaintedCursor::tool(IconId::new(name), Vec2::splat(12.0), None)))
+        Some(Cursor::Painted(PaintedCursor::tool(IconId::new(name), Vec2::splat(ICON_MIDDLE), None)))
     }
 
     /// The drawn pointer of a trim of `kind` at `edge`: the tool's own, and for the Selection tool the Ripple's or the
