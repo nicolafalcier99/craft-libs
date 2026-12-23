@@ -3,9 +3,11 @@
 use super::{ITEM_NODE, ItemsHooks, Placement, TOGGLE_CELL, key_hash, section_part};
 use crate::contract::collection::{ActivateOn, CollectionEvent, ContextMenuRequest, LeadSource, OpenChange};
 use crate::contract::cx::Pointer as _;
+use crate::contract::tooltip::{CellKey, CellKeys};
 use crate::contract::{Collection, Cx};
 use crate::runtime::access::{self, Role};
 use crate::runtime::focus;
+use crate::runtime::pass_state;
 use craft_behavior::ColumnKey;
 use egui::{Context, Id, Rect};
 
@@ -62,6 +64,35 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
             };
             access::report_sub(ctx, &decl);
         }
+    }
+
+    /// Leaves the keys of the toggle cells of the row `item`, the one under the pointer, for the row's tooltip: the
+    /// app's explanation of a switch is looked up by the key [`report_toggle_cells`](Self::report_toggle_cells) gives
+    /// its node.
+    pub(super) fn leave_cell_keys(
+        &self,
+        ctx: &Context,
+        (id, item, row_key): (Id, Id, Option<&str>),
+        key: &C::Key,
+        cells: &[(ColumnKey, Rect)],
+        env: &crate::runtime::env::EnvView<'_>,
+    ) {
+        if crate::contract::explain::explainer(ctx).is_none() {
+            return;
+        }
+        let left: Vec<CellKey> = self
+            .header
+            .toggle_columns()
+            .filter_map(|(column, toggle)| {
+                let (_, rect) = cells.iter().find(|(held, _)| *held == column)?;
+                let whole = self.header.toggle_cell(ctx, item, &column, env).and_then(|cell| cell.key);
+                let name = whole.or_else(|| Some(access::part_key(row_key?, toggle.automation_part.unwrap_or(&column.part()))))?;
+                let part = TOGGLE_CELL.at(key_hash(&(super::members::item_hash(ctx, id, key), &column)));
+                Some(CellKey { part, rect: *rect, key: name, node: access::sub_node_id(id, part) })
+            })
+            .collect();
+        let pass = ctx.cumulative_pass_nr();
+        pass_state::with::<CellKeys, _>(ctx, |held| held.0.insert(item, (pass, left)));
     }
 
     /// The collection's node for the section row `at` that the component does not lay out itself: a heading named by

@@ -1028,7 +1028,21 @@ pub(crate) fn member_show<C: Show>(
         steps::report_parts(cx.core, &decls, &mut access.nodes, &paint.faces, member_node);
     }
     crate::contract::cx::write_cursor(cx.core);
-    let tip = member_tip(cx.core, &decls, node.part, tooltip, row);
+    // The hovered part's key, built only while the app has explanations.
+    let cell = crate::contract::tooltip::cell_under(&ctx, id, cx.core.response.layer_id);
+    let explains = cx.core.response.hovered() && crate::contract::explain::explainer(&ctx).is_some();
+    let under = explains
+        .then(|| decls.parts().iter().find(|decl| cx.core.results.get(&(decl.key, decl.index)).is_some_and(|result| result.hovered)))
+        .flatten()
+        .map(|decl| PartRef { key: decl.key, index: decl.index });
+    let explained = under.and_then(|part| {
+        let mut access = Access::default();
+        item.access(&mut access, &cx);
+        let key = steps::key_of_part(&access, part, cx.core.resolved.automation_key)?;
+        Some((part, key, crate::runtime::access::sub_node_id(cx.core.id, part)))
+    });
+    let explained = cell.map(|cell| (cell.part, cell.key, cell.node)).or(explained);
+    let tip = member_tip(cx.core, &decls, node.part, tooltip, row, explained);
     MemberShown { output: item.finish(cx), tip }
 }
 
@@ -1075,24 +1089,33 @@ fn report_member(core: &CxCore<'_>, access: &Access, node: &MemberNode, role: cr
 }
 
 /// The tooltip of a hovered member: its hovered part's, else its own. A part's subject is keyed by the member, so two
-/// members' same part are two subjects.
+/// members' same part are two subjects. A hovered part with a key and no tooltip gives a tip with no text, for the
+/// app's explanation of it (`explained`: the part, its key and its node).
 fn member_tip(
     core: &CxCore<'_>,
     decls: &crate::contract::cx::Decls,
     member: PartRef,
     own: Option<crate::contract::Tooltip>,
     row: Rect,
+    explained: Option<(PartRef, std::sync::Arc<str>, Id)>,
 ) -> Option<crate::contract::tooltip::MemberTip> {
-    if !core.response.hovered() {
+    use crate::contract::tooltip::MemberTip;
+    if !core.response.hovered() && explained.is_none() {
         return None;
     }
     let pressed = core.press.phase.is_press();
     let hash = member.index.unwrap_or(0);
+    let subject = |part: PartRef| part.key.at(part.index.map_or(hash, |index| hash ^ index.rotate_left(32)));
     let part = decls.iter().find_map(|(decl, extras)| {
         let result = core.results.get(&(decl.key, decl.index)).filter(|result| result.hovered)?;
         let tip = extras.tooltip.as_ref()?;
-        let index = decl.index.map_or(hash, |index| hash ^ index.rotate_left(32));
-        Some(crate::contract::tooltip::MemberTip { part: decl.key.at(index), spec: tip.spec().clone(), rect: result.rect, pressed })
+        let part = subject(PartRef { key: decl.key, index: decl.index });
+        Some(MemberTip { part, spec: Some(tip.spec().clone()), rect: result.rect, pressed, explained: None })
     });
-    part.or_else(|| own.map(|tip| crate::contract::tooltip::MemberTip { part: member, spec: tip.spec().clone(), rect: row, pressed }))
+    let tip = part.or_else(|| own.map(|tip| MemberTip { part: member, spec: Some(tip.spec().clone()), rect: row, pressed, explained: None }));
+    let Some((under, key, node)) = explained else { return tip };
+    let rect = core.results.get(&(under.key, under.index)).map_or(row, |result| result.rect);
+    let mut tip = tip.unwrap_or_else(|| MemberTip { part: subject(under), spec: None, rect, pressed, explained: None });
+    tip.explained = Some((key, node));
+    Some(tip)
 }

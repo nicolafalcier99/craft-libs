@@ -1606,9 +1606,21 @@ fn report_steps(p: &mut Pass<'_, '_, '_>, ui: &mut Ui, env: &Env, h: &HostStep) 
         },
     );
     let shows_label = e.shows_label();
-    let tip_in =
-        tooltip::TipIn { ui: &*ui, env, rich: p.tip.take(), parts: &h.parts.decls, shows_label, canvas_control: facts.canvas_control, message };
-    tooltip::run(e.core_ref(), tip_in);
+    let rich = p.tip.take();
+    let shared: &dyn ErasedPass<'_> = &*e;
+    // Asked only for a part under the pointer while the app has explanations.
+    let part_key = |part| steps::part_key(shared, part);
+    let tip_in = tooltip::TipIn {
+        ui: &*ui,
+        env,
+        rich,
+        parts: &h.parts.decls,
+        shows_label,
+        canvas_control: facts.canvas_control,
+        message,
+        part_key: &part_key,
+    };
+    tooltip::run(shared.core_ref(), tip_in);
     // Activations accumulate across the passes of a viewport mount; step 17 fires the bound command once, with the
     // injected source when there is one.
     // A component that stays enabled for an action of its own (`Component::command_enabled`) never fires a disabled
