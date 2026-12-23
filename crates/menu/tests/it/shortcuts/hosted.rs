@@ -209,8 +209,9 @@ fn reset_all_restores_the_defaults_in_the_dialog_and_ok_hands_them_back() {
     assert_eq!(answer.keymap.bindings(&save), defaults.bindings(&save), "OK hands back the default");
 }
 
-/// Every button of the detail pane, of the questions and of the forms under the table has a key of its own, so an app
-/// can press it by script and explain it. Guards against a button that takes a shortcut away with no key.
+/// The buttons of the detail pane, of the questions and of the forms under the table have a key of their own, so an app
+/// can press them by script and explain them; the set form's Cancel and the close button of a message have none. So does
+/// the field that records the shortcut to search for. Guards against a button that takes a shortcut away with no key.
 #[trial]
 fn the_detail_pane_and_the_answers_are_keyed() {
     let mut profiles = Profiles::default();
@@ -258,6 +259,10 @@ fn the_detail_pane_and_the_answers_are_keyed() {
     click(&mut fixture, "rename");
     named(&fixture, &["setForm.name", "setForm.ok"]);
     fixture.key(egui::Key::Escape, egui::Modifiers::NONE).settle();
+
+    click(&mut fixture, "searchKey");
+    named(&fixture, &["searchRecorder"]);
+    click(&mut fixture, "searchKey");
 
     click(&mut fixture, "delete");
     named(&fixture, &["prompt.delete"]);
