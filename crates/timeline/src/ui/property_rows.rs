@@ -312,8 +312,10 @@ impl<'a> PropertyRows<'a> {
 
     /// Room the lanes leave at their left and right edges, in points: a key on the first or last time of the view is
     /// then drawn whole, and the rows' scroll bar can stand past the lanes. A key shows only while its middle is on the
-    /// lane, so none stands in the room but the outer half of one at an edge. The room is still the lanes': a click there,
-    /// off the scroll bar, clears the selection of keys and a drag sweeps a marquee. The host's view spans the lane column
+    /// lane, so the room holds no more than the outer half of one at an edge. The exception is a key outside its row's
+    /// [`bounds`](PropertyRowInfo::bounds), by up to half its size, while the view shows the bound it lies past: it shows
+    /// in the room and can be dragged in. The room is still the lanes': a click there, off the scroll bar, clears the
+    /// selection of keys and a drag sweeps a marquee. The host's view spans the lane column
     /// less both, and whatever it lines up over the lanes (a ruler, a zoom bar) leaves the same: a
     /// [`TimelineView`] over them does with [`header_extent`](TimelineView::header_extent) and
     /// [`trailing_extent`](TimelineView::trailing_extent). None by default.
@@ -447,6 +449,10 @@ impl<'a> PropertyRows<'a> {
                 if let (RowKind::Property { .. }, Some(cell), Some(lane)) = (&row.kind, whole, lane) {
                     // The lane is `<row key>.lane`; its keys sit under the row, `<row key>.keyframe.<tail>`.
                     let lane_view = KeyframeLane::new(row.label.clone(), row.keys, selection).group(&group).enabled(row.enabled);
+                    let lane_view = match row.bounds {
+                        Some(bounds) => lane_view.bounds(bounds),
+                        None => lane_view,
+                    };
                     let mut lane_view = match &row.automation_key {
                         Some(key) => lane_view.automation_key(format!("{key}.lane")).parts_key(Arc::clone(key)),
                         None => lane_view,

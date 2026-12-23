@@ -489,6 +489,74 @@ fn the_lanes_margins_take_the_clicks_and_marquees_of_the_empty_lane() {
     assert_eq!(seen.borrow().selected(), vec![11], "a marquee from the outer side of the first key takes it");
 }
 
+/// A key that a trim left just past the end of its row's range shows in the margin once the view reaches that end, so it
+/// can be clicked and dragged in. A key inside the range wins the press where the two overlap, one scrolled out of a
+/// zoomed view stays hidden, and none takes a press on the scroll bar.
+#[trial]
+fn a_key_a_trim_left_just_past_the_lanes_end_can_be_dragged_in() {
+    const PAST: f64 = 5.0;
+    let (first, last) = (2.0, 8.0);
+    let row_with = |outer: f64| {
+        let mut row = spec(1, "Scale", &[(11, first - outer), (12, first), (13, last), (14, last + outer)]);
+        row.bounds = Some((first, last));
+        row
+    };
+    let width = rows_beside_margins(vec![row_with(0.05)], &[], Tick::ZERO, POINTS_PER_SECOND).1.borrow().lane(1).width();
+    let fitted = f64::from(width) / (last - first);
+    let outer = PAST / fitted;
+    for (id, inner, at, out) in [(11, 12, first - outer, -1.0_f32), (14, 13, last + outer, 1.0)] {
+        let (mut fixture, seen) = rows_beside_margins(vec![row_with(outer)], &[], seconds(first), fitted);
+        let key = seen.borrow().key_at(1, at);
+        fixture.click_at(key);
+        assert_eq!(seen.borrow().selected(), vec![inner], "where the two overlap the key inside the range takes the press");
+        let grab = key + vec2(out * 6.0, 0.0);
+        fixture.click_at(grab);
+        assert_eq!(seen.borrow().selected(), vec![id], "the key past the end takes a press");
+        fixture.drag_at(grab, vec2(out * -50.0, 0.0));
+        let moved = seconds(at) + committed(&seen);
+        assert!(moved > seconds(first) && moved < seconds(last), "and is dragged in: {moved:?}");
+        let top = seen.borrow().cell(1, &LANE).top() + 1.0;
+        // the held drag scrolled the view at the lanes' edge
+        show_from(&mut fixture, &seen, seconds(first), fitted);
+        fixture.drag_at(pos2(grab.x, top), vec2(out * -40.0, 12.0));
+        assert_eq!(seen.borrow().selected(), vec![id.min(inner), id.max(inner)], "a marquee from its outer side takes both");
+    }
+
+    // Zoomed in, the range's end lies past the edge too: the key is only scrolled out.
+    let (mut fixture, seen) = rows_beside_margins(vec![row_with(2.0 / CLOSE)], &[], Tick::ZERO, CLOSE);
+    show_from(&mut fixture, &seen, seconds(last) - Tick::from_seconds_f64(f64::from(width + 2.0) / CLOSE), CLOSE);
+    let key = seen.borrow().key_at(1, last + 2.0 / CLOSE);
+    assert!((key.x - seen.borrow().lane(1).right() - 4.0).abs() < 0.5, "premise: the key's time lies in the margin");
+    fixture.click_at(key);
+    assert!(seen.borrow().selected().is_empty(), "a scrolled-out key takes no press");
+}
+
+/// The room a host leaves for half a key and the scroll bar: a key past the range's end reaches under the bar, which
+/// keeps the press there.
+#[trial]
+fn a_key_past_the_end_takes_no_press_on_the_scroll_bar() {
+    let bar = 6.0;
+    let margins = (8.0, 8.0 + bar);
+    let rows = |outer: f64| {
+        let mut specs: Vec<Spec> = (1..=40).map(|row| spec(row, "Scale", &[])).collect();
+        specs[0] = spec(1, "Scale", &[(11, 10.0 + outer)]);
+        specs[0].bounds = Some((0.0, 10.0));
+        let (mut fixture, seen) = rows_in(specs, &[], 0.0);
+        seen.borrow_mut().margins = margins;
+        fixture.settle();
+        (fixture, seen)
+    };
+    let fitted = f64::from(rows(0.1).1.borrow().lane(1).width()) / 10.0;
+    let (mut fixture, seen) = rows(6.0 / fitted);
+    show_from(&mut fixture, &seen, Tick::ZERO, fitted);
+    let (cell, key) = (seen.borrow().cell(1, &LANE), seen.borrow().key_at(1, 10.0 + 6.0 / fitted));
+    assert!((key.x - seen.borrow().lane(1).right() - 6.0).abs() < 0.5, "premise: the key stands past the lane's end");
+    fixture.click_at(pos2(cell.right() - bar / 2.0, key.y));
+    assert!(seen.borrow().selected().is_empty(), "on the bar the key takes no press");
+    fixture.click_at(key);
+    assert_eq!(seen.borrow().selected(), vec![11], "beside it the key does");
+}
+
 /// Rows longer than their room show the scroll bar in the right margin, and it takes the presses there: a drag of its
 /// thumb scrolls the rows and sweeps no marquee, while the rest of the margin stays the lanes'.
 #[trial]

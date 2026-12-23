@@ -230,7 +230,7 @@ pub struct KeyframeLane<'a> {
     #[prop]
     playhead: Tick,
     /// Keys stay inside this range while dragged (the clip); a key already outside it stays where it is or moves toward
-    /// it. A lane in a [`group`](Self::group) keeps to the group's.
+    /// it. The drag of a lane in a [`group`](Self::group) keeps to the group's.
     #[prop]
     bounds: Option<TimeRange>,
     /// The group whose selected keys move and snap together.
@@ -242,7 +242,9 @@ pub struct KeyframeLane<'a> {
     parts_key: Option<Arc<str>>,
     /// Where the lane shows its time, screen x inside its rect, when that is less than the rect. The rest is room beside
     /// the time: it takes the empty lane's presses, and a key shows only while its middle stands in the span, so none
-    /// lies in the room but the outer half of one at the span's edge. The lane's access node covers the span.
+    /// lies in the room but the outer half of one at the span's edge. A key outside the bounds, while the span reaches
+    /// the bound it lies past, also shows up to half a key further, as far as the rect goes: no view inside the bounds
+    /// has more of it. The lane's access node covers the span.
     pub(super) time_span: Option<Rangef>,
     report: Report,
 }
@@ -289,11 +291,30 @@ impl<'a> KeyframeLane<'a> {
         self.time_span.map_or(rect, |span| Rect::from_x_y_ranges(span, rect.y_range()))
     }
 
-    /// Whether a key drawn in `at` shows on a lane that shows its time in `area`.
-    fn shows(&self, at: Rect, area: Rect) -> bool {
-        // without room beside the time a key shows until its whole hit area has left the lane
-        let past = if self.time_span.is_some() { EDGE_ROUNDING } else { at.width() };
-        area.x_range().expand(past).contains(at.center().x)
+    /// Where a key at `time` is drawn on a lane that shows its time in `area`; `None` where it does not show.
+    fn place(&self, time: Tick, axis: &TimeAxis, area: Rect, glyph: f32) -> Option<Rect> {
+        let at = Self::glyph_rect(time, axis, area, glyph);
+        let past = match self.time_span {
+            // without room beside the time a key shows until its whole hit area has left the lane
+            None => glyph,
+            Some(_) if self.left_outside(time, axis, area) => glyph / 2.0,
+            Some(_) => EDGE_ROUNDING,
+        };
+        area.x_range().expand(past).contains(at.center().x).then_some(at)
+    }
+
+    /// Whether a key at `time` lies past a bound that `area` shows: a trim left it there, and it is not just scrolled out.
+    fn left_outside(&self, time: Tick, axis: &TimeAxis, area: Rect) -> bool {
+        self.bounds.is_some_and(|bounds| {
+            let shown = |bound: Tick| area.x_range().expand(EDGE_ROUNDING).contains(axis.x_of(bound, area.left()));
+            time < bounds.start && shown(bounds.start) || time > bounds.end() && shown(bounds.end())
+        })
+    }
+
+    /// Whether the key at `time` gives way to the others, under them in paint and in a press: with room beside the time,
+    /// one outside the bounds.
+    fn gives_way(&self, time: Tick) -> bool {
+        self.time_span.is_some() && self.bounds.is_some_and(|bounds| time < bounds.start || time > bounds.end())
     }
 
     fn sorted(&self) -> Vec<&'a KeyframeMark> {
@@ -379,14 +400,15 @@ impl Component for KeyframeLane<'_> {
         let area = self.time_area(rect);
         let keys = self.sorted();
         for key in keys {
-            let at = Self::glyph_rect(key.time, &axis, area, glyph);
-            if !self.shows(at, area) {
-                continue;
+            let Some(mut at) = self.place(key.time, &axis, area, glyph) else { continue };
+            if self.time_span.is_some() {
+                // no press past the lane: the room ends where the rows' scroll bar begins
+                at = Rect::from_x_y_ranges(at.x_range().intersection(rect.x_range()), at.y_range());
             }
             let part = cx
                 .part(KEY.at(key.id.get()), at)
                 .sense(Sense::CLICK | Sense::DRAG | Sense::CONTEXT_CLICK | Sense::TAKE_FOCUS)
-                .priority(HitPriority::new(HitLevel::Handle, 0))
+                .priority(HitPriority::new(HitLevel::Handle, u8::from(!self.gives_way(key.time))))
                 .pointer_only("the lane's arrow keys select and move the keys");
             if self.selection.contains(&key.id) {
                 part.selected();
@@ -509,8 +531,7 @@ impl Component for KeyframeLane<'_> {
             } else {
                 Tick::ZERO
             };
-            let rect = Self::glyph_rect(key.time + delta, &axis, lane, glyph);
-            if self.shows(rect, lane) {
+            if let Some(rect) = self.place(key.time + delta, &axis, lane, glyph) {
                 out.places.push((key.id, rect));
             }
         }
@@ -541,7 +562,9 @@ impl Component for KeyframeLane<'_> {
         let seen = cx.recall::<Seen>();
         let enabled = cx.resolved.enabled;
         let draw = ui.draw();
-        for key in self.sorted() {
+        let mut keys = self.sorted();
+        keys.sort_by_key(|key| !self.gives_way(key.time));
+        for key in keys {
             let on = self.selection.contains(&key.id);
             let delta = if seen.group.contains(&key.id) {
                 seen.shown
@@ -550,10 +573,7 @@ impl Component for KeyframeLane<'_> {
             } else {
                 Tick::ZERO
             };
-            let at = Self::glyph_rect(key.time + delta, &axis, lane, style.glyph);
-            if !self.shows(at, lane) {
-                continue;
-            }
+            let Some(at) = self.place(key.time + delta, &axis, lane, style.glyph) else { continue };
             let color = match (enabled, on) {
                 (false, _) => style.disabled,
                 (true, true) => style.selected,
