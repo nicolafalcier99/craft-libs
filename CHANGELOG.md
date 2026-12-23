@@ -19,6 +19,11 @@ All crates share the workspace version. See [the versioning policy](docs/version
 - A click on empty lane space, or a box that holds nothing, reports `SelectionChange::Clear` also when only a transition
   is selected. `ClipLane::transition_selected` tells a lane on its own that one is.
 
+### craft-ui-contract: icons at the pointer during a drag
+
+- `drag::set_pointer_icons` shows a row of icons at the lower left of the pointer while a drag runs, and
+  `drag::pointer_icons` reads them: what a drop would take of the payload while held keys change it.
+
 ### craft-ui-widgets: a dial small enough for a toolbar
 
 - `DialSize::Inline`: an `AngleDial` as large as a medium icon, for a row of controls.

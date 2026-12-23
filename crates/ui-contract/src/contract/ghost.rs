@@ -251,6 +251,7 @@ fn paint_drag(ctx: &Context, env: &Env, painter: &egui::Painter, session: &drag:
         DrawEnv { tokens: &env.tokens, direction: env.direction, ink: Ink::OnPanel, mark: env.get::<crate::primitives::FlagMark>() },
     );
     let Some(at) = pointer::frame_raw(ctx).pos else { return };
+    paint_pointer_icons(draw, env, at, &session.pointer_icons);
     match &session.preview {
         DragPreview::Badge(label) => {
             let label = env.view().resolve(label);
@@ -461,6 +462,24 @@ impl<'a> NameChip<'a> {
         let level = self.level.unwrap_or(clear.center().y);
         let top = (level - size.y / 2.0).min(self.window.max.y - size.y).max(self.window.min.y);
         Some(Rect::from_min_size(Pos2::new(x, top), size))
+    }
+}
+
+/// The `icons` of the running drag in a row on the popup surface, at the lower left of the pointer `at`: level with the
+/// badge of the preview, on its other side.
+fn paint_pointer_icons(draw: &Draw<'_>, env: &Env, at: Pos2, icons: &[IconId]) {
+    if icons.is_empty() {
+        return;
+    }
+    let (space, side) = (&env.tokens.space, env.tokens.size.icon.md);
+    let row = side * icons.len() as f32 + space.gap.tight * (icons.len() - 1) as f32;
+    let size = vec2(row, side) + Vec2::splat(space.pad.control) * 2.0;
+    let outer = Rect::from_min_size(at + vec2(-space.gap.inline - size.x, space.gap.inline), size);
+    draw.surface(outer, SurfaceKind::Popup, Corners::All);
+    let mut left = outer.min + Vec2::splat(space.pad.control);
+    for icon in icons {
+        draw.icon(Rect::from_min_size(left, Vec2::splat(side)), &IconSpec::svg(icon.clone()));
+        left.x += side + space.gap.tight;
     }
 }
 
