@@ -1052,12 +1052,12 @@ fn show_tip(call: TipCall<'_>) {
     }
     let drawn = match state.drawn.take().filter(|_| !show) {
         // The name of the same subject may still change as it fades, and one taken away under the pointer (a message that
-        // is true no more) goes at once; what the rest was built from is gone.
+        // is true no more) or by a press (a canvas tool's tip) goes at once; what the rest was built from is gone.
         Some(mut last) => {
             if !last.grown
                 && last.subject == subject
                 && rich.is_none()
-                && let Some(text) = text().or(wants_input.then_some(""))
+                && let Some(text) = text().or((wants_input || pressed).then_some(""))
             {
                 text.clone_into(&mut last.text);
             }
