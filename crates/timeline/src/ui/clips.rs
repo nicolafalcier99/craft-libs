@@ -490,8 +490,8 @@ pub struct ClipLook {
     dash: (f32, f32),
     /// The value lines the lane hosts.
     lines: ValueLineLook,
-    /// The box in a clip's corner that counts the keys its trim hides, and what stands on it: black and white in
-    /// every theme, so it reads on every label colour.
+    /// The box in a clip's corner that counts the keys its trim hides, and what stands on it; also a small row's line
+    /// down a clip's start and its transition bar. Black and white in every theme, so they read on every label colour.
     pub(super) hidden: (StyleColor, StyleColor),
     /// The app's timeline look is [`TimelineLook::Video`]: a selected clip outlined thick, its name in the band at its
     /// top, a locked track striped over its whole lane. Else the outline is medium, the name stands a pad in from the
@@ -542,7 +542,7 @@ impl ClipLook {
             cut: cx.color(tokens.color.text.on_strong),
             dash: (tokens.stroke.dash, tokens.stroke.dash_gap),
             lines: ValueLineLook::of(cx),
-            // design: allow[raw-colour/const](the mark is black and white in every theme, so it reads on every label colour)
+            // design: allow[raw-colour/const](the hidden-keys box and a small row's clip line and transition bar read on every label colour)
             hidden: (cx.color(Rgba::BLACK), cx.color(Rgba::WHITE)),
             // A video editor's is as light as the name: the accent would vanish on a clip of the accent's own hue.
             outline: cx.color(if video { tokens.color.text.on_strong } else { tokens.color.accent.solid }),
@@ -922,9 +922,9 @@ pub struct ClipLane<'a> {
     in_out: Option<TimeRange>,
     clip_line: Option<&'a dyn Fn(ClipId) -> Option<ValueLineInfo<'a>>>,
     /// A row lower than this many points is small: each clip shows its fill and its name, centred in the clip's
-    /// height, and a line between neighbours that stands out on one fill (a clip 8 points wide or narrower keeps the
-    /// hairline). Value lines, their keys and the hidden-key boxes are neither painted nor worked there. A transition
-    /// is a bar along the bottom of the clips that takes presses in the row's lowest 10 points, and
+    /// height, and a line down its start that stands out between neighbours of one fill (a clip 8 points wide or
+    /// narrower keeps the hairline). Value lines, their keys and the hidden-key boxes are neither painted nor worked
+    /// there. A transition is a bar along the bottom of the clips that takes presses in the row's lowest 10 points, and
     /// [`transition_content`](Self::transition_content) is not asked there. Caption rows keep their look. `0.0`, the
     /// default, makes no row small.
     #[prop(quantity = "points")]

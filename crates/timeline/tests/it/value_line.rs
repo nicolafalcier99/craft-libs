@@ -1645,7 +1645,7 @@ fn a_pen_box_on_a_small_row_selects_no_hidden_key() {
     }
 }
 
-/// Every dark filled rect painted: a small row's lines between neighbours, where no clip hides a key.
+/// Every dark filled rect painted: a small row's lines down its clips' starts, where no clip hides a key.
 fn dark_rects(fixture: &mut Fixture) -> Vec<Rect> {
     fn walk(shape: &Shape, found: &mut Vec<Rect>) {
         match shape {

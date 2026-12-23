@@ -13,5 +13,5 @@ name = "hidden-keys-mark"
 kind = "marker"
 rule = "raw-colour/const"
 path = "crates/timeline/src/ui/clips.rs"
-reason = "The box that counts hidden keys is black with a white mark in every theme, so it reads on every label colour."
+reason = "The box that counts hidden keys, and a small row's line down a clip's start and its transition bar, are black and white in every theme, so they read on every label colour."
 count = 1
