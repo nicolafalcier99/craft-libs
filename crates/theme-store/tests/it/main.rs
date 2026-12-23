@@ -50,9 +50,10 @@ fn the_star_of_a_theme_chip_is_keyed_under_its_chip() {
         AppearancePage::new(&client, Bind::bound(&mut draft)).favorites(&favorites).keys("settings").show(ui);
     });
     fixture.settle();
-    let star = fixture.by_label(&format!("Remove from Favorites: {}", builtins()[0].name)).expect("the star").node;
+    let star = fixture.by_label(&format!("Remove from Favorites: {}", builtins()[0].name)).map(|star| star.node);
     let tree = fixture.tree();
-    let key = tree.key_of(star).expect("the star's key");
-    let chip = key.strip_suffix(".favorite").expect("a part of its chip");
-    assert!(chip.starts_with("settings.theme.") && !tree.find_key(chip).is_empty(), "the chip is keyed too: {chip}");
+    let key = star.and_then(|star| tree.key_of(star));
+    let chip = key.and_then(|key| key.strip_suffix(".favorite"));
+    let keyed = chip.is_some_and(|chip| chip.starts_with("settings.theme.") && !tree.find_key(chip).is_empty());
+    assert!(keyed, "the star has its chip's key and a part: {key:?}");
 }
