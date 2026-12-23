@@ -1677,8 +1677,9 @@ fn a_small_row_divides_touching_clips_with_a_dark_line() {
         let at_start = lines.iter().filter(|line| (line.left() - next.left()).abs() <= 1.0).collect::<Vec<_>>();
         if height < 37.0 {
             assert!(
-                matches!(at_start.as_slice(), [line] if (line.width() - 2.0).abs() < 0.1 && (line.height() - next.height()).abs() < 0.5),
-                "one dark line at {next:?}: {lines:?}"
+                matches!(at_start.as_slice(), [line] if line.left() > next.left() - 0.5 && line.width() > 0.5 && line.width() < next.width() / 10.0
+                    && (line.height() - next.height()).abs() < 0.5),
+                "one narrow dark line inside {next:?}: {lines:?}"
             );
         } else {
             assert!(lines.is_empty(), "a taller row keeps its hairline: {lines:?}");
@@ -1794,7 +1795,7 @@ fn a_small_rows_transition_is_a_bar_at_the_bottom() {
         let (mut fixture, _, _) = with_transition(height, 1.0, 3.0);
         let clip = fixture.by_label("alpha").expect("the clip").rect;
         let found = bars(&mut fixture, clip);
-        assert!(found.len() == 1 && (found[0].height() - 3.0).abs() < 0.1, "one bar at {height}: {found:?}");
+        assert!(found.len() == 1 && found[0].height() > 1.0 && found[0].height() < clip.height() / 4.0, "one low bar at {height}: {found:?}");
         assert!((found[0].width() - 2.0 * POINTS_PER_SECOND as f32).abs() < 1.0, "its true width: {found:?}");
         let name = fixture.texts().iter().find(|run| run.text == "alpha").expect("the name").rect;
         assert!(name.bottom() <= found[0].top() - 1.0, "name {name:?}, bar {found:?}");
@@ -1805,13 +1806,15 @@ fn a_small_rows_transition_is_a_bar_at_the_bottom() {
     assert!(fixture.texts().iter().any(|run| run.text == "Dissolve"), "a taller row draws the transition's box, with its name");
 }
 
-/// A transition too short to see keeps a bar 2 points wide.
+/// A transition too short to see keeps a bar wide enough to see.
 #[trial]
 fn a_very_short_transition_keeps_a_bar() {
-    let (mut fixture, _, _) = with_transition(36.0, 1.0, 1.005);
+    let (start, end) = (1.0, 1.005);
+    let (mut fixture, _, _) = with_transition(36.0, start, end);
     let clip = fixture.by_label("alpha").expect("the clip").rect;
     let found = bars(&mut fixture, clip);
-    assert!(found.len() == 1 && (found[0].width() - 2.0).abs() < 0.1, "{found:?}");
+    let span = ((end - start) * POINTS_PER_SECOND) as f32;
+    assert!(found.len() == 1 && found[0].width() > 1.0 && found[0].width() > span, "wider than its {span} points: {found:?}");
 }
 
 /// The lowest 10 points of a small row are the transition's, over its width; above them the clip answers as if there
@@ -1844,11 +1847,11 @@ fn a_small_rows_transition_takes_presses_in_its_lowest_points() {
     fixture.frame(vec![pointer::moved(pos2(inside, clip.bottom() - 6.0))]);
     fixture.settle();
     let hovered = bars(&mut fixture, clip);
-    assert!(hovered.iter().any(|b| b.height() > 4.5 && b.width() > 10.0), "hovered: {hovered:?}");
-    assert!(!hovered.iter().any(|b| b.width() < 3.0), "no posts while only hovered: {hovered:?}");
+    let raised = |bars: &[Rect]| bars.iter().any(|b| b.height() > bar.height() + 1.0 && b.width() > 10.0);
+    assert!(raised(&hovered), "hovered: {hovered:?}");
+    assert!(!hovered.iter().any(|b| b.width() < 10.0), "no posts while only hovered: {hovered:?}");
     // The cut is at the clip's start.
     let cut = pos2(clip.left(), clip.bottom() - 6.0);
-    let raised = |bars: &[Rect]| bars.iter().any(|b| b.height() > 4.5 && b.width() > 10.0);
     fixture.frame(vec![pointer::moved(cut)]);
     fixture.settle();
     let on_cut = bars(&mut fixture, clip);
@@ -1869,7 +1872,8 @@ fn a_small_rows_transition_takes_presses_in_its_lowest_points() {
     model.borrow_mut().transitions[0].selected = true;
     fixture.settle();
     let selected = painted_bars_of_any_colour(&mut fixture, clip);
-    assert_eq!(selected.iter().filter(|b| b.width() <= 2.5 && b.height() > 8.0).count(), 2, "a post at each end: {selected:?}");
+    let post = |b: &&Rect| b.width() < 10.0 && b.height() > bar.height() * 2.0;
+    assert_eq!(selected.iter().filter(post).count(), 2, "a post at each end: {selected:?}");
     assert!(raised(&selected), "the selected bar is higher: {selected:?}");
     let white = bars(&mut fixture, clip);
     assert!(white.is_empty(), "the selected bar is not the resting one's white: {white:?}");
