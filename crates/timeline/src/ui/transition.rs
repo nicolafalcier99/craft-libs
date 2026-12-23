@@ -25,6 +25,7 @@ use super::time_axis;
 use super::view::TimeAxis;
 use crate::clips::{SnapTargets, edge_zone, snap_time};
 use crate::model::ClipInfo;
+use crate::rates::FrameRate;
 use crate::time::{Tick, TimeRange};
 
 /// What a transition is, which picks its name and the face of its crossing.
@@ -84,6 +85,9 @@ pub struct TransitionInfo {
     pub reach: TimeRange,
     /// The range the cut may be rolled to.
     pub roll: TimeRange,
+    /// The grid a drag of the cut moves it by, where that is not the grid of the other drags: the picture's frames
+    /// when the roll takes a picture along. `None` keeps theirs.
+    pub roll_grid: Option<FrameRate>,
     /// Which sides of the cut take part.
     pub ends: TransitionEnds,
     /// The ghost of the copy a copying clip drag will make of this transition: drawn outlined where the copy lands,
@@ -104,6 +108,7 @@ impl TransitionInfo {
             kind: TransitionKind::Video,
             reach: span,
             roll: span,
+            roll_grid: None,
             ends: TransitionEnds::Both,
             copy: false,
         }
@@ -112,6 +117,12 @@ impl TransitionInfo {
     /// Whether this is the ghost of a copy a copying clip drag will make.
     pub fn copy(mut self, copy: bool) -> Self {
         self.copy = copy;
+        self
+    }
+
+    /// The grid a drag of the cut moves it by, in place of the grid of the other drags.
+    pub fn roll_grid(mut self, grid: Option<FrameRate>) -> Self {
+        self.roll_grid = grid;
         self
     }
 
@@ -226,6 +237,7 @@ pub struct TransitionSpans<'a> {
     roll_enabled: bool,
     face: TransitionFace,
     content: Option<TransitionContent<'a>>,
+    grid: Option<FrameRate>,
 }
 
 const A: PartKey = PartKey::new("a");
@@ -273,13 +285,25 @@ fn span_rect(info: &TransitionInfo, row: Rect, axis: &TimeAxis) -> Rect {
     Rect::from_min_max(pos2(axis.x_of(info.span.start, row.left()), row.top()), pos2(axis.x_of(info.span.end(), row.left()), row.bottom()))
 }
 
-fn dragged(info: &TransitionInfo, drag: &Drag, x: f32, axis: &TimeAxis, snap: Option<&SnapTargets>, tolerance: f32) -> TransitionEdit {
-    let moved = axis.format.rate.snap_nearest(axis.tick_at(x, 0.0) - axis.tick_at(drag.origin, 0.0));
+fn dragged(
+    info: &TransitionInfo,
+    drag: &Drag,
+    x: f32,
+    axis: &TimeAxis,
+    grid: Option<FrameRate>,
+    snap: Option<&SnapTargets>,
+    tolerance: f32,
+) -> TransitionEdit {
+    let step = grid.unwrap_or(axis.format.rate);
+    let by = axis.tick_at(x, 0.0) - axis.tick_at(drag.origin, 0.0);
+    let moved = step.snap_nearest(by);
     if drag.grab == Grab::Cut {
+        // rounded here, not by the host, so the cut is drawn where the release puts it
+        let moved = info.roll_grid.map_or(moved, |grid| grid.snap_nearest(by));
         let cut = if info.roll.start <= info.roll.end() { (drag.cut + moved).clamp(info.roll.start, info.roll.end()) } else { drag.cut };
         return TransitionEdit::Roll { id: info.id, delta: cut - drag.cut };
     }
-    let frame = axis.frame().max(Tick(1));
+    let frame = grid.map_or_else(|| axis.frame(), FrameRate::frame_duration).max(Tick(1));
     let (lo, hi) = match drag.grab {
         Grab::In => (info.reach.start, info.cut.min(drag.span.end() - frame).max(info.reach.start)),
         Grab::Out => (info.cut.max(drag.span.start + frame).min(info.reach.end()), info.reach.end()),
@@ -291,7 +315,9 @@ fn dragged(info: &TransitionInfo, drag: &Drag, x: f32, axis: &TimeAxis, snap: Op
     // Filter before finding the closest target: an unreachable target must not hide a reachable one.
     if let Some(targets) = snap {
         let mut reachable = SnapTargets::new();
-        reachable.extend(targets.times().filter(|target| *target >= lo && *target <= hi && axis.format.rate.snap_nearest(*target) == *target));
+        // On a grid of its own a span snaps to any time, as a clip trim does; else to the view's frames.
+        let lands = |target: Tick| grid.is_some() || step.snap_nearest(target) == target;
+        reachable.extend(targets.times().filter(|target| *target >= lo && *target <= hi && lands(*target)));
         at = snap_time(&reachable, at, &axis.view, tolerance).0;
     }
     let span = match drag.grab {
@@ -306,7 +332,15 @@ fn dragged(info: &TransitionInfo, drag: &Drag, x: f32, axis: &TimeAxis, snap: Op
 impl<'a> TransitionSpans<'a> {
     /// The spans of `transitions`.
     pub fn new(transitions: &'a [TransitionInfo]) -> Self {
-        Self { transitions, snap: None, lane: false, roll_enabled: true, face: TransitionFace::Crossed, content: None }
+        Self { transitions, snap: None, lane: false, roll_enabled: true, face: TransitionFace::Crossed, content: None, grid: None }
+    }
+
+    /// The grid the drags land on, in place of the view's frames: an audio track's samples while its audio is edited
+    /// between frames. `None`, the default, keeps the frames.
+    #[must_use]
+    pub fn grid(mut self, grid: Option<FrameRate>) -> Self {
+        self.grid = grid;
+        self
     }
 
     fn face(mut self, face: TransitionFace) -> Self {
@@ -502,7 +536,7 @@ impl<'a> TransitionSpans<'a> {
                     }
                     PressPhase::Drag { pos, .. } => {
                         if let Some(drag) = cx.press_slot::<Drag>().clone().filter(|d| d.transition == info.id) {
-                            let value = dragged(info, &drag, pos.x, axis, self.snap, look.snap_reach);
+                            let value = dragged(info, &drag, pos.x, axis, self.grid, self.snap, look.snap_reach);
                             if let Some(held) = cx.press_slot::<Drag>().as_mut() {
                                 held.now = Some(value.clone());
                             }
@@ -516,7 +550,7 @@ impl<'a> TransitionSpans<'a> {
                             } else {
                                 TransitionEdit::Span { id: info.id, span: drag.span }
                             };
-                            let after = dragged(info, &drag, pos.x, axis, self.snap, look.snap_reach);
+                            let after = dragged(info, &drag, pos.x, axis, self.grid, self.snap, look.snap_reach);
                             out.edit = Some(EditEvent::commit(drag.id, Mixed::Same(before), after));
                         }
                     }
@@ -647,6 +681,9 @@ pub struct TransitionLane<'a> {
     /// Snap span drags to the reachable targets.
     #[prop(optional)]
     snap: Option<&'a SnapTargets>,
+    /// The grid span drags land on, in place of the view's frames ([`TransitionSpans::grid`]).
+    #[prop(optional)]
+    grid: Option<FrameRate>,
     /// What fills the outgoing and incoming clips: their label colours, or one neutral surface.
     #[prop]
     fill: ClipFill,
@@ -666,6 +703,7 @@ impl<'a> TransitionLane<'a> {
             a,
             b,
             snap: None,
+            grid: None,
             fill: ClipFill::Label,
             face: TransitionFace::Crossed,
             event: None,
@@ -761,6 +799,7 @@ impl Component for TransitionLane<'_> {
         self.event = TransitionSpans::new(std::slice::from_ref(&info))
             .lane(self.a.is_some() && self.b.is_some())
             .snap(self.snap)
+            .grid(self.grid)
             .update(Self::rows(cx.rect, cx.style)[1], &axis, &look, cx)
             .edit;
     }
