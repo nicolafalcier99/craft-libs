@@ -11,7 +11,8 @@ All crates share the workspace version. See [the versioning policy](docs/version
   own. Ripple and Rate Stretch turn round at a clip's start, Track Select shows one triangle while Shift picks one track,
   and the Selection tool shows the Ripple or the Rolling pointer where a press at that edge would ripple or roll. Ripple,
   Rolling, Rate Stretch and Remix show theirs over empty lane space and under the tracks too. A locked track keeps the
-  pointer it had. The Zoom tool shows a minus while a zoom-out key is held.
+  pointer it had. The Zoom tool shows a minus while a zoom-out key is held. A transition keeps its own pointers under
+  every tool, the Zoom tool too, because a press there works on the transition.
 - With it `PaintedCursor::Hand`, `Grabbing`, `Zoom` and `Move` are drawn in the same family, and so are the system's
   grab, grabbing, move and zoom pointers wherever a component asks for them.
 - A window that takes no cursor image (a child window, a web page) cannot show a drawn pointer outside itself: there the
