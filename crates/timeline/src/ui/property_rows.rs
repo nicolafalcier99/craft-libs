@@ -318,11 +318,11 @@ impl<'a> PropertyRows<'a> {
     /// lane, so the room holds no more than the outer half of one at an edge. The exception is a key outside its row's
     /// [`bounds`](PropertyRowInfo::bounds), or one the host's view does not reach, before [`start`](Self::start) or after
     /// `end`: it shows up to half its size past the lane's edge while the view shows the bound or the end it lies past, and
-    /// can be dragged in.
+    /// can be dragged in. An inline graph shows its own keys before `start` or after `end` that far too.
     ///
     /// The room is still the lanes': a click there, off the scroll bar, clears the selection of keys and a drag sweeps a
-    /// marquee; beside an inline graph in a detail row it is the graph's empty plot, which does the same with the graph's
-    /// keys. The host's view spans the lane column less both, and whatever it lines up over the lanes (a ruler, a
+    /// marquee; beside an inline graph in a detail row it is the graph's empty plot, which does the same with the keys the
+    /// graph shows. The host's view spans the lane column less both, and whatever it lines up over the lanes (a ruler, a
     /// zoom bar) leaves the same: a [`TimelineView`] over them does with
     /// [`header_extent`](TimelineView::header_extent) and [`trailing_extent`](TimelineView::trailing_extent). None by
     /// default.

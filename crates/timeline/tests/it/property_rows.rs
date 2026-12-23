@@ -68,6 +68,8 @@ struct Seen {
     margins: (f32, f32),
     /// The earliest time the host's view shows ([`PropertyRows::start`]).
     start: Option<Tick>,
+    /// Whether the graphs' curves run level.
+    level: bool,
     /// Whether the lanes keep the view they are given, as a host holds them under a press.
     still: bool,
     playhead: Tick,
@@ -94,6 +96,7 @@ impl Seen {
             grid: None,
             margins: (0.0, 0.0),
             start: None,
+            level: false,
             still: false,
             playhead: Tick::ZERO,
             jump: None,
@@ -130,10 +133,11 @@ impl Seen {
     }
 }
 
-/// The curve of a detail row's graph: through its keys, from 0 at the first to 100 at the last.
-fn curve(spec: &Spec) -> GraphCurve {
+/// The curve of a detail row's graph: through its keys, from 0 at the first to 100 at the last, or `level` at 50.
+fn curve(spec: &Spec, level: bool) -> GraphCurve {
     let last = spec.keys.len().saturating_sub(1).max(1) as f64;
-    let points: Vec<(Tick, f64)> = spec.keys.iter().enumerate().map(|(n, (_, at))| (seconds(*at), 100.0 * n as f64 / last)).collect();
+    let value = |n: usize| if level { 50.0 } else { 100.0 * n as f64 / last };
+    let points: Vec<(Tick, f64)> = spec.keys.iter().enumerate().map(|(n, (_, at))| (seconds(*at), value(n))).collect();
     let key = |((id, at), (time, value)): (&(u64, f64), &(Tick, f64))| {
         GraphKey::new(KeyframeId::new(*id), *time, *value, KeyframeInterpolation::Bezier)
             .handles((seconds(at - LIMB), *value), (seconds(at + LIMB), *value))
@@ -176,7 +180,8 @@ fn rows_with(specs: Vec<Spec>, selected: &[u64], detail_height: f32, off: Rc<std
                 }
             })
             .collect();
-        let curves: Vec<Option<[GraphCurve; 1]>> = specs.iter().map(|spec| (spec.detail && !spec.keys.is_empty()).then(|| [curve(spec)])).collect();
+        let curves: Vec<Option<[GraphCurve; 1]>> =
+            specs.iter().map(|spec| (spec.detail && !spec.keys.is_empty()).then(|| [curve(spec, seen.level)])).collect();
         let mut graphed = None;
         let selection = seen.selection.clone();
         let (grid, (left, right), playhead) = (seen.grid, seen.margins, seen.playhead);
@@ -611,6 +616,11 @@ fn a_zoomed_graph_stays_off_the_margin_and_the_scroll_bar() {
     let marks = fixture.shape_bounds().iter().filter(|shape| lane.y_range().contains(shape.center().y) && shape.width() < 12.0);
     let marks: Vec<Rect> = marks.filter(|shape| shape.right() > lane.right() + 1.0 && shape.left() < past + 4.0).copied().collect();
     assert!(marks.is_empty(), "no part of the key past the edge shows: {marks:?}");
+    // the view keeps still, or the box's drag at the edge scrolls the key in
+    seen.borrow_mut().still = true;
+    fixture.drag_at(pos2(lane.right() + 12.0, lane.top() + 2.0), vec2(-30.0, lane.height() - 4.0));
+    seen.borrow_mut().still = false;
+    assert!(seen.borrow().selected().is_empty(), "nor does a box from the margin over its place take it");
 
     // The end of the first key's limb lies under the scroll bar.
     let bar = cell.right() - 3.0;
@@ -619,8 +629,24 @@ fn a_zoomed_graph_stays_off_the_margin_and_the_scroll_bar() {
     fixture.settle();
     let limb = fixture.by_label(&format!("Scale {} outgoing handle", format_time(seconds(1.0), &format()))).expect("the limb").center();
     assert!((limb.x - bar).abs() < 1.0, "premise: the limb ends under the bar: {limb:?}");
+    let dot = |shape: &&Rect| (shape.center() - limb).length() < 4.0 && shape.width() < 12.0;
+    let over: Vec<Rect> = fixture.shape_bounds().iter().filter(dot).filter(|shape| shape.right() > cell.right() - 5.0).copied().collect();
+    assert!(over.is_empty(), "the limb is not drawn over the bar: {over:?}");
     fixture.drag_at(limb, vec2(0.0, 40.0));
     assert!(!seen.borrow().limb_moved, "the bar takes the press");
+}
+
+/// A box over a graph takes the keys that show and no other: not one just past the plot's edge, which the graph hides.
+#[trial]
+fn a_box_over_a_graph_takes_only_the_keys_that_show() {
+    let mut graph = spec(1, "Scale", &[(11, 2.95), (12, 3.0), (13, 5.0)]);
+    graph.detail = true;
+    let (mut fixture, seen) = rows_beside_margins(vec![graph], &[], Tick::ZERO, CLOSE);
+    let lane = seen.borrow().lane(1);
+    show_from(&mut fixture, &seen, seconds(3.0) - Tick::from_seconds_f64(f64::from(lane.width() + 4.0) / CLOSE), CLOSE);
+    seen.borrow_mut().still = true;
+    fixture.drag_at(pos2(lane.right() + 12.0, lane.top() + 2.0), vec2(-60.0, lane.height() - 4.0));
+    assert_eq!(seen.borrow().selected(), vec![11], "the key on the plot, not the one past its edge");
 }
 
 /// A key that a trim left just past the end of its row's range shows in the margin once the view reaches that end, so it
@@ -663,6 +689,62 @@ fn a_key_a_trim_left_just_past_the_lanes_end_can_be_dragged_in() {
     assert!((key.x - seen.borrow().lane(1).right() - 4.0).abs() < 0.5, "premise: the key's time lies in the margin");
     fixture.click_at(key);
     assert!(seen.borrow().selected().is_empty(), "a scrolled-out key takes no press");
+}
+
+/// A graph's key that a trim left just past the end of the time its host shows: its dot shows in the margin and takes a
+/// press there, under a key on the end itself, and once selected its handles show and can be dragged. Of a key that is
+/// only scrolled out the handles alone do.
+#[trial]
+fn a_graphs_key_a_trim_left_just_past_the_end_keeps_its_dot_and_handles() {
+    const PAST: f32 = 4.0;
+    let rows = |keys: &[(u64, f64)], selected: &[u64]| {
+        let mut graph = spec(1, "Scale", keys);
+        graph.detail = true;
+        rows_beside_margins(vec![graph], selected, Tick::ZERO, POINTS_PER_SECOND)
+    };
+    let lane = rows(&[(11, 1.0)], &[]).1.borrow().lane(1);
+    let fitted = f64::from(lane.width()) / 10.0;
+    let outer = 10.0 + f64::from(PAST) / fitted;
+    let part = |fixture: &Fixture, at: f64, end: &str| fixture.by_label(&format!("Scale {}{end}", format_time(seconds(at), &format())));
+    let drawn = |fixture: &mut Fixture, at: Pos2| {
+        fixture.frame(vec![pointer::moved(lane.center())]);
+        fixture.shape_bounds().iter().any(|shape| (shape.center() - at).length() < 0.5 && shape.width() > 3.0 && shape.width() < 12.0)
+    };
+
+    let (mut fixture, seen) = rows(&[(11, 8.0), (12, outer)], &[12]);
+    show_from(&mut fixture, &seen, Tick::ZERO, fitted);
+    let dot = part(&fixture, outer, "").expect("the dot of the key past the end").center();
+    assert!((dot.x - lane.right() - PAST).abs() < 0.5, "premise: it stands in the margin: {dot:?}");
+    assert!(drawn(&mut fixture, dot), "the dot is drawn");
+    let limb = part(&fixture, outer, " incoming handle").expect("its handle").center();
+    assert!(lane.contains(limb) && drawn(&mut fixture, limb), "the handle that ends on the plot is drawn: {limb:?}");
+    fixture.drag_at(limb, vec2(-10.0, 0.0));
+    assert!(seen.borrow().limb_moved, "and can be dragged");
+    seen.borrow_mut().selection = Selection::default();
+    fixture.click_at(dot + vec2(2.0, 0.0));
+    assert_eq!(seen.borrow().selected(), vec![12], "the dot takes a press");
+    seen.borrow_mut().selection = Selection::default();
+    fixture.drag_at(pos2(lane.right() + 12.0, lane.top() + 2.0), vec2(-20.0, lane.height() - 4.0));
+    assert_eq!(seen.borrow().selected(), vec![12], "and a box over it takes it");
+
+    // Zoomed in on the key at 8 s, just past the edge.
+    show_from(&mut fixture, &seen, seconds(8.0) - Tick::from_seconds_f64(f64::from(lane.width() + PAST) / CLOSE), CLOSE);
+    seen.borrow_mut().selection = Selection::new(vec![KeyframeId::new(11)], None, None);
+    (seen.borrow_mut().limb_moved, seen.borrow_mut().still) = (false, true);
+    fixture.settle();
+    assert!(part(&fixture, 8.0, "").is_none(), "a key only scrolled out shows no dot");
+    let limb = part(&fixture, 8.0, " incoming handle").expect("the handle of the key scrolled out").center();
+    assert!(lane.contains(limb) && drawn(&mut fixture, limb), "its handle on the plot shows: {limb:?}");
+    fixture.drag_at(limb, vec2(-10.0, 0.0));
+    assert!(seen.borrow().limb_moved, "and can be dragged");
+
+    // Both at the same height, the one past the end over the outer half of the one on it.
+    let (mut fixture, seen) = rows(&[(11, 1.0), (12, 10.0), (13, outer)], &[]);
+    seen.borrow_mut().level = true;
+    show_from(&mut fixture, &seen, Tick::ZERO, fitted);
+    let end = part(&fixture, 10.0, "").expect("the key on the end").center();
+    fixture.click_at(end + vec2(2.5, 0.0));
+    assert_eq!(seen.borrow().selected(), vec![12], "where the two overlap the key on the end takes the press");
 }
 
 /// The rows of a clip whose sound starts before its picture and runs on after it: the host shows the picture's time, no
