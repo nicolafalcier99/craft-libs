@@ -1,7 +1,6 @@
 //! The cursor service (8.5): requests of a pass collect here, the end hook picks the winner and records it, and a
 //! painted winner reaches the window as its cursor image where the window shows one.
 
-use crate::primitives::{ToolPointers, pointer_art};
 use crate::runtime::Shift;
 use crate::runtime::egui::areas::LayerKey;
 use crate::runtime::egui::{output, pass, viewports};
@@ -47,6 +46,59 @@ pub enum ToolCursorSize {
     /// [`WindowsToolCursorScale`] does not apply. The crosshair keeps its size and takes the whole pixels only. Brush tips,
     /// the badge beside the system's arrow, the precise painting pointers and strokes the app draws do not change.
     Compact,
+}
+
+/// Which pointers stand for a tool, a held view and a moved thing. An app sets it once at its root (`RootEnv::values`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, crate::runtime::env::EnvValue, crate::contract::MemoProps)]
+#[env(style)]
+#[non_exhaustive]
+pub enum ToolPointers {
+    /// The library's painted hand, move pointer and magnifier, and the system's own pointers where a component asks for
+    /// one.
+    #[default]
+    Standard,
+    /// The suite's drawn family: a video timeline gives its tools their own pointers, and the open and the closed hand,
+    /// the magnifier with its plus or minus and the move pointer are drawn the same way, also where a component asks for
+    /// the system's grab, grabbing, move or zoom pointer.
+    Drawn,
+}
+
+/// The icons of the drawn family ([`ToolPointers::Drawn`]): white shapes on a 24-unit box whose units are points, so they
+/// are that large under every look.
+pub(crate) const DRAWN_TOOLS: [&str; 17] = [
+    "pointer_slip",
+    "pointer_slide",
+    "pointer_ripple",
+    "pointer_ripple_start",
+    "pointer_rolling",
+    "pointer_rate_stretch",
+    "pointer_rate_stretch_start",
+    "pointer_remix",
+    "pointer_track_select",
+    "pointer_track_select_back",
+    "pointer_track_select_one",
+    "pointer_track_select_one_back",
+    "pointer_hand",
+    "pointer_hand_closed",
+    "pointer_move",
+    "pointer_zoom",
+    "pointer_zoom_out",
+];
+
+/// The system pointer that stands for the drawn family's `name` where the window cannot show the drawing: the two-way
+/// arrow for the pointers that trim, slip or slide, the arrow for the others. `None` for any other icon.
+fn system_stand_in(name: &str) -> Option<CursorIcon> {
+    DRAWN_TOOLS.contains(&name).then_some(match name {
+        "pointer_slip"
+        | "pointer_slide"
+        | "pointer_ripple"
+        | "pointer_ripple_start"
+        | "pointer_rolling"
+        | "pointer_rate_stretch"
+        | "pointer_rate_stretch_start"
+        | "pointer_remix" => CursorIcon::ResizeHorizontal,
+        _ => CursorIcon::Default,
+    })
 }
 
 /// What a text field asks for under the pointer in a native Windows window. Set this in `RootEnv::values`. Windows'
@@ -246,7 +298,8 @@ pub(crate) fn for_lift(ctx: &Context) -> CursorIcon {
 /// The drawn pointer that stands in for the system's `cursor` where the app asks for the drawn family
 /// ([`ToolPointers::Drawn`]): grab, grabbing, move and zoom; every other one stays. A window that only paints its pointer
 /// inside itself cannot show one while the pointer is outside it, as in a drag to another window: there the system's
-/// stays, and a drawn tool pointer gives way to the system's ([`pointer_art::system_stand_in`]).
+/// pointer is shown, for the library's hand (grabbing while a button holds it), move pointer and magnifier and for a
+/// drawn tool pointer ([`system_stand_in`]) too.
 fn drawn_for_system(ctx: &Context, cursor: Cursor) -> Cursor {
     if crate::runtime::env::Env::of_root(ctx).values.get::<ToolPointers>() != ToolPointers::Drawn || !paints(ctx) {
         return cursor;
@@ -256,10 +309,26 @@ fn drawn_for_system(ctx: &Context, cursor: Cursor) -> Cursor {
         image_target(ctx, WindowsToolCursorScale::Continuous).is_none() && !crate::runtime::pointer::pass_pointer(ctx).hover.is_some_and(inside)
     };
     let painted = match &cursor {
-        Cursor::Painted(PaintedCursor::Tool { icon, .. }) => match pointer_art::system_stand_in(icon.name()) {
+        Cursor::Painted(PaintedCursor::Tool { icon, .. }) => match system_stand_in(icon.name()) {
             Some(system) if outside() => return Cursor::System(system),
             _ => return cursor,
         },
+        Cursor::Painted(painted @ (PaintedCursor::Hand | PaintedCursor::Grabbing | PaintedCursor::Move | PaintedCursor::Zoom { .. })) => {
+            if !outside() {
+                return cursor;
+            }
+            return Cursor::System(match painted {
+                PaintedCursor::Hand => {
+                    // the buttons that close the painted hand
+                    let holds = craft_behavior::Buttons::PRIMARY | craft_behavior::Buttons::MIDDLE;
+                    if crate::runtime::pointer::frame_raw(ctx).buttons.intersects(holds) { CursorIcon::Grabbing } else { CursorIcon::Grab }
+                }
+                PaintedCursor::Grabbing => CursorIcon::Grabbing,
+                PaintedCursor::Move => CursorIcon::Move,
+                PaintedCursor::Zoom { out: true, .. } => CursorIcon::ZoomOut,
+                _ => CursorIcon::ZoomIn,
+            });
+        }
         Cursor::System(CursorIcon::Grab) => PaintedCursor::Hand,
         Cursor::System(CursorIcon::Grabbing) => PaintedCursor::Grabbing,
         Cursor::System(CursorIcon::Move) => PaintedCursor::Move,

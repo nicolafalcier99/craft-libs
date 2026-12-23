@@ -8,7 +8,8 @@ mod fit;
 
 use super::Mirror;
 use super::SvgIcon;
-use crate::runtime::cursor::{CursorArt, CursorBitmap, MAX_SIDE, ToolCursorSize};
+pub use crate::runtime::cursor::ToolPointers;
+use crate::runtime::cursor::{CursorArt, CursorBitmap, DRAWN_TOOLS, MAX_SIDE, ToolCursorSize};
 use crate::runtime::env::Env;
 use crate::style::Ink;
 use crate::style::UiTokens;
@@ -17,7 +18,7 @@ pub(crate) use art::Art;
 #[doc(hidden)]
 pub use art::raster_builds;
 use art::{Mark, Outline};
-use craft_behavior::{CountMark, CursorBadge, CursorIcon, IconId, OutlineWeight, PaintedCursor, PointerGlyph, RingTone};
+use craft_behavior::{CountMark, CursorBadge, IconId, OutlineWeight, PaintedCursor, PointerGlyph, RingTone};
 use craft_i18n::Direction;
 use egui::{Color32, Pos2, Rect, Stroke, Vec2};
 use fit::Fit;
@@ -27,44 +28,6 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 /// The tool icons that are solid shapes, not outlines: [`DrawingCursorLook::Monochrome`] draws them white, as the hand.
 const SOLID_TOOLS: [&str; 2] = ["razor", "razor_cut"];
-
-/// The icons of the drawn family ([`ToolPointers::Drawn`]): white shapes on a 24-unit box whose units are points, so they
-/// are that large under every look.
-const DRAWN_TOOLS: [&str; 17] = [
-    "pointer_slip",
-    "pointer_slide",
-    "pointer_ripple",
-    "pointer_ripple_start",
-    "pointer_rolling",
-    "pointer_rate_stretch",
-    "pointer_rate_stretch_start",
-    "pointer_remix",
-    "pointer_track_select",
-    "pointer_track_select_back",
-    "pointer_track_select_one",
-    "pointer_track_select_one_back",
-    "pointer_hand",
-    "pointer_hand_closed",
-    "pointer_move",
-    "pointer_zoom",
-    "pointer_zoom_out",
-];
-
-/// The system pointer that stands for the drawn family's `name` where the window cannot show the drawing: the two-way
-/// arrow for the pointers that trim, slip or slide, the arrow for the others. `None` for any other icon.
-pub(crate) fn system_stand_in(name: &str) -> Option<CursorIcon> {
-    DRAWN_TOOLS.contains(&name).then_some(match name {
-        "pointer_slip"
-        | "pointer_slide"
-        | "pointer_ripple"
-        | "pointer_ripple_start"
-        | "pointer_rolling"
-        | "pointer_rate_stretch"
-        | "pointer_rate_stretch_start"
-        | "pointer_remix" => CursorIcon::ResizeHorizontal,
-        _ => CursorIcon::Default,
-    })
-}
 
 /// What is painted for `cursor`: where `env` asks for the drawn family, its drawing for the library's hand (the fist
 /// while `closed`), move pointer and magnifier; else `cursor` itself.
@@ -99,21 +62,6 @@ pub enum DrawingCursorLook {
     /// their pointer's colours; a brush ring toned by its backdrop keeps its tone, its badge in the ring's colour over an
     /// opaque halo.
     Monochrome,
-}
-
-/// Which pointers stand for a tool, a held view and a moved thing. An app sets it once at its root (`RootEnv::values`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, crate::runtime::env::EnvValue, crate::contract::MemoProps)]
-#[env(style)]
-#[non_exhaustive]
-pub enum ToolPointers {
-    /// The library's painted hand, move pointer and magnifier, and the system's own pointers where a component asks for
-    /// one.
-    #[default]
-    Standard,
-    /// The suite's drawn family: a video timeline gives its tools their own pointers, and the open and the closed hand,
-    /// the magnifier with its plus or minus and the move pointer are drawn the same way, also where a component asks for
-    /// the system's grab, grabbing, move or zoom pointer.
-    Drawn,
 }
 
 /// The window image of the painted pointer `cursor` at `scale` device pixels per point, rasterised from the art the

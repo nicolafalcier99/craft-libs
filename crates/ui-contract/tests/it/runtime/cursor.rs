@@ -737,16 +737,23 @@ fn every_drawn_pointer_reaches_as_far_from_its_hot_spot_as_its_drawing() {
 fn a_drawn_pointer_outside_a_window_that_takes_no_image_is_the_systems() {
     let outside = Pos2::new(-40.0, 300.0);
     let child = ViewportId::from_hash_of("child window");
+    // asked for, seen outside, and whether the primary button is held
     let rows = [
-        (Cursor::System(CursorIcon::Grabbing), Cursor::System(CursorIcon::Grabbing)),
-        (Cursor::Painted(tool_pointer("pointer_slip")), Cursor::System(CursorIcon::ResizeHorizontal)),
-        (Cursor::Painted(tool_pointer("pointer_slide")), Cursor::System(CursorIcon::ResizeHorizontal)),
-        (Cursor::Painted(tool_pointer("pointer_ripple_start")), Cursor::System(CursorIcon::ResizeHorizontal)),
-        (Cursor::Painted(tool_pointer("pointer_rolling")), Cursor::System(CursorIcon::ResizeHorizontal)),
-        (Cursor::Painted(tool_pointer("pointer_track_select")), Cursor::System(CursorIcon::Default)),
+        (Cursor::System(CursorIcon::Grabbing), Cursor::System(CursorIcon::Grabbing), false),
+        (Cursor::Painted(PaintedCursor::Hand), Cursor::System(CursorIcon::Grab), false),
+        (Cursor::Painted(PaintedCursor::Hand), Cursor::System(CursorIcon::Grabbing), true),
+        (Cursor::Painted(PaintedCursor::Grabbing), Cursor::System(CursorIcon::Grabbing), false),
+        (Cursor::Painted(PaintedCursor::Move), Cursor::System(CursorIcon::Move), false),
+        (Cursor::Painted(PaintedCursor::zoom(false)), Cursor::System(CursorIcon::ZoomIn), false),
+        (Cursor::Painted(PaintedCursor::zoom(true)), Cursor::System(CursorIcon::ZoomOut), false),
+        (Cursor::Painted(tool_pointer("pointer_slip")), Cursor::System(CursorIcon::ResizeHorizontal), false),
+        (Cursor::Painted(tool_pointer("pointer_slide")), Cursor::System(CursorIcon::ResizeHorizontal), false),
+        (Cursor::Painted(tool_pointer("pointer_ripple_start")), Cursor::System(CursorIcon::ResizeHorizontal), false),
+        (Cursor::Painted(tool_pointer("pointer_rolling")), Cursor::System(CursorIcon::ResizeHorizontal), false),
+        (Cursor::Painted(tool_pointer("pointer_track_select")), Cursor::System(CursorIcon::Default), false),
     ];
     for (shell, viewport) in [(linux().runtime(Runtime::Web), ViewportId::ROOT), (linux(), child)] {
-        for (asked, system) in &rows {
+        for (asked, system, held) in &rows {
             let mut frames = frames(shell.clone(), 1.0);
             let mut root = RootEnv::new().library_theme(tinted_theme(false)).mode(ModeChoice::Dark);
             root.values.set(craft_ui::primitives::ToolPointers::Drawn);
@@ -755,6 +762,9 @@ fn a_drawn_pointer_outside_a_window_that_takes_no_image_is_the_systems() {
             frame(&mut frames, &[]);
             let inside = frame_in(&mut frames, viewport, &request);
             assert!(inside.shapes > 0 && inside.icon == egui::CursorIcon::None, "{asked:?} in {viewport:?}: painted inside");
+            if *held {
+                frames.frame_in_viewport(viewport, vec![press(AT)], |_| {});
+            }
             frames.frame_in_viewport(viewport, vec![moved(outside)], |ui| {
                 for (cursor, priority) in &request {
                     cursor::request(ui.ctx(), cursor.clone(), *priority);
@@ -767,7 +777,7 @@ fn a_drawn_pointer_outside_a_window_that_takes_no_image_is_the_systems() {
                     cursor::request(ui.ctx(), cursor.clone(), *priority);
                 }
             });
-            assert_eq!(seen.as_ref(), Some(system), "{asked:?} outside {viewport:?}");
+            assert_eq!(seen.as_ref(), Some(system), "{asked:?} outside {viewport:?}, held: {held}");
         }
     }
     // an app without the family keeps the painted pointer it asked for
