@@ -52,6 +52,8 @@ struct Model {
     together: bool,
     /// The keys the clip line says its trim hides before the start and past the end.
     hidden: (u32, u32),
+    /// The clip's name, where not "alpha".
+    long_name: Option<String>,
 }
 
 impl Model {
@@ -110,7 +112,7 @@ impl TimelineModel for Model {
         let clip = |id, name, range| ClipInfo { id, track: A1, range, name, label: None, enabled: true, source: None, ..Default::default() };
         let over = self.over.map(|(start, end)| clip(ClipId(2), "beta", TimeRange::from_bounds(seconds(start), seconds(end))));
         let next = self.next.map(|(start, end)| clip(ClipId(3), "gamma", TimeRange::from_bounds(seconds(start), seconds(end))));
-        std::iter::once(clip(ALPHA, "alpha", range)).chain(over).chain(next).collect()
+        std::iter::once(clip(ALPHA, self.long_name.as_deref().unwrap_or("alpha"), range)).chain(over).chain(next).collect()
     }
 
     fn selection(&self) -> &[ClipId] {
@@ -150,6 +152,8 @@ impl TimelineModel for Model {
 struct Seen {
     edits: Vec<TimelineEdit>,
     tool: TimelineTool,
+    /// The name band of each clip the content painter was given, and what the corner boxes leave of it.
+    bands: Rc<RefCell<Vec<(Rect, Rect)>>>,
     /// The row height under which the panel's rows are small.
     compact_below: f32,
     /// Every pass of a frame runs twice: the second pass gets none of the frame's input.
@@ -178,6 +182,7 @@ fn panel_at(view: TimeView) -> (Fixture, Rc<RefCell<Model>>, Rc<RefCell<Seen>>) 
         next: None,
         together: false,
         hidden: (0, 0),
+        long_name: None,
     };
     model.redraw();
     let model = Rc::new(RefCell::new(model));
@@ -188,7 +193,12 @@ fn panel_at(view: TimeView) -> (Fixture, Rc<RefCell<Model>>, Rc<RefCell<Seen>>) 
         if seen.twice && ui.ctx().current_pass_index() == 0 {
             ui.ctx().request_discard("the frame runs twice");
         }
-        let out = Timeline::new("Timeline", &mut *model).tool(seen.tool).compact_below(seen.compact_below).show(ui);
+        let bands = seen.bands.clone();
+        let out = Timeline::new("Timeline", &mut *model)
+            .tool(seen.tool)
+            .compact_below(seen.compact_below)
+            .content(move |_, face, _, _| bands.borrow_mut().push((face.name_band, face.clear_band)))
+            .show(ui);
         for edit in &out.edits {
             match edit {
                 TimelineEdit::Select { change: SelectionChange::Set(clips), .. } => model.selection = clips.clone(),
@@ -1530,9 +1540,11 @@ fn a_clip_without_a_line_is_marked_with_the_models_counts() {
         fixture.settle();
         let (boxes, texts) = painted_marks(&mut fixture);
         assert!(boxes.len() == 1 && boxes[0].width() > 30.0, "one full box at the start, height {height}: {boxes:?}");
+        let clip = fixture.by_label("alpha").expect("the clip").rect;
+        assert!((boxes[0].left() - clip.left()).abs() < 0.5, "at the start: {boxes:?} in {clip:?}");
         assert!(texts.iter().any(|text| text == "3"), "{texts:?}");
         let node = fixture.by_label("alpha").expect("the clip").node;
-        assert!(fixture.tree().description_of(node).is_some_and(|said| said.contains('3')));
+        assert_eq!(fixture.tree().description_of(node), Some("Keyframes hidden before the start: 3"));
     }
 }
 
@@ -1587,4 +1599,26 @@ fn a_small_rows_hidden_line_takes_no_pointer() {
             assert!(seen.borrow().edits.iter().any(|edit| matches!(edit, TimelineEdit::Select { .. })), "the press picks the clip");
         }
     }
+}
+
+/// A long name ends before the box at the clip's end, and a host's content painter is told where the boxes begin.
+#[trial]
+fn the_name_and_the_hosts_badge_end_before_the_box_at_the_end() {
+    let (mut fixture, model, seen) = panel();
+    fixture.record_paint();
+    let long = "a name that runs on far past the end of its clip ".repeat(8);
+    {
+        let mut model = model.borrow_mut();
+        (model.height, model.hidden, model.long_name) = (Some(60.0), (0, 2), Some(long));
+    }
+    fixture.settle();
+    seen.borrow().bands.borrow_mut().clear();
+    let boxes = painted_marks(&mut fixture).0;
+    assert_eq!(boxes.len(), 1, "{boxes:?}");
+    let name = fixture.texts().iter().find(|run| run.text.starts_with("a name")).expect("the name").rect;
+    assert!(name.right() <= boxes[0].left(), "name {name:?}, box {boxes:?}");
+    let seen = seen.borrow();
+    let bands = seen.bands.borrow();
+    let (band, clear) = *bands.last().expect("the content painter ran");
+    assert!((clear.right() - boxes[0].left()).abs() < 0.5 && clear.right() < band.right(), "{clear:?} of {band:?}, box {boxes:?}");
 }

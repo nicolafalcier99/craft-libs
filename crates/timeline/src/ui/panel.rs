@@ -342,7 +342,7 @@ pub struct Timeline<'a, M: TimelineModel> {
     #[prop]
     move_short_clips: bool,
     /// The row height under which a track's clips show only their fill and name ([`ClipLane::compact_below`]).
-    #[prop]
+    #[prop(quantity = "points")]
     compact_below: f32,
     follow: FollowMode,
     playing: bool,

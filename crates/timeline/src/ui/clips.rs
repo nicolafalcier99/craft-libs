@@ -392,8 +392,8 @@ pub struct ClipFace {
     /// The band the clip's name is drawn in.
     pub name_band: Rect,
     /// [`name_band`](Self::name_band) without what the clip's hidden-keys corners take from its ends: a badge the
-    /// content paints in the name band stays inside this. Equal to the name band on a clip without a corner; it can be
-    /// narrower than nothing wanted, or empty.
+    /// host draws in the name band stays inside this one. Equal to the name band on a clip without a corner; empty
+    /// where the corners leave no room.
     pub clear_band: Rect,
     /// Whether the row is small ([`ClipLane::compact_below`]): the host paints no picture, wave or mark of its own
     /// that such a row leaves out, and asks for none of their data. `name_band` and `picture` are then the whole clip.
@@ -533,6 +533,7 @@ impl ClipLook {
             cut: cx.color(tokens.color.text.on_strong),
             dash: (tokens.stroke.dash, tokens.stroke.dash_gap),
             lines: ValueLineLook::of(cx),
+            // design: allow[raw-colour/const](the mark is black and white in every theme, so it reads on every label colour)
             hidden: (cx.color(Rgba::BLACK), cx.color(Rgba::WHITE)),
             // A video editor's is as light as the name: the accent would vanish on a clip of the accent's own hue.
             outline: cx.color(if video { tokens.color.text.on_strong } else { tokens.color.accent.solid }),
@@ -911,10 +912,16 @@ pub struct ClipLane<'a> {
     #[prop(optional)]
     in_out: Option<TimeRange>,
     clip_line: Option<&'a dyn Fn(ClipId) -> Option<ValueLineInfo<'a>>>,
-    /// The row height under which the lane is small ([`ClipLane::compact_below`]).
+    /// A row lower than this many points is small: each clip shows its fill and its name, centred in the clip's
+    /// height, and a line between neighbours that stands out on one fill. Value lines, their keys and the hidden-key
+    /// boxes are neither painted nor worked there. Caption rows keep their look. `0.0`, the default, makes no row
+    /// small.
+    #[prop(quantity = "points")]
     compact_below: f32,
-    /// The hidden-key counts of the clips that show no line.
-    clip_hidden: Option<&'a dyn Fn(ClipId) -> (u32, u32)>,
+    /// How many keys the trim of each clip without a line hides before its start and past its end: the clip marks its
+    /// top corners with them. A clip with a line takes the line's [`ValueLineInfo::hidden_keys`].
+    #[prop]
+    hidden_keys: Option<&'a dyn Fn(ClipId) -> (u32, u32)>,
     track_line: Option<ValueLineInfo<'a>>,
     /// The transitions over the lane's cuts, run by [`TransitionSpans`] with the lane's snap targets.
     #[prop]
@@ -1029,7 +1036,7 @@ impl<'a> ClipLane<'a> {
             gap: None,
             in_out: None,
             clip_line: None,
-            clip_hidden: None,
+            hidden_keys: None,
             compact_below: 0.0,
             track_line: None,
             transitions: &[],
@@ -1064,15 +1071,6 @@ impl<'a> ClipLane<'a> {
         self
     }
 
-    /// A row lower than `limit` points is small: each clip shows its fill and its name, centred in the clip's height,
-    /// and a line between neighbours that stands out on one fill. Value lines, their keys and the hidden-key boxes are
-    /// neither painted nor worked there. Caption rows keep their look. `0.0`, the default, makes no row small.
-    #[must_use]
-    pub fn compact_below(mut self, limit: f32) -> Self {
-        self.compact_below = limit;
-        self
-    }
-
     /// The value lines the host gives: one per clip, and the track's own, which hides the clip lines.
     pub fn lines(mut self, clip: &'a dyn Fn(ClipId) -> Option<ValueLineInfo<'a>>, track: Option<ValueLineInfo<'a>>) -> Self {
         self.clip_line = Some(clip);
@@ -1080,19 +1078,11 @@ impl<'a> ClipLane<'a> {
         self
     }
 
-    /// How many keys the trim of each clip without a line hides before its start and past its end: the clip marks its
-    /// top corners with them. A clip with a line takes the line's [`ValueLineInfo::hidden_keys`].
-    #[must_use]
-    pub fn hidden_keys(mut self, clip: &'a dyn Fn(ClipId) -> (u32, u32)) -> Self {
-        self.clip_hidden = Some(clip);
-        self
-    }
-
     /// The counts of `clip` for its corners: its line's where it shows one, else the host's.
     fn hidden_counts(&self, clip: ClipId, line: Option<&ValueLine<'_>>, look: &ClipLook) -> [u32; 2] {
         match line {
             Some(line) => line.hidden_keys(&look.lines),
-            None => self.clip_hidden.map_or([0, 0], |counts| {
+            None => self.hidden_keys.map_or([0, 0], |counts| {
                 let (before, after) = counts(clip);
                 [before, after]
             }),
@@ -1730,7 +1720,8 @@ impl<'a> ClipLane<'a> {
             .iter()
             .map(|(clip, ghost, _, _)| clip_lines.next_if(|(owner, _)| !*ghost && *owner == LineOwner::Clip(clip.id)).map(|(_, line)| line))
             .collect();
-        // The corners of the keys each clip's trim hides.
+        // The corners of the keys each clip's trim hides: its line's counts where it shows one, else the host's; a copy's
+        // ghost has none.
         let corners: Vec<[Option<hidden_keys::Mark>; 2]> = faces
             .iter_mut()
             .zip(&face_lines)

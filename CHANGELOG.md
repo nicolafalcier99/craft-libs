@@ -18,7 +18,7 @@ All crates share the workspace version. See [the versioning policy](docs/version
   narrow clip has a thin strip in its place, a narrower one nothing. The box takes no press, and the clip's accessible description says both
   counts.
 - Additive: `ValueLineInfo::hidden_keys` (and its `hidden_before` / `hidden_after`) for a clip that shows a line;
-  `TimelineModel::clip_hidden_keys` and `ClipLane::hidden_keys` for one that shows none; `ClipFace::clear_band`, the
+  `TimelineModel::clip_hidden_keys` and `ClipLane::hidden_keys` (a prop) for one that shows none; `ClipFace::clear_band`, the
   name band without the boxes, for a host that draws its own badges there; `TimelineWords::hidden_keys_before` and
   `hidden_keys_after`. A host that sets no count sees no change.
 

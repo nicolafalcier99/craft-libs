@@ -67,7 +67,7 @@ pub(super) fn clear(band: Rect, clip: Rect, marks: [Option<Mark>; 2]) -> Rect {
     let [start, end] = marks;
     let left = start.map_or(band.min.x, |mark| band.min.x.max(clip.left() + mark.width));
     let right = end.map_or(band.max.x, |mark| band.max.x.min(clip.right() - mark.width));
-    band.with_min_x(left).with_max_x(right)
+    band.with_min_x(left).with_max_x(right.max(left))
 }
 
 /// The box of `mark` in the top corner of `clip`: at its end when `at_end`, else at its start.
@@ -171,6 +171,15 @@ fn the_chevron_points_out_and_the_diamond_and_number_follow_in_order() {
             assert!(parts.chevron[0].iter().all(|p| if at_end { p.x <= tip.x } else { p.x >= tip.x }), "it points outwards");
         }
     }
+}
+
+#[cfg(test)]
+#[craft_ui::testing::trial]
+fn a_name_band_the_boxes_fill_is_empty_and_no_narrower() {
+    // a low row's band stands a hairline inside the clip the boxes are measured from
+    let clip = Rect::from_min_size(pos2(0.0, 0.0), vec2(WIDTH, 24.0));
+    let one = marks(WIDTH, 24.0, 17.0, [1, 0]);
+    assert!(clear(clip.shrink(1.0), clip, one).width() >= 0.0);
 }
 
 #[cfg(test)]

@@ -390,8 +390,8 @@ pub trait TimelineModel {
 
     /// The keys of `clip` that its trim hides before its start and past its end, for a clip that shows no value
     /// line of its own (a picture clip): the clip marks its top corners with their numbers. A clip that shows a line
-    /// takes the line's [`ValueLineInfo::hidden_keys`] instead. Asked once a pass for each listed clip, so answer
-    /// from data at hand. None by default.
+    /// takes the line's [`ValueLineInfo::hidden_keys`] instead. Asked once a pass for each listed clip whose
+    /// [`clip_line`](Self::clip_line) is `None`, so answer from data at hand. None by default.
     fn clip_hidden_keys(&self, clip: ClipId) -> (u32, u32) {
         let _ = clip;
         (0, 0)
