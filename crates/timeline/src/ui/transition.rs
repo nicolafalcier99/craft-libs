@@ -85,6 +85,9 @@ pub struct TransitionInfo {
     pub reach: TimeRange,
     /// The range the cut may be rolled to.
     pub roll: TimeRange,
+    /// The grid a drag of the cut moves it by, where that is not the grid of the other drags: the picture's frames
+    /// when the roll takes a picture along. `None` keeps theirs.
+    pub roll_grid: Option<FrameRate>,
     /// Which sides of the cut take part.
     pub ends: TransitionEnds,
     /// The ghost of the copy a copying clip drag will make of this transition: drawn outlined where the copy lands,
@@ -105,6 +108,7 @@ impl TransitionInfo {
             kind: TransitionKind::Video,
             reach: span,
             roll: span,
+            roll_grid: None,
             ends: TransitionEnds::Both,
             copy: false,
         }
@@ -113,6 +117,12 @@ impl TransitionInfo {
     /// Whether this is the ghost of a copy a copying clip drag will make.
     pub fn copy(mut self, copy: bool) -> Self {
         self.copy = copy;
+        self
+    }
+
+    /// The grid a drag of the cut moves it by, in place of the grid of the other drags.
+    pub fn roll_grid(mut self, grid: Option<FrameRate>) -> Self {
+        self.roll_grid = grid;
         self
     }
 
@@ -285,8 +295,11 @@ fn dragged(
     tolerance: f32,
 ) -> TransitionEdit {
     let step = grid.unwrap_or(axis.format.rate);
-    let moved = step.snap_nearest(axis.tick_at(x, 0.0) - axis.tick_at(drag.origin, 0.0));
+    let by = axis.tick_at(x, 0.0) - axis.tick_at(drag.origin, 0.0);
+    let moved = step.snap_nearest(by);
     if drag.grab == Grab::Cut {
+        // rounded here, not by the host, so the cut is drawn where the release puts it
+        let moved = info.roll_grid.map_or(moved, |grid| grid.snap_nearest(by));
         let cut = if info.roll.start <= info.roll.end() { (drag.cut + moved).clamp(info.roll.start, info.roll.end()) } else { drag.cut };
         return TransitionEdit::Roll { id: info.id, delta: cut - drag.cut };
     }

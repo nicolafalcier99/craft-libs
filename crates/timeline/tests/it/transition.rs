@@ -30,6 +30,18 @@ fn lane_with(
     view: Rc<RefCell<TimeView>>,
     grid: Option<FrameRate>,
 ) -> (Fixture, Kept<TransitionEdit>, Kept<EditEvent<TransitionEdit>>) {
+    lane_rolling(targets, one_sided, end, view, grid, None)
+}
+
+/// As [`lane_with`], with a grid of its own for the drags of the cut.
+fn lane_rolling(
+    targets: SnapTargets,
+    one_sided: bool,
+    end: f64,
+    view: Rc<RefCell<TimeView>>,
+    grid: Option<FrameRate>,
+    roll_grid: Option<FrameRate>,
+) -> (Fixture, Kept<TransitionEdit>, Kept<EditEvent<TransitionEdit>>) {
     let events = Rc::new(RefCell::new(Vec::new()));
     let seen = events.clone();
     let phases = Rc::new(RefCell::new(Vec::new()));
@@ -43,6 +55,7 @@ fn lane_with(
             .name("Dissolve")
             .reach(TimeRange::from_bounds(seconds(3.0), seconds(7.0)))
             .roll(TimeRange::from_bounds(seconds(4.75), seconds(5.25)))
+            .roll_grid(roll_grid)
             .ends(if one_sided { TransitionEnds::NoOutgoing } else { TransitionEnds::Both });
         let clip = |id, start, end| ClipInfo {
             id: ClipId(id),
@@ -177,6 +190,30 @@ fn a_dragged_span_on_a_grid_of_its_own_snaps_to_a_target_off_that_grid() {
         "the end snaps to the target: {:?}",
         events.borrow()
     );
+}
+
+/// A cut that takes a picture along rolls by its frames while the other drags have a finer grid: to the nearest frame,
+/// and shown there already during the drag.
+#[trial]
+fn a_dragged_cut_with_a_roll_grid_moves_to_the_nearest_of_its_frames() {
+    let frames = FrameRate::FPS_24;
+    let view = Rc::new(RefCell::new(TimeView::new(Tick::ZERO, 80.0)));
+    let roll_grid = Some(frames);
+    let (mut fixture, events, phases) = lane_rolling(SnapTargets::new(), false, 10.0, view, Some(FrameRate::new(48_000, 1)), roll_grid);
+    let rect = fixture.by_label("Dissolve").expect("the transition is visible").rect;
+    // 2.8 frames of 24 fps at 80 points a second
+    fixture.drag_at(rect.center(), vec2(2.8 / 24.0 * 80.0, 0.0));
+    let is_three = |event: &TransitionEdit| matches!(event, TransitionEdit::Roll { delta, .. } if *delta == frames.tick_of(3));
+    assert!(committed(&events.borrow()).is_some_and(|event| is_three(&event)), "three frames: {:?}", events.borrow());
+    let previews: Vec<_> = phases
+        .borrow()
+        .iter()
+        .filter_map(|event| match event {
+            EditEvent::Update { value: TransitionEdit::Roll { delta, .. }, .. } => Some(*delta),
+            _ => None,
+        })
+        .collect();
+    assert!(!previews.is_empty() && previews.iter().all(|delta| frames.snap_nearest(*delta) == *delta), "shown on frames: {previews:?}");
 }
 
 /// A clip lane with two clips and a transition over their cut, with a context menu hung on the lane, and the picks it
