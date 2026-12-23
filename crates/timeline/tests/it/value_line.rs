@@ -1266,3 +1266,23 @@ fn a_pen_click_beside_a_track_key_does_not_add_a_second_key_on_the_same_frame() 
     assert!(matches!(edits.as_slice(), [ValueLineEdit::AddKey { at, .. }] if *at == seconds(7.0) + FrameRate::FPS_24.tick_of(1)), "{edits:?}");
     assert_eq!(model.borrow().keys.len(), 4);
 }
+
+/// Whether the keys show is the zoom's alone: at the least zoom that shows them, where one glyph is about as wide as
+/// the time a key may cover, panning the view does not hide them.
+#[trial]
+fn panning_at_the_edge_zoom_does_not_hide_the_keys() {
+    let (mut fixture, model, _) = panel();
+    model.borrow_mut().key_cover = Some(Some(1.0));
+    let key_shown_at = |fixture: &mut Fixture, start: Tick, points_per_second: f64| {
+        model.borrow_mut().view = TimeView::new(start, points_per_second);
+        fixture.settle();
+        !fixture.tree().find_key("timeline.clip.1.volume.kf.0").is_empty()
+    };
+    let edge = (1..=64).map(f64::from).find(|&zoom| key_shown_at(&mut fixture, Tick::ZERO, zoom));
+    let edge = edge.expect("premise: zoomed in far enough, the key shows");
+    assert!(edge > 1.0, "premise: zoomed out far enough, the key hides");
+    for step in 0..200 {
+        let start = Tick::from_seconds_f64(0.01 * f64::from(step));
+        assert!(key_shown_at(&mut fixture, start, edge), "the key hides at {edge} points a second with the view panned to {start:?}");
+    }
+}
