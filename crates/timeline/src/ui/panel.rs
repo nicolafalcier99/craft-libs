@@ -28,8 +28,8 @@ use crate::time::{FrameRate, Tick, TimeRange};
 use crate::timecode::TimeFormat;
 use craft_behavior::dock::SplitSize;
 use craft_behavior::{
-    Axis, ColumnKey, ColumnWidth, CursorIcon, CursorPriority, EditEvent, EditEvents, GestureId, IconId, MarqueeSelect, Metrics, Mixed, PartKey,
-    PressPhase, PressState, Proposal, ScrollPos, SelectionChange, Sense,
+    Axis, ColumnKey, ColumnWidth, CursorIcon, CursorPriority, EditEvent, EditEvents, GestureId, IconId, MarqueeMode, MarqueeSelect, Metrics, Mixed,
+    PartKey, PressPhase, PressState, Proposal, ScrollPos, SelectionChange, Sense,
 };
 use craft_keymap::Mods;
 use craft_ui::buttons::{IconButton, ToggleButton};
@@ -946,6 +946,11 @@ fn scroll_at_edges(ui: &Ui, pane_rects: &[(Side, Rect)], left: f32, sideways: bo
     }
 }
 
+/// Whether one of the tracks' transitions is selected.
+fn any_selected(tracks: &[Vec<TransitionInfo>]) -> bool {
+    tracks.iter().flatten().any(|transition| transition.selected)
+}
+
 /// The change that makes `items` the selection.
 fn set_or_clear<K>(items: Vec<K>) -> SelectionChange<K> {
     if items.is_empty() { SelectionChange::Clear } else { SelectionChange::Set(items) }
@@ -1132,6 +1137,7 @@ impl Panes<'_, '_> {
                 .selection(self.selection)
                 .track_label(track.label)
                 .edit_points(self.edit_points)
+                .transition_selected(any_selected(self.transitions))
                 .gap(self.gap.filter(|(on, _)| *on == track.id).map(|(_, range)| range))
                 .in_out(self.in_out)
                 .transitions(&self.transitions[index])
@@ -1863,7 +1869,13 @@ impl<M: TimelineModel> Timeline<'_, M> {
                             lines.flat_map(|(clip, line)| boxed_line_keys(clip, line, lane, axis, &look)).collect::<Vec<_>>()
                         };
                         let now = report.keys.as_ref().map(|_| model.selected_line_keys()).unwrap_or_default();
-                        let sources = Swept { clips: &held_clips, selection: &selection, keys: &held_keys, selected_keys: &now };
+                        let sources = Swept {
+                            clips: &held_clips,
+                            selection: &selection,
+                            keys: &held_keys,
+                            selected_keys: &now,
+                            transition: any_selected(&transitions),
+                        };
                         let (select, shown) = laid.marquee(report, axis, lane_left, &mut held.marquee, &sources);
                         edits.extend(select);
                         marquee_rect = shown;
@@ -2208,6 +2220,8 @@ struct Swept<'p> {
     selection: &'p [ClipId],
     keys: &'p KeysIn<'p>,
     selected_keys: &'p [LineKey],
+    /// Whether a transition is selected.
+    transition: bool,
 }
 
 impl Laid<'_, '_> {
@@ -2314,7 +2328,9 @@ impl Laid<'_, '_> {
             (keys != sources.selected_keys).then(|| TimelineEdit::SelectLineKeys(set_or_clear(keys)))
         } else {
             let clips = marquee.selection(items);
-            (clips != sources.selection).then(|| TimelineEdit::Select { change: set_or_clear(clips), unlinked: report.unlinked })
+            // a box that takes nothing also lets go of the selected transition, which `selection` does not hold
+            let lets_go = sources.transition && clips.is_empty() && marquee.mode() == MarqueeMode::Replace;
+            (lets_go || clips != sources.selection).then(|| TimelineEdit::Select { change: set_or_clear(clips), unlinked: report.unlinked })
         };
         if report.ended {
             *anchor = None;

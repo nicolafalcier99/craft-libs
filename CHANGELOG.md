@@ -14,6 +14,11 @@ All crates share the workspace version. See [the versioning policy](docs/version
   moves the selected keys together, so the drag of one is not stopped by its neighbours.
 - Changed: with the Pen tool a drag from empty lane space no longer selects clips.
 
+### craft-timeline: empty space lets go of a selected transition
+
+- A click on empty lane space, or a box that holds nothing, reports `SelectionChange::Clear` also when only a transition
+  is selected. `ClipLane::transition_selected` tells a lane on its own that one is.
+
 ### craft-ui-widgets: a dial small enough for a toolbar
 
 - `DialSize::Inline`: an `AngleDial` as large as a medium icon, for a row of controls.
