@@ -45,6 +45,7 @@ use crate::runtime::access::{Access, Name};
 use crate::runtime::egui::memory as store;
 use crate::runtime::egui::{areas, pass, repaint};
 use crate::runtime::env::Env;
+use crate::runtime::frame::PerViewport;
 use crate::runtime::inputs::Input;
 use crate::runtime::memory::{self, sub};
 use crate::runtime::motion;
@@ -226,7 +227,6 @@ pub(crate) struct Grace(Option<f64>);
 /// A component whose box shows, or waits to, because the pointer is on it.
 #[derive(Clone, Debug, PartialEq)]
 struct HeldTip {
-    viewport: egui::ViewportId,
     /// The component, or the raw response.
     owner: egui::Id,
     /// The box: a component may show one of its own and one at the pointer ([`at_pointer`]).
@@ -235,35 +235,35 @@ struct HeldTip {
     grown: bool,
 }
 
-/// The boxes the pointer holds. An entry stays while its component is shown and until a run of it says otherwise, so a
-/// view that replays keeps it.
+/// The boxes the pointer holds in one viewport. An entry stays while its component is shown and until a run of it says
+/// otherwise, so a view that replays keeps it. A window that closes runs no pass that would drop its entries: they go
+/// with the viewport's record.
 #[derive(Default)]
 pub(crate) struct HeldTips(Vec<HeldTip>);
 
 /// The boxes the pointer holds in the running viewport, by component, and whether each has grown.
 pub(crate) fn held_by_pointer(ctx: &egui::Context) -> Vec<(egui::Id, bool)> {
-    let viewport = pass::current_viewport(ctx);
-    pass_state::with::<HeldTips, _>(ctx, |held| held.0.iter().filter(|tip| tip.viewport == viewport).map(|tip| (tip.owner, tip.grown)).collect())
+    PerViewport::<HeldTips>::with_existing(ctx, pass::current_viewport(ctx), |held| held.0.iter().map(|tip| (tip.owner, tip.grown)).collect())
+        .unwrap_or_default()
 }
 
 /// Records that the pointer holds the box `id` of `owner`, `grown` or not, or with `None` that it does not.
 fn hold(ctx: &egui::Context, (owner, id): (egui::Id, egui::Id), grown: Option<bool>) {
     let viewport = pass::current_viewport(ctx);
-    let changed = pass_state::with::<HeldTips, _>(ctx, |held| {
-        let at = held.0.iter().position(|tip| tip.id == id && tip.viewport == viewport);
-        match (at, grown) {
-            (Some(at), Some(grown)) => std::mem::replace(&mut held.0[at].grown, grown) != grown,
-            (Some(at), None) => {
-                held.0.swap_remove(at);
+    let changed = match grown {
+        Some(grown) => PerViewport::<HeldTips>::with(ctx, viewport, |held| match held.0.iter_mut().find(|tip| tip.id == id) {
+            Some(tip) => std::mem::replace(&mut tip.grown, grown) != grown,
+            None => {
+                held.0.push(HeldTip { owner, id, grown });
                 true
             }
-            (None, Some(grown)) => {
-                held.0.push(HeldTip { viewport, owner, id, grown });
-                true
-            }
-            (None, None) => false,
-        }
-    });
+        }),
+        None => PerViewport::<HeldTips>::with_existing(ctx, viewport, |held| {
+            let at = held.0.iter().position(|tip| tip.id == id);
+            at.map(|at| held.0.swap_remove(at)).is_some()
+        })
+        .unwrap_or(false),
+    };
     if changed {
         tell_keyboards(ctx, viewport);
     }
@@ -291,7 +291,7 @@ pub(crate) fn end_pass(ctx: &egui::Context) {
     let (viewport, pass) = (pass::current_viewport(ctx), frame::facts(ctx).pass_nr);
     let gone: Vec<egui::Id> = held.into_iter().map(|(owner, _)| owner).filter(|owner| memory::owner_pass(ctx, *owner) != Some(pass)).collect();
     if !gone.is_empty() {
-        pass_state::with::<HeldTips, _>(ctx, |held| held.0.retain(|tip| tip.viewport != viewport || !gone.contains(&tip.owner)));
+        PerViewport::<HeldTips>::with_existing(ctx, viewport, |held| held.0.retain(|tip| !gone.contains(&tip.owner)));
         tell_keyboards(ctx, viewport);
     }
 }

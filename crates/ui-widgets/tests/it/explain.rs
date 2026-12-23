@@ -7,16 +7,22 @@ use craft_ui::choice::Segmented;
 use craft_ui::contract::explain::{Explained, Explainer, set_explainer};
 use craft_ui::contract::tooltip::at_pointer;
 use craft_ui::contract::{Bind, ColumnSpec, Entry, Props as _, Show as _, ShowCollection as _, ShowContainer as _, ToggleColumn, Trigger};
+use craft_ui::contract::{Common, Component, Container, ContainerProps, Cx, Mount, Overlay, Role};
 use craft_ui::contract::{MemoProps, MemoView};
 use craft_ui::list::{List, ListRow, ToggleCell, ToggleState};
 use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::runtime::commands::{CommandState, EditCommands};
 use craft_ui::runtime::env::Direction;
+use craft_ui::runtime::windows::WindowSpec;
+use craft_ui::style::StyleCx;
 use craft_ui::tabs::{StripEnd, Tab, TabStrip};
+use craft_ui::testing::input::key_press;
 use craft_ui::testing::{Fixture, measuring_run, pointer, trial};
 use craft_ui::text::TextField;
 use craft_ui::tile_grid::{ThumbnailSlider, TileZoom};
-use egui::{Key, Modifiers, Pos2, Rect};
+use craft_ui_test_kit::contract::PlainStyle;
+use craft_ui_test_kit::windows::{Out, Windows};
+use egui::{Event, Key, Modifiers, Pos2, Rect, ViewportId};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -1057,6 +1063,73 @@ fn a_tip_at_the_pointer_of_a_plain_surface_rests_without_repainting() {
     fixture.idle(3);
     wait(&mut fixture, 5.5);
     assert!(shown(&fixture, "split works").is_some(), "the surface holds no box any more");
+}
+
+/// A panel in a window of its own.
+#[derive(Component)]
+#[component(container)]
+struct Floating {
+    #[common]
+    common: Common,
+    #[container]
+    props: ContainerProps,
+}
+
+impl Component for Floating {
+    const ROLE: Role = Role::GROUP;
+    type Style = PlainStyle;
+    type Output = egui::Response;
+
+    fn style(_: &StyleCx<'_>, _: FloatingStyleKey) -> PlainStyle {
+        PlainStyle::min(egui::vec2(200.0, 100.0))
+    }
+
+    fn finish(self, cx: Cx<'_, Self>) -> egui::Response {
+        cx.response.clone()
+    }
+}
+
+impl Container for Floating {}
+
+/// A window that closes with the pointer on one of its buttons runs no further pass that would let go of that button's
+/// box. Opened again with the pointer elsewhere, its buttons are named and explained to the keyboard as before.
+#[trial]
+fn a_window_closed_under_the_pointer_and_opened_again_still_explains_the_keyboards_button() {
+    // Closed with the box of the button under the pointer grown, or with only its wait begun.
+    for rest in [1.5, 0.2] {
+        let windows = Windows::new();
+        set_explainer(&windows.ctx, Some(Explainer::new(1.0, by_state)));
+        let join = Cell::new(Rect::NOTHING);
+        // One frame, with the window open or not and `events` in it.
+        let frame = |open: bool, events: Vec<Event>| {
+            windows.frame(vec![], events, |ui| {
+                if open {
+                    let mount = Mount::viewport_with(Overlay::floating(), WindowSpec::tool());
+                    let floating = Floating { common: Common::new(), props: ContainerProps::new().mount(mount) };
+                    let _ = floating.label("palette").show(ui, |ui, _| {
+                        let _ = Button::new("Cut").tooltip("Razor (R)").automation_key("split").show(ui);
+                        ui.add_space(100.0);
+                        join.set(Button::new("Glue").tooltip("Join (J)").automation_key("join").show(ui).rect);
+                    });
+                }
+            })
+        };
+        let run = |open: bool, seconds: f64| (0..(seconds * 60.0) as usize).fold(frame(open, vec![]), |_, _| frame(open, vec![]));
+        let shows = |out: &Out, needle: &str| {
+            out.texts.iter().filter(|(window, _)| *window != ViewportId::ROOT).any(|(_, texts)| texts.iter().any(|run| run.text.contains(needle)))
+        };
+        run(true, 0.2);
+        frame(true, vec![pointer::moved(join.get().center())]);
+        let out = run(true, rest);
+        assert_eq!(shows(&out, "join works"), rest > 1.0, "the premise, a rest of {rest} s");
+        run(false, 1.0);
+        run(true, 0.2);
+        frame(true, vec![key_press(Key::Tab, Modifiers::NONE)]);
+        let out = run(true, 0.8);
+        assert!(shows(&out, "Razor (R)"), "the name of the keyboard's button, after a rest of {rest} s");
+        let out = run(true, 0.7);
+        assert!(shows(&out, "split works"), "its explanation, after a rest of {rest} s");
+    }
 }
 
 /// A setting that went wrong neither shows a box at once nor asks for a frame at no time at all.
