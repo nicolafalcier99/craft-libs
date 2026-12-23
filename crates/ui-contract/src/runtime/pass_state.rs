@@ -93,6 +93,10 @@ pass_state! {
         #[cfg(feature = "testing")]
         elisions: crate::runtime::egui::painted::Elisions,
         tooltip_grace: crate::contract::tooltip::Grace,
+        tooltip_cells: crate::contract::tooltip::CellKeys,
+        tooltip_member: crate::contract::tooltip::MemberPart,
+        tooltip_late: crate::contract::tooltip::LateBox,
+        tooltip_held: crate::contract::tooltip::HeldTips,
         gestures: crate::runtime::edit::Gestures,
         reveals: crate::contract::steps::scroll_owner::Reveals,
         scroll_moves: crate::contract::steps::scroll_owner::ScrollMoves,

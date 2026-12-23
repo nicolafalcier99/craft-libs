@@ -91,12 +91,16 @@ impl<'r, C: Collection> ItemsHooks<'_, 'r, C> {
                 item_sense,
                 reported,
                 automation_key,
+                focus: if flags.contains(Flags::LEAD) { cx.core.state.flags & (Flags::FOCUSED | Flags::FOCUS_VISIBLE) } else { Flags::empty() },
             };
             ui.set_clip_rect(row_clip);
             let run::MemberShown { output, tip } = run::member_show(ui, env, (member_id, row), prep, sensed, &node);
             ui.set_clip_rect(clip);
-            if tip.is_some() {
-                cx.core.member_tip = tip;
+            // The member under the pointer comes before the one the keyboard is on.
+            if let Some(tip) = tip
+                && (tip.hovered || cx.core.member_tip.is_none())
+            {
+                cx.core.member_tip = Some(tip);
             }
             if let Some(shown) = shown_rows.get_mut(shown) {
                 shown.openers = self.item_openers(ui, ctx, id, enabled, openers);

@@ -4,6 +4,44 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
+### craft-ui-contract: an app's explanation of a control in its tooltip
+
+- `contract::explain`: an app hands a context an `Explainer`, a lookup from a control's automation key, command and
+  enabled state to a text and the seconds of rest before it shows. The tooltip box then grows by that text; a control
+  with no tooltip shows it alone; the control the keyboard is on has it in its accessible description. With no
+  explainer no explanation is looked up or shown. A row of a menu is not explained. The lookup gets the command only for
+  a whole control: a part, a member of a collection or a toggle cell is looked up by its automation key alone.
+- `AppearancePage::keys` (craft-theme-store) keys the appearance page's lists and theme chips, a chip's star as
+  `<chip>.favorite`. `ThumbnailSlider::track_key` (craft-ui-widgets) keys the slider's own track.
+- New automation keys. An app that explains its controls writes a text for each one it shows:
+  - craft-audio: `<fader key>.track` for a fader's track.
+  - craft-browse: `<bin key>.iconSize.track` for the track of a bin's size slider, `<bin key>.searchAction.<command id>`
+    for the buttons beside its search field.
+  - craft-timeline: `<track key>.name` for a track's name in its header.
+  - craft-ui-panels: `<tab key>.strip` for the strip of a docked group, its overflow button `<tab key>.strip.more`.
+  - craft-ui-patterns: the preset row of a form dialog, `<dialog key>.preset` and `<dialog key>.presets.<button>`.
+  - craft-ui-widgets: `<slider key>.smaller` and `<slider key>.larger` for the step buttons of a `ThumbnailSlider`, and
+    `<strip key>.more` for the More button of `BarItems`.
+  - craft-menu, the shortcuts window, each under `<dialog>.`:
+    - the set row: `set`, `new`, `rename`, `save`, `revert`, `summarize`, `export` also for the Export menu's button, and
+      `sets` for the strip (`sets.more`); its form: `setForm.name`, `setForm.basedOn`, `setForm.ok`.
+    - the header: `filter`, `searchKey`, `searchRecorder` for the field that records the key, `keyboard`, `matchCase`, `holds`, `holdDelay`; `search` also in the command
+      lists layout.
+    - the table: `add.<command>`, `addHold.<command>`, `addClick.<command>`, `restore.<command>`, and
+      `cell.<command>.<n>` for the chips after the first.
+    - the detail pane: `detail.replace.<n>` and `detail.remove.<n>` for the shortcut at place `n`, from 0, `detail.new`,
+      `detail.type`, `detail.typeMore`, `detail.assign`, `detail.useDefault`, `detail.clear`, `detail.holder.<n>`,
+      `detail.shadow.<n>`, and `detail.context` for its Context list (`context` is the header's Show list, as before). The
+      command lists layout uses `detail.assign` and `detail.remove` for its two buttons.
+    - the drawn keyboard: `assignKey`, `keyHolder.<n>`, `mods.<modifier>`.
+    - the questions and messages: `prompt.delete`, `prompt.resetAll`, `prompt.save`, `prompt.dontSave`, `prompt.cancel`,
+      `conflict.takeIt`, `conflict.takeAndGo`, `conflict.keepBoth`, `conflict.undo`, `message.goToConflict`,
+      `message.undo`, `pending.takeAndGo`, `pending.undo`, `accept`, `clashes`.
+- Changed: a greyed-out entry of `Segmented` and a greyed-out keyed item of `BarItems` report their own accessible node
+  as disabled.
+- Changed, with an explainer or without one: a tooltip that fades out after the pointer has left keeps its text, its size
+  and its place.
+
 ### craft-timeline: a track header's padlocks show their state
 
 - Under `TimelineLook::Video` a sync lock that is off is a struck-out padlock, no longer the same glyph in a fainter

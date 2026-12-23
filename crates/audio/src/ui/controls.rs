@@ -97,7 +97,8 @@ impl<'a> Fader<'a> {
                 .marks_labelled(marks.clone())
                 .label(self.label.clone());
             if let Some(key) = &self.key {
-                slider = slider.thumb_key(key.clone());
+                // The thumb keeps the fader's key; the slider itself (its track) takes `<key>.track`.
+                slider = slider.thumb_key(key.clone()).automation_key(craft_ui::runtime::access::part_key(key, "track"));
             }
             if !fallback.is_empty() {
                 slider = slider.fallback_marks_labelled(fallback.clone());

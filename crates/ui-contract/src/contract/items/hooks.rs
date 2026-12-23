@@ -53,6 +53,10 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         true
     }
 
+    fn part_facts(&self, core: &crate::contract::cx::CxCore<'_>, part: craft_behavior::PartRef) -> Option<crate::contract::steps::PartFacts> {
+        self.header.part_facts(core, part)
+    }
+
     /// A collection whose rows run along X is one line; one whose rows run along Y has no line of its own.
     fn first_line(&self, comp: &C, _ctx: &Context, _id: Id, height: f32) -> Option<f32> {
         (comp.items().overflow == Axis::X).then_some(height / 2.0)
@@ -797,6 +801,11 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 // A member has no node of its own: it reports as a sub-node of the collection's.
                 let row_node = if C::MEMBERS { super::members::shown_item_node(&ctx, id, &key) } else { item_id };
                 shown_rows.push(ShownRow::new(key.clone(), row_node, leaf, shown_cells.clone()).with_hover(state.hovered));
+                if over_at == Some(at) {
+                    let row_key = item.common(Internal::new()).automation_key.clone();
+                    let cells = (shown_cells.as_slice(), cx.core.resolved.enabled);
+                    self.leave_cell_keys(&ctx, (id, item_id, row_key.as_deref()), (at, &key), cells, cx.core.press, &cx.core.env);
+                }
                 let Some((mut row_ui, installed)) = row_ui else {
                     debug_assert!(tip.is_none() && detail.is_none(), "a member of a collection's run takes no rich tooltip and no detail body");
                     let shown = shown_rows.len() - 1;

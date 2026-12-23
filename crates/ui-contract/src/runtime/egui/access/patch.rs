@@ -25,12 +25,16 @@ pub(crate) fn write_label_patch(ctx: &Context, patch: &LabelPatch) {
                 ctx.accesskit_node_builder(*id, |node| node.remove_action(accesskit::Action::Click));
             }
         }
+        // The relation joins a node written earlier in the pass and never makes one: a node made here would have no role
+        // and no place of its own, and a control that is gone would come back as one.
         LabelPatch::DescribedBy { node, label } => {
-            ctx.accesskit_node_builder(*node, |node| {
-                let mut described = node.described_by().to_vec();
-                described.push(label.accesskit_id());
-                node.set_described_by(described);
-            });
+            if ctx.has_accesskit_node(*node) {
+                ctx.accesskit_node_builder(*node, |node| {
+                    let mut described = node.described_by().to_vec();
+                    described.push(label.accesskit_id());
+                    node.set_described_by(described);
+                });
+            }
         }
         LabelPatch::LabelledBy { node, label, text } => {
             ctx.accesskit_node_builder(*node, |node| {

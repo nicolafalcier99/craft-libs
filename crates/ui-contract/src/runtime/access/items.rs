@@ -2,7 +2,7 @@
 //! and where AccessKit focus goes inside a collection.
 
 use super::emit::{SubDecl, report_sub};
-use super::{Name, Role, SubNode, part_key, sub_node_id};
+use super::{Name, Role, SubNode, sub_node_id};
 use crate::runtime::focus::StopKey;
 use craft_behavior::{PartKey, PartRef};
 use egui::{Context, Id, Rect};
@@ -10,8 +10,10 @@ use egui::{Context, Id, Rect};
 /// A header cell as step 16 reports it.
 pub(crate) struct HeaderCell<'a> {
     pub part: PartRef,
-    /// The part the cell is keyed by, `<owner key>.header.<part>`: its column's (`ColumnSpec::key_part`).
-    pub key_part: std::borrow::Cow<'a, str>,
+    /// The cell's key, `<owner key>.header.<part>`; `None` in a collection with no key.
+    pub key: Option<std::sync::Arc<str>>,
+    /// The app's explanation of the cell the keyboard is on: its node's description.
+    pub explanation: Option<String>,
     pub name: &'a str,
     pub rect: Rect,
     /// Activating the cell sorts.
@@ -24,12 +26,13 @@ pub(crate) struct HeaderCell<'a> {
 
 /// The `ColumnHeader` sub-nodes of the collection `owner`, clamped into `clip`. Every cell is a focus stop of the
 /// header's roving group.
-pub(crate) fn report_header(ctx: &Context, owner: Id, owner_key: Option<&str>, (enabled, clip): (bool, Rect), cells: &[HeaderCell<'_>]) {
+pub(crate) fn report_header(ctx: &Context, owner: Id, (enabled, clip): (bool, Rect), cells: Vec<HeaderCell<'_>>) {
     for cell in cells {
         let mut node = SubNode::new(cell.part, Role::COLUMN_HEADER);
-        if let Some(owner) = owner_key {
-            node.full_key(part_key(&part_key(owner, "header"), &cell.key_part));
+        if let Some(key) = cell.key {
+            node.full_key(key);
         }
+        node.description = cell.explanation;
         node.name = Name::Text(cell.name.to_owned());
         node.sort = cell.sort;
         node.sortable = cell.clickable;

@@ -106,17 +106,33 @@ pub struct AppearancePage<'a> {
     /// The system shows its dark mode: which row is active when the mode follows the system.
     #[prop]
     system_dark: bool,
+    /// Names the page's controls for automation and explanations under `key`: the lists `<key>.mode`, `<key>.size`,
+    /// `<key>.textSize`, `<key>.contrast` and `<key>.motion`, and each theme's chip `<key>.theme.light.<id>` or
+    /// `<key>.theme.dark.<id>`, with the chip's star `<chip>.favorite`.
+    #[prop(into)]
+    keys: Option<std::sync::Arc<str>>,
 }
 
 impl<'a> AppearancePage<'a> {
     /// The page over the suite `suite` (from [`SuiteClient::view`]), editing `draft`.
     pub fn new(suite: &'a SuiteView, draft: Bind<'a, SelectionChange>) -> Self {
-        AppearancePage { suite, draft, favorites: &[], can_favorite: true, size: true, text_size: true, contrast: true, system_dark: false }
+        AppearancePage {
+            suite,
+            draft,
+            favorites: &[],
+            can_favorite: true,
+            size: true,
+            text_size: true,
+            contrast: true,
+            system_dark: false,
+            keys: None,
+        }
     }
 
     /// Shows the page.
     pub fn show(self, ui: &mut Ui) -> AppearancePageOutput {
-        let AppearancePage { suite, draft, favorites, can_favorite, size, text_size, contrast, system_dark } = self;
+        let AppearancePage { suite, draft, favorites, can_favorite, size, text_size, contrast, system_dark, keys } = self;
+        let keyed = |part: &str| keys.as_deref().map(|keys| craft_ui::runtime::access::part_key(keys, part));
         let words = Env::of(ui).words::<AppearanceWords>();
         let themes = themes(suite);
         let mut held = Held::new(draft);
@@ -137,13 +153,22 @@ impl<'a> AppearancePage<'a> {
                 Entry::new(ModeChoice::Dark, words.mode_dark.clone()),
                 Entry::new(ModeChoice::Light, words.mode_light.clone()),
             ];
-            if let Some(mode) = pick(ui, &words.mode, "mode", mode, &modes) {
+            if let Some(mode) = pick(ui, &words.mode, "mode", keyed("mode"), mode, &modes) {
                 now.mode = Some(mode);
             }
             for dark in [false, true] {
                 let (title, chosen) = if dark { (&words.dark_theme, &shown.theme_dark) } else { (&words.light_theme, &shown.theme_light) };
                 let favorites = can_favorite.then_some(favorites);
-                let row = ChipRow { title, dark, active: dark == dark_active, chosen: chosen.as_ref(), themes: &themes, favorites, words: &words };
+                let row = ChipRow {
+                    title,
+                    dark,
+                    active: dark == dark_active,
+                    chosen: chosen.as_ref(),
+                    themes: &themes,
+                    favorites,
+                    words: &words,
+                    keys: keys.as_deref(),
+                };
                 let (picked, flipped) = row.show(ui);
                 if let Some(id) = picked {
                     *(if dark { &mut now.theme_dark } else { &mut now.theme_light }) = Some(id);
@@ -152,7 +177,7 @@ impl<'a> AppearancePage<'a> {
             }
             if size {
                 let sizes = [Entry::new(Size::Compact, words.compact.clone()), Entry::new(Size::Comfortable, words.comfortable.clone())];
-                if let Some(size) = pick(ui, &words.size, "size", shown.size.unwrap_or_default(), &sizes) {
+                if let Some(size) = pick(ui, &words.size, "size", keyed("size"), shown.size.unwrap_or_default(), &sizes) {
                     now.size = Some(size);
                 }
             }
@@ -163,7 +188,7 @@ impl<'a> AppearancePage<'a> {
                     Entry::new(TextSize::Medium, words.text_medium.clone()),
                     Entry::new(TextSize::Large, words.text_large.clone()),
                 ];
-                if let Some(step) = pick(ui, &words.text_size, "text_size", shown.text_size.unwrap_or_default(), &steps) {
+                if let Some(step) = pick(ui, &words.text_size, "text_size", keyed("textSize"), shown.text_size.unwrap_or_default(), &steps) {
                     now.text_size = Some(step);
                 }
             }
@@ -173,7 +198,7 @@ impl<'a> AppearancePage<'a> {
                     Entry::new(ContrastChoice::Standard, words.contrast_standard.clone()),
                     Entry::new(ContrastChoice::High, words.contrast_high.clone()),
                 ];
-                if let Some(contrast) = pick(ui, &words.contrast, "contrast", shown.contrast.unwrap_or_default(), &contrasts) {
+                if let Some(contrast) = pick(ui, &words.contrast, "contrast", keyed("contrast"), shown.contrast.unwrap_or_default(), &contrasts) {
                     now.contrast = Some(contrast);
                 }
             }
@@ -182,7 +207,7 @@ impl<'a> AppearancePage<'a> {
                 Entry::new(MotionChoice::Full, words.motion_full.clone()),
                 Entry::new(MotionChoice::Reduced, words.motion_reduced.clone()),
             ];
-            if let Some(motion) = pick(ui, &words.motion, "motion", shown.motion.unwrap_or_default(), &motions) {
+            if let Some(motion) = pick(ui, &words.motion, "motion", keyed("motion"), shown.motion.unwrap_or_default(), &motions) {
                 now.motion = Some(motion);
             }
             (now != before).then_some((before, now))
@@ -205,10 +230,21 @@ fn themes(suite: &SuiteView) -> Vec<ThemeDef> {
 }
 
 /// A row of `label` and a select over `entries`; the option picked this pass.
-fn pick<T: craft_behavior::Value + 'static>(ui: &mut Ui, label: &Label, key: &'static str, current: T, entries: &[Entry<T>]) -> Option<T> {
+fn pick<T: craft_behavior::Value + 'static>(
+    ui: &mut Ui,
+    label: &Label,
+    key: &'static str,
+    automation_key: Option<std::sync::Arc<str>>,
+    current: T,
+    entries: &[Entry<T>],
+) -> Option<T> {
     let mut picked = None;
     Field::new(label.clone()).id_salt(key).show(ui, |ui, _| {
-        picked = Select::new(label.clone(), Bind::given(current.clone()), entries).id_salt(key).show(ui).value().cloned();
+        let mut select = Select::new(label.clone(), Bind::given(current.clone()), entries).id_salt(key);
+        if let Some(name) = &automation_key {
+            select = select.automation_key(name.clone());
+        }
+        picked = select.show(ui).value().cloned();
     });
     picked
 }
@@ -224,6 +260,8 @@ struct ChipRow<'a> {
     /// The favourite themes; `None` offers no favourites.
     favorites: Option<&'a [ThemeId]>,
     words: &'a AppearanceWords,
+    /// The page's `keys`.
+    keys: Option<&'a str>,
 }
 
 impl ChipRow<'_> {
@@ -238,12 +276,15 @@ impl ChipRow<'_> {
             let group = RadioGroup::new(self.title.clone(), Bind::given(self.chosen.cloned())).id_salt("group").show(ui, |ui, _| {
                 Row::new().wrap(true).show(ui, |ui, _| {
                     for theme in self.themes.iter().filter(|theme| fits(theme)) {
+                        let mode = if self.dark { "dark" } else { "light" };
+                        let key = self.keys.map(|keys| craft_ui::runtime::access::part_key(keys, &format!("theme.{mode}.{}", theme.id.as_str())));
+
                         let Some(favorites) = self.favorites else {
-                            ThemeChip::new(theme, self.dark).can_favorite(false).id_salt(theme.id.as_str()).show(ui);
+                            keyed(ThemeChip::new(theme, self.dark).can_favorite(false).id_salt(theme.id.as_str()), key).show(ui);
                             continue;
                         };
                         let favorite = favorites.contains(&theme.id);
-                        let chip = ThemeChip::new(theme, self.dark).favorite(favorite).id_salt(theme.id.as_str()).show(ui);
+                        let chip = keyed(ThemeChip::new(theme, self.dark).favorite(favorite).id_salt(theme.id.as_str()), key).show(ui);
                         if chip.favorite_clicked {
                             flipped = Some(theme.id.clone());
                         }
@@ -265,5 +306,13 @@ impl ChipRow<'_> {
             }
         });
         (picked, flipped)
+    }
+}
+
+/// `chip` keyed with `key` when the page has keys.
+fn keyed(chip: ThemeChip<'_>, key: Option<std::sync::Arc<str>>) -> ThemeChip<'_> {
+    match key {
+        Some(key) => chip.automation_key(key),
+        None => chip,
     }
 }

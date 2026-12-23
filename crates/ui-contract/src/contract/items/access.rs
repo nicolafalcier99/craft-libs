@@ -3,10 +3,11 @@
 use super::{ITEM_NODE, ItemsHooks, Placement, TOGGLE_CELL, key_hash, section_part};
 use crate::contract::collection::{ActivateOn, CollectionEvent, ContextMenuRequest, LeadSource, OpenChange};
 use crate::contract::cx::Pointer as _;
+use crate::contract::tooltip::{self, CellKey};
 use crate::contract::{Collection, Cx};
 use crate::runtime::access::{self, Role};
 use crate::runtime::focus;
-use craft_behavior::ColumnKey;
+use craft_behavior::{ColumnKey, PressState};
 use egui::{Context, Id, Rect};
 
 impl<C: Collection> ItemsHooks<'_, '_, C> {
@@ -61,7 +62,39 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
                 parent: cell.cell,
             };
             access::report_sub(ctx, &decl);
+            tooltip::join_late(ctx, access::sub_node_id(id, node.part));
         }
+    }
+
+    /// Leaves the keys of the toggle cells of the row `item`, the one under the pointer, for the row's tooltip: the
+    /// app's explanation of a switch is looked up by the key [`report_toggle_cells`](Self::report_toggle_cells) gives
+    /// its node.
+    pub(super) fn leave_cell_keys(
+        &self,
+        ctx: &Context,
+        (id, item, row_key): (Id, Id, Option<&str>),
+        (at, key): (usize, &C::Key),
+        (cells, enabled): (&[(ColumnKey, Rect)], bool),
+        press: PressState,
+        env: &crate::runtime::env::EnvView<'_>,
+    ) {
+        if crate::contract::explain::explainer(ctx).is_none() {
+            return;
+        }
+        let left: Vec<CellKey> = self
+            .header
+            .toggle_columns()
+            .filter_map(|(column, toggle)| {
+                let (_, rect) = cells.iter().find(|(held, _)| *held == column)?;
+                let cell = self.header.toggle_cell(ctx, item, &column, env)?;
+                let name = cell.key.or_else(|| Some(access::part_key(row_key?, toggle.automation_part.unwrap_or(&column.part()))))?;
+                let part = TOGGLE_CELL.at(key_hash(&(super::members::item_hash(ctx, id, key), &column)));
+                let enabled = enabled && self.source.enabled(at) && self.toggle_open(at, &column);
+                Some(CellKey { part, rect: *rect, key: name, node: access::sub_node_id(id, part), enabled })
+            })
+            .collect();
+        let pressed_at = press.phase.start().filter(|_| press.phase.is_press()).map(|start| start.origin);
+        tooltip::leave_cells(ctx, item, left, pressed_at);
     }
 
     /// The collection's node for the section row `at` that the component does not lay out itself: a heading named by

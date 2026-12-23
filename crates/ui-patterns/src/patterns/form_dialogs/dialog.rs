@@ -932,7 +932,7 @@ impl<'a> ParamDialog<'a> {
                 values.set(flip, FieldValue::Bool(!on));
             }
             if let Some(presets) = &presets {
-                show_presets(ui, &presets_label, presets, values, &mut preset_events);
+                show_presets(ui, Some(key.as_str()), &presets_label, presets, values, &mut preset_events);
             }
             if let Some(canvas) = canvas {
                 cx.keep_view_open(canvas);
@@ -1071,16 +1071,32 @@ fn reset_target(opened: &DialogFields, reset_to: Option<&DialogFields>) -> Dialo
 
 /// The presets row above the rows: a pick writes the preset's values over `values` as one edit, and the presets made,
 /// renamed or deleted come back in `events` for the host to store.
-fn show_presets(ui: &mut Ui, label: &Label, presets: &ParamPresets<'_>, values: &mut DialogFields, events: &mut Vec<NamedPresetEvent<String>>) {
+fn show_presets(
+    ui: &mut Ui,
+    key: Option<&str>,
+    label: &Label,
+    presets: &ParamPresets<'_>,
+    values: &mut DialogFields,
+    events: &mut Vec<NamedPresetEvent<String>>,
+) {
     let current = presets.values.iter().find(|(_, preset)| preset_applies(preset, values)).map(|(name, _)| name.clone());
     let source = PresetSource::listed(presets.rows);
-    let picker = PresetPicker::new(label.clone(), Bind::given(current), &source, Bind::kept()).field(PickerField::Name);
+    let part = |part: &str| key.map(|key| crate::runtime::access::part_key(key, part));
+    let mut picker = PresetPicker::new(label.clone(), Bind::given(current), &source, Bind::kept()).field(PickerField::Name);
+    // the list is `<dialog key>.preset`, the row's buttons `<dialog key>.presets.<part>`
+    if let Some(key) = part("preset") {
+        picker = picker.automation_key(key);
+    }
     let taken: Vec<&str> = presets.built_in.iter().map(String::as_str).chain(presets.rows.iter().map(|row| row.label.as_str())).collect();
     let check = NameCheck::new(taken, |taken, name| {
         let name = name.to_lowercase();
         taken.iter().any(|other| other.to_lowercase() == name).then_some(PresetError::NameTaken)
     });
-    let shown = NamedPresetRow::new(label.clone(), picker).check_name(check).built_in(|name: &String| presets.built_in.contains(name)).show(ui);
+    let mut row = NamedPresetRow::new(label.clone(), picker).check_name(check).built_in(|name: &String| presets.built_in.contains(name));
+    if let Some(key) = part("presets") {
+        row = row.automation_key(key);
+    }
+    let shown = row.show(ui);
     for event in shown.events {
         match event {
             NamedPresetEvent::Apply(name) => {

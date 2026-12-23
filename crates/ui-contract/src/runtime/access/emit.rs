@@ -23,6 +23,8 @@ pub(crate) struct Own<'a> {
     /// The node's one control carries its label as its name: the node itself has no name.
     pub names_nothing: bool,
     pub tooltip: Option<&'a str>,
+    /// The app's explanation of the focused control: read after the description.
+    pub explanation: Option<&'a str>,
     /// The full text of the first elided run: the name when nothing else names the node, else, with no tooltip given,
     /// the description, as it is the tooltip.
     pub elided: Option<&'a str>,
@@ -325,6 +327,10 @@ pub(crate) fn report(ctx: &Context, own: &Own<'_>) {
             Some(format!("{described}. {cut}"))
         }
         (described, cut) => described.or(cut).map(str::to_owned),
+    };
+    let description = match (description, own.explanation) {
+        (Some(description), Some(explanation)) if !description.contains(explanation) => Some(format!("{description}\n{explanation}")),
+        (description, explanation) => description.or_else(|| explanation.map(str::to_owned)),
     };
     let popup = own.popups.first();
     let expanded = expanded_of(own.flags, access.expanded.or_else(|| popup.filter(|_| !own.popups_by_part).map(|popup| popup.open)));

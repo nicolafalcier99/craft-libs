@@ -399,6 +399,7 @@ impl<T: Value + 'static> Component for Segmented<'_, T> {
             if let Some(description) = entry.description_text().filter(|_| entry.is_enabled()) {
                 node.description = Some(cx.env.resolve(description).as_str().to_owned());
             }
+            node.enabled = entry.is_enabled();
             node.position = Some(SetPosition::new(slot).of(count));
             // A whole key stands as given; an entry key joins the component's key when the node is reported.
             if let Some(key) = entry.full_key_text() {

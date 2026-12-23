@@ -7,7 +7,9 @@ use crate::contract::collection::{
     ToggleColumn,
 };
 use crate::contract::cx::CxCore;
+use crate::contract::explain::{self, Explained};
 use crate::contract::reorder::{self, Gap};
+use crate::contract::steps::PartFacts;
 use crate::contract::{
     Collection, Common, Component, Cx, DragPreview, DropMark, DropTarget, Focus as _, MeasureCx, PaintUi, PartsCx, Pointer as _, Props as _, Role,
     Show as _, WordSetCx as _,
@@ -22,7 +24,7 @@ use crate::runtime::env::{Env, Label};
 use crate::runtime::layout_memory;
 use crate::runtime::memory::{MemoryStage, sub};
 use crate::runtime::words::HeaderWords;
-use crate::style::{ComponentStyle, ResizeLineLook, StateSet, StyleColor, StyleCx, TypeRole, resize_line_look, scroll_bar_thickness};
+use crate::style::{ComponentStyle, Flags, ResizeLineLook, StateSet, StyleColor, StyleCx, TypeRole, resize_line_look, scroll_bar_thickness};
 use craft_behavior::grid::resolve_columns;
 use craft_behavior::{
     Axis, ColumnKey, ColumnWidth, CursorIcon, DropOperation, Flow, HitLevel, HitPriority, IconId, Insets, Intent, Metrics, NavMove, NavShape,
@@ -1011,48 +1013,82 @@ impl Header {
         }
     }
 
+    /// The key of a column's header cell in the collection keyed `owner`.
+    fn header_key(owner: Option<&str>, spec: &ColumnSpec) -> Option<std::sync::Arc<str>> {
+        Some(part_key(&part_key(owner?, "header"), &spec.key_part()))
+    }
+
+    /// The key of a column's resize grip: `<owner>.resize.<part>`, or in a collection with no key the column's host-named
+    /// `automation_part` alone, a host's own key for it.
+    fn grip_key(owner: Option<&str>, spec: &ColumnSpec) -> Option<std::sync::Arc<str>> {
+        match owner {
+            Some(owner) => Some(part_key(&part_key(owner, "resize"), &spec.key_part())),
+            None => spec.automation_part.map(std::sync::Arc::from),
+        }
+    }
+
+    /// The name of a column's resize grip: the column's, or for a column with no header text, a list/lane divider's, the
+    /// divider's.
+    fn grip_name(cx: &CxCore<'_>, spec: &ColumnSpec) -> String {
+        let name = cx.env.resolve(&spec.header).as_str().to_owned();
+        if name.is_empty() { cx.env.resolve(&cx.words::<HeaderWords>().divider).as_str().to_owned() } else { name }
+    }
+
+    /// What the nodes of [`report`](Self::report) tell an app's explanation of a header cell or of a resize grip.
+    pub(super) fn part_facts(&self, cx: &CxCore<'_>, part: PartRef) -> Option<PartFacts> {
+        let cell = self.cells.iter().find(|cell| Some(cell.hash) == part.index)?;
+        let (spec, owner) = (&self.specs[cell.spec], cx.resolved.automation_key);
+        if part.key == HEADER {
+            Some(PartFacts { key: Self::header_key(owner, spec), enabled: true, button: None })
+        } else if part.key == GRIP {
+            Some(PartFacts { key: Self::grip_key(owner, spec), enabled: true, button: Some(Self::grip_name(cx, spec)) })
+        } else {
+            None
+        }
+    }
+
     /// Step 16: the header cells as `ColumnHeader` sub-nodes.
     pub(super) fn report(&self, ctx: &Context, id: Id, cx: &CxCore<'_>) {
         let focused = self.focused(cx);
         let headers = if self.headless { &[][..] } else { &self.cells[..] };
         let names: Vec<String> = headers.iter().map(|cell| cx.env.resolve(&self.specs[cell.spec].header).as_str().to_owned()).collect();
+        let owner = cx.resolved.automation_key;
+        // The header cell the keyboard is on is explained on its own node, as every other part is on its.
+        let explainer = if focused.is_some() && cx.state.flags.contains(Flags::FOCUSED) { explain::explainer(ctx) } else { None };
+        let explanation = |at: usize, key: Option<&str>| {
+            let explainer = explainer.as_ref().filter(|_| focused == Some(at))?;
+            explainer.explain(&Explained::key(key?).enabled(cx.resolved.enabled))
+        };
         let cells: Vec<HeaderCell<'_>> = headers
             .iter()
             .zip(&names)
             .enumerate()
-            .map(|(at, (cell, name))| HeaderCell {
-                part: HEADER.at(cell.hash),
-                key_part: self.specs[cell.spec].key_part(),
-                name,
-                rect: cell.rect,
-                clickable: self.specs[cell.spec].sortable && !self.hosted.contains(&self.specs[cell.spec].key),
-                active: focused == Some(at),
-                sort: self.sort_of(&self.specs[cell.spec].key),
+            .map(|(at, (cell, name))| {
+                let spec = &self.specs[cell.spec];
+                let key = Self::header_key(owner, spec);
+                HeaderCell {
+                    part: HEADER.at(cell.hash),
+                    explanation: explanation(at, key.as_deref()),
+                    key,
+                    name,
+                    rect: cell.rect,
+                    clickable: spec.sortable && !self.hosted.contains(&spec.key),
+                    active: focused == Some(at),
+                    sort: self.sort_of(&spec.key),
+                }
             })
             .collect();
         // The cells and remove controls show only in the header's view, as `paint` clips them.
         let clip = self.view.map_or(cx.clip, |view| cx.clip.intersect(view));
-        report_header(ctx, id, cx.resolved.automation_key, (cx.resolved.enabled, clip), &cells);
+        report_header(ctx, id, (cx.resolved.enabled, clip), cells);
         for cell in &self.cells {
             let spec = &self.specs[cell.spec];
             if let Some(grip) = cell.grip {
                 let mut node = SubNode::new(GRIP.at(cell.hash), Role::SPLITTER);
-                let mut name = cx.env.resolve(&spec.header).as_str().to_owned();
-                // A column with no header text, a list/lane divider's, still names its grip.
-                if name.is_empty() {
-                    name = cx.env.resolve(&cx.words::<HeaderWords>().divider).as_str().to_owned();
-                }
+                let name = Self::grip_name(cx, spec);
                 node.name = Name::Text(name.clone());
-                // A keyed collection keys the grip `<key>.resize.<part>`; an unkeyed one by the column's host-named
-                // `automation_part` alone, a host's own key for it.
-                match (cx.resolved.automation_key, spec.automation_part) {
-                    (Some(owner), _) => {
-                        node.full_key(part_key(&part_key(owner, "resize"), &spec.key_part()));
-                    }
-                    (None, Some(part)) => {
-                        node.full_key(part.to_owned());
-                    }
-                    (None, None) => {}
+                if let Some(key) = Self::grip_key(owner, spec) {
+                    node.full_key(key);
                 }
                 report_sub(
                     ctx,

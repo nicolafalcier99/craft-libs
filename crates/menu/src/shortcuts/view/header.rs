@@ -58,11 +58,12 @@ fn holds(ui: &mut Ui, env: &mut Env<'_>, state: &mut DialogState) {
     let mut on = was_on;
     let mut delay = Some(was_delay);
     Row::new().show(ui, |ui, _| {
-        Switch::new(Bind::bound(&mut on)).label(words.hold_shortcuts.clone()).id_salt("holds").show(ui);
+        env.keyed(Switch::new(Bind::bound(&mut on)).label(words.hold_shortcuts.clone()).id_salt("holds"), "holds").show(ui);
         if was_on {
             let label = words.hold_delay.clone();
             Field::new(label.clone()).id_salt("shortcuts.holdDelay").sizing(Sizing::Content).show(ui, |ui, _| {
-                NumberField::new(label.clone(), Bind::bound(&mut delay)).id_salt("holdDelay").range(range.clone()).step(HOLD_DELAY_STEP).show(ui);
+                let field = NumberField::new(label.clone(), Bind::bound(&mut delay)).id_salt("holdDelay").range(range.clone()).step(HOLD_DELAY_STEP);
+                env.keyed(field, "holdDelay").show(ui);
             });
         }
     });
@@ -122,7 +123,11 @@ fn filter_select(ui: &mut Ui, env: &Env<'_>, state: &mut DialogState) {
     let entries: Vec<Entry<Filter>> = Filter::ALL.iter().map(|filter| Entry::new(*filter, filter.label(env.text))).collect();
     let mut filter = state.filter;
     Field::new(label.clone()).id_salt("shortcuts.filter").sizing(Sizing::Content).show(ui, |ui, _| {
-        Select::new(label.clone(), Bind::bound(&mut filter), &entries).id_salt("filter").show(ui);
+        let select = Select::new(label.clone(), Bind::bound(&mut filter), &entries).id_salt("filter");
+        match env.part_key("filter") {
+            Some(key) => select.automation_key(key).show(ui),
+            None => select.show(ui),
+        };
     });
     if filter != state.filter {
         state.set_filter(filter);
@@ -158,12 +163,15 @@ fn search(ui: &mut Ui, now: f64, env: &mut Env<'_>, state: &mut DialogState) {
     }
     let searching = matches!(state.recording.as_ref().map(|recording| &recording.target), Some(Target::Search));
     let name = words.search_by_key.clone();
-    let toggle = IconButton::new(IconSpec::svg(craft_behavior::IconId::new("keyboard")))
+    let mut toggle = IconButton::new(IconSpec::svg(craft_behavior::IconId::new("keyboard")))
         .id_salt("searchKey")
         .label(name.clone())
         .tooltip(name.clone())
-        .selected(searching)
-        .show(ui);
+        .selected(searching);
+    if let Some(key) = env.part_key("searchKey") {
+        toggle = toggle.automation_key(key);
+    }
+    let toggle = toggle.show(ui);
     if clicked(&toggle) {
         if searching {
             state.stop_recording();
@@ -173,7 +181,7 @@ fn search(ui: &mut Ui, now: f64, env: &mut Env<'_>, state: &mut DialogState) {
     }
     if matches!(state.recording.as_ref().map(|recording| &recording.target), Some(Target::Search)) {
         let shown = recording_text(env, state);
-        let out = ChordRecorder::new(name, true, shown).id_salt("searchRecorder").show(ui);
+        let out = env.keyed(ChordRecorder::new(name, true, shown).id_salt("searchRecorder"), "searchRecorder").show(ui);
         if let Some(recording) = state.recording.as_mut() {
             recording.started = true;
         }
@@ -185,7 +193,7 @@ fn search(ui: &mut Ui, now: f64, env: &mut Env<'_>, state: &mut DialogState) {
     }
     if env.options.match_case {
         let mut on = state.match_case;
-        Checkbox::new(Bind::bound(&mut on)).label(words.match_case.clone()).id_salt("matchCase").show(ui);
+        env.keyed(Checkbox::new(Bind::bound(&mut on)).label(words.match_case.clone()).id_salt("matchCase"), "matchCase").show(ui);
         if on != state.match_case {
             state.set_match_case(on);
         }
@@ -198,6 +206,10 @@ fn keyboard_toggle(ui: &mut Ui, env: &Env<'_>, state: &mut DialogState) {
         return;
     }
     let mut shown = !state.keyboard.hidden;
-    ToggleButton::new(env.text.words().keyboard.clone(), Bind::bound(&mut shown)).id_salt("keyboard").show(ui);
+    let toggle = ToggleButton::new(env.text.words().keyboard.clone(), Bind::bound(&mut shown)).id_salt("keyboard");
+    match env.part_key("keyboard") {
+        Some(key) => toggle.automation_key(key).show(ui),
+        None => toggle.show(ui),
+    };
     state.keyboard.hidden = !shown;
 }

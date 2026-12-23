@@ -60,6 +60,55 @@ fn reports_build_access_data_only_for_a_reader() {
     }
 }
 
+/// Count relation: with AccessKit off, resting on a part looks its key and its text up once, not in every pass, for a
+/// component's part (a segment) and for a member's (a tab's close button), whether the app has a text or none.
+#[trial]
+fn a_rest_on_a_part_looks_its_explanation_up_once() {
+    use craft_ui::choice::Segmented;
+    use craft_ui::contract::Entry;
+    use craft_ui::contract::explain::{Explainer, set_explainer};
+    use std::sync::{Arc, Mutex};
+    let entries = [Entry::new(1_u8, "Add").key("add"), Entry::new(2_u8, "Cut").key("cut")];
+    let keys = [0_usize, 1];
+    let show = |ui: &mut Ui| {
+        let _ = Segmented::new("Combine", Bind::given(0_u8), &entries).automation_key("combine").show(ui);
+        let source = keyed(&keys, |key: &usize| *key);
+        let _ = TabStrip::new("Documents")
+            .shown(0)
+            .show_items(ui, &source, &mut |key, _| Tab::new(format!("Document {key}")).closable(true).automation_key(format!("tab.{key}")));
+    };
+    let mut frames = Frames::new();
+    frames.screen(ROOM);
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let keys_asked = asked.clone();
+    let explainer = Explainer::new(5.0, move |control| {
+        keys_asked.lock().expect("one thread").push(control.key.unwrap_or_default().to_owned());
+        control.key.filter(|key| *key == "combine.add").map(str::to_owned)
+    });
+    set_explainer(&frames.ctx, Some(explainer));
+    frames.idle(3, &show);
+    let tree = frames.tree();
+    let centers = ["combine.add", "combine.cut", "tab.0.close"].map(|name| {
+        let node = tree.keys().into_iter().find(|node| tree.key_of(*node) == Some(name)).unwrap_or_else(|| panic!("no node {name}"));
+        (name, tree.bounds_of(node).expect("its bounds").center())
+    });
+    frames.ctx.disable_accesskit();
+    frames.idle(3, &show);
+    for (name, at) in centers {
+        asked.lock().expect("one thread").clear();
+        let mut builds = 0;
+        frames.frame(vec![moved(at)], &show);
+        builds += last_pass_access_builds(&frames.ctx);
+        for _ in 0..8 {
+            frames.idle(1, &show);
+            builds += last_pass_access_builds(&frames.ctx);
+        }
+        assert!(builds <= 1, "{name}: its access data is built {builds} times in 9 passes");
+        let times = asked.lock().expect("one thread").iter().filter(|key| *key == name).count();
+        assert_eq!(times, 1, "{name}: looked up once");
+    }
+}
+
 /// Count relation: icon buttons whose label is their tooltip build no tooltip text while the pointer is away. The one
 /// the pointer rests on builds its own once a pass, before and while its tooltip shows it; once the pointer leaves, the
 /// fading tooltip builds it once a pass, and nothing builds it after the fade.

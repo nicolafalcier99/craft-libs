@@ -2,6 +2,7 @@
 
 use super::stops::takes_focus;
 use crate::contract::cx::{CxCore, Decls, PartExtras};
+use crate::contract::explain;
 use crate::contract::run::{ErasedPass, TypeFacts};
 use crate::contract::{Resolved, Validity};
 use crate::primitives::FaceRecord;
@@ -221,8 +222,17 @@ fn report_access(p: &dyn ErasedPass<'_>, facts: &TypeFacts, input: &ReportIn<'_>
         _ => None,
     };
     let live_state = flags.contains(Flags::RECORDING).then(|| core.env.words::<crate::runtime::words::CommonWords>().recording.clone());
+    // Only the focused control is looked up: a screen reader hears its explanation as soon as it arrives.
+    let explained = flags.contains(Flags::FOCUSED) && !crate::contract::tooltip::is_menu_row(facts.role);
+    let explanation = explained.then(|| {
+        let command = core.command.as_deref().map(|command| command.command.id.as_ref());
+        let control = explain::Explained { key: resolved.automation_key, command, enabled: resolved.enabled };
+        explain::explainer(ctx).and_then(|explainer| explainer.explain(&control))
+    });
+    let explanation = explanation.flatten();
     let own = Own {
         id,
+        explanation: explanation.as_deref(),
         component: facts.name,
         state: live_state.as_ref().map(Label::as_str),
         role,
@@ -370,9 +380,60 @@ impl<'a> PartIndex<'a> {
     }
 }
 
+/// What the node of a part tells an app's explanation of it.
+pub(crate) struct PartFacts {
+    /// The part's automation key.
+    pub key: Option<std::sync::Arc<str>>,
+    /// The node's own enabled state.
+    pub enabled: bool,
+    /// The name of the button, or of the other control of its own, the node is.
+    pub button: Option<String>,
+}
+
+/// The facts of the part `part`, as its node reports them. For a part of the component, not of its shape, it builds the
+/// component's whole access data.
+pub(crate) fn part_facts(p: &dyn ErasedPass<'_>, part: PartRef) -> Option<PartFacts> {
+    if let Some(facts) = p.shape_part_facts(part) {
+        return Some(facts);
+    }
+    let (access, _) = p.access();
+    let node = access.nodes.iter().find(|node| node.part == part)?;
+    let button = match &node.name {
+        access::Name::Text(name) if node.role == Role::BUTTON => Some(name.clone()),
+        _ => None,
+    };
+    Some(PartFacts { key: key_of_part(&access, part, p.core_ref().resolved.automation_key), enabled: node.enabled, button })
+}
+
+/// The key `access` gives the part `part` of the component keyed `owner`.
+pub(crate) fn key_of_part(access: &Access, part: PartRef, owner: Option<&str>) -> Option<std::sync::Arc<str>> {
+    let node = access.nodes.iter().find(|node| node.part == part)?;
+    node.key.clone().or_else(|| node.key_part.as_deref().zip(owner).map(|(part, owner)| access::part_key(owner, part)))
+}
+
 /// The sub-nodes of a component's parts: the nodes its `access` declared, each with the face painted for it, then a
 /// node for every other face. `parent` is the node a part attaches to unless it names one (`SubNode::under`).
 pub(crate) fn report_parts(core: &CxCore<'_>, decls: &Decls, nodes: &mut [SubNode], faces: &[FaceRecord], parent: Id) {
+    // The keyboard's part of the focused component is explained on its own node.
+    let focused = core.state.flags.contains(Flags::FOCUSED).then(|| explain::explainer(&core.ctx)).flatten();
+    if let Some(explainer) = focused
+        && let Some(node) = nodes.iter_mut().find(|node| core.active == Some(node.part))
+    {
+        let greyed = core.results.get(&(node.part.key, node.part.index)).is_some_and(|result| result.inactive)
+            || faces.iter().any(|face| face.part == node.part && !face.enabled);
+        let key = node
+            .key
+            .clone()
+            .or_else(|| node.key_part.as_deref().zip(core.resolved.automation_key).map(|(part, owner)| access::part_key(owner, part)));
+        if let Some(key) = key
+            && let Some(text) = explainer.explain(&explain::Explained::key(&key).enabled(core.resolved.enabled && node.enabled && !greyed))
+        {
+            node.description = Some(match node.description.take() {
+                Some(description) => format!("{description}\n{text}"),
+                None => text,
+            });
+        }
+    }
     let index = PartIndex::new(decls, faces);
     let mut seen = HashSet::with_capacity(nodes.len());
     for node in nodes {
@@ -481,6 +542,7 @@ pub(crate) fn report_inert(core: &CxCore<'_>, facts: &TypeFacts) {
             automation_key: None,
             names_nothing: false,
             tooltip: None,
+            explanation: None,
             elided: None,
             description: None,
             validity: None,

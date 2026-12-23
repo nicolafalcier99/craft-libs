@@ -40,7 +40,7 @@ pub(crate) use paint::{Fade, UnderVeil, fade, paint_focus, paint_part_layers, pa
 pub(crate) use parts::declares_none;
 pub(crate) use parts::{PartsStep, check_parts};
 pub(crate) use place::place;
-pub(crate) use report::{ReportIn, report, report_inert, report_parts, validity_of};
+pub(crate) use report::{PartFacts, ReportIn, key_of_part, part_facts, report, report_inert, report_parts, validity_of};
 #[cfg(feature = "testing")]
 pub(crate) use scroll_owner::queue_reveal;
 pub use scroll_owner::scroll_step;
