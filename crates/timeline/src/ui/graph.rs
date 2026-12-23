@@ -23,7 +23,7 @@ use craft_ui::contract::{
     Pointer as _, Props, Role, Styled as _, WordSetCx as _,
 };
 use craft_ui::primitives::{Dashes, GridInk, GridLines, IconSpec, PaintShape, RectSide, RuleKind, StrokeWidth, TextRun, TickRank};
-use craft_ui::runtime::env::Label;
+use craft_ui::runtime::env::{EnvView, Label};
 use craft_ui::runtime::focus::KeyUse;
 use craft_ui::runtime::pointer::mods;
 use craft_ui::style::{ComponentStyle, Flags, FocusLook, Resolve as _, State, StateMix, Stateful, States, StyleColor, StyleCx, TextLook, TypeRole};
@@ -35,7 +35,7 @@ use super::DragEvent;
 use super::clips::context_menu;
 use super::keyframes::{KeyframeId, KeyframeInterpolation, held_menu};
 use super::ruler::{ruler_ladder, ruler_ticks};
-use super::view::{TimeAxis, time_axis};
+use super::view::{EDGE_ROUNDING, LaneSpan, TimeAxis, time_axis};
 use crate::time::Tick;
 use crate::timecode::format_time;
 
@@ -682,13 +682,21 @@ impl<'a> GraphEditor<'a> {
         .ltr_axis()
     }
 
-    /// The plot and the bar inside `rect`.
-    fn split(&self, rect: Rect, style: &GraphEditorStyle) -> (Rect, Rect) {
+    /// The plot and the bar inside `rect`. An inline plot is the whole rect, or the part of it where the lanes around it
+    /// show their time ([`LaneSpan`]).
+    fn split(&self, rect: Rect, style: &GraphEditorStyle, env: &EnvView<'_>) -> (Rect, Rect) {
         if self.layout == GraphLayout::Inline {
-            return (rect, Rect::NOTHING);
+            let across = env.get::<LaneSpan>().0.map(|span| rect.x_range().intersection(span)).filter(|across| across.span() > 0.0);
+            return (across.map_or(rect, |across| Rect::from_x_y_ranges(across, rect.y_range())), Rect::NOTHING);
         }
         let bar = Rect::from_min_max(Pos2::new(rect.left(), (rect.bottom() - style.button).max(rect.top())), rect.max);
         (Rect::from_min_max(rect.min, Pos2::new(rect.right(), bar.top())), bar)
+    }
+
+    /// Where the middle of a key that shows stands, on `plot` inside `rect`: up to its hit area past the plot, or on the
+    /// plot's time alone where the rect leaves room beside it, so that room holds no more than the outer half of a key.
+    fn key_area(plot: Rect, rect: Rect, hit: f32) -> Rect {
+        plot.expand2(Vec2::new(if plot.x_range() == rect.x_range() { hit } else { EDGE_ROUNDING }, hit))
     }
 
     /// The bottom bar's buttons that fit in `bar`, each with its place in [`Button::ALL`] and its cell.
@@ -1096,7 +1104,7 @@ impl Component for GraphEditor<'_> {
     /// The plot, the keys and handles above it, and the bottom bar's buttons as one roving group.
     fn parts(&mut self, rect: Rect, cx: &mut PartsCx<'_, Self>) {
         let Some(axis) = time_axis(&cx.env) else { return };
-        let (plot, bar) = self.split(rect, cx.style);
+        let (plot, bar) = self.split(rect, cx.style, &cx.env);
         if self.live {
             // the parts lie where the held range has the curves
             self.frozen = cx.press_slot::<Hold>().and_then(|hold| hold.range());
@@ -1104,10 +1112,13 @@ impl Component for GraphEditor<'_> {
         let frame = Frame::new(plot, self.shown_range(cx.value()));
         let hit = cx.style.hit;
         let selection = self.selection;
-        cx.part(PLOT, plot).sense(Sense::DRAG | Sense::CLICK | Sense::TAKE_FOCUS).pointer_only("the keyframe lanes pick keys by keyboard");
+        let shown = Self::key_area(plot, rect, hit);
+        // the room beside an inline plot is empty plot too
+        let empty = if self.layout == GraphLayout::Inline { rect } else { plot };
+        cx.part(PLOT, empty).sense(Sense::DRAG | Sense::CLICK | Sense::TAKE_FOCUS).pointer_only("the keyframe lanes pick keys by keyboard");
         for (n, key) in self.keys_in_order() {
             let centre = Pos2::new(axis.x_of(key.time, plot.left()), frame.y_of(key.value));
-            if !plot.expand(hit).contains(centre) {
+            if !shown.contains(centre) {
                 continue;
             }
             cx.part(KEY.at(n as u64), Rect::from_center_size(centre, Vec2::splat(hit)))
@@ -1141,7 +1152,7 @@ impl Component for GraphEditor<'_> {
 
     fn update(&mut self, cx: &mut Cx<'_, Self>) {
         let Some(axis) = time_axis(&cx.env) else { return };
-        let (plot, _) = self.split(cx.rect, cx.style);
+        let (plot, _) = self.split(cx.rect, cx.style, &cx.env);
         let range_now = cx.value().copied().unwrap_or_default();
         let hold = cx.press_slot::<Hold>().clone().unwrap_or_default();
         self.frozen = hold.range();
@@ -1240,7 +1251,10 @@ impl Component for GraphEditor<'_> {
 
     fn paint(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {
         let style = cx.style;
-        let (plot, bar) = self.split(cx.rect, style);
+        let (plot, bar) = self.split(cx.rect, style, &cx.env);
+        let inline = self.layout == GraphLayout::Inline;
+        // the lines of an inline graph keep to its plot, also where there is room beside it
+        let lines = if inline { plot } else { cx.rect };
         let draw = ui.draw();
         draw.fill(&PaintShape::Rect(plot, CornerRadius::ZERO), style.well);
         let Some(axis) = time_axis(&cx.env) else { return };
@@ -1296,11 +1310,12 @@ impl Component for GraphEditor<'_> {
                     .iter()
                     .map(|&(time, value)| Pos2::new(x_of(time), plot.bottom() - ((value - low) / span) as f32 * (plot.height() - 2.0 * free) - free))
                     .collect();
-                painter.dashed(&points, Dashes::new(style.dash, style.dash_gap), StrokeWidth::Medium, ink);
+                painter.clipped(lines, |painter| painter.dashed(&points, Dashes::new(style.dash, style.dash_gap), StrokeWidth::Medium, ink));
             }
         }
 
         // The curves, keys and handles.
+        let shown = Self::key_area(plot, cx.rect, style.hit);
         let mut next_color = 0;
         let level = self.level(Some(&range));
         for curve in self.curves {
@@ -1309,7 +1324,7 @@ impl Component for GraphEditor<'_> {
                 if range.mode == GraphMode::Speed { style.speed.egui() } else { style.dimension(next_color - 1) }
             });
             let points: Vec<Pos2> = curve.samples.iter().map(|&(time, value)| Pos2::new(x_of(time), frame.y_of(value))).collect();
-            painter.outline_in(&[PaintShape::Path(points)], ink);
+            painter.clipped(lines, |painter| painter.outline_in(&[PaintShape::Path(points)], ink));
             for key in &curve.keys {
                 let on = self.shown.contains(&key.id);
                 // While a key drag runs, the selected keys of the dragged curve stand where the drag puts them (the
@@ -1325,7 +1340,7 @@ impl Component for GraphEditor<'_> {
                     _ => (Tick::ZERO, 0.0, false),
                 };
                 let centre = Pos2::new(x_of(key.time + shift_time), frame.y_of(key.value + shift_value));
-                if !plot.expand(style.hit).contains(centre) {
+                if !shown.contains(centre) {
                     continue;
                 }
                 if pressed {
@@ -1344,7 +1359,7 @@ impl Component for GraphEditor<'_> {
                     }
                 }
                 // An inline graph's keys are dots in the key ink; a full editor's are squares edged in the curve's.
-                let mark = if self.layout == GraphLayout::Inline {
+                let mark = if inline {
                     PaintShape::Circle(centre, style.key_side / 2.0)
                 } else {
                     PaintShape::Rect(Rect::from_center_size(centre, Vec2::splat(style.key_side)), CornerRadius::ZERO)
@@ -1356,12 +1371,14 @@ impl Component for GraphEditor<'_> {
             }
         }
         if let Some(sweep) = self.sweep {
-            let area = PaintShape::Rect(sweep.intersect(plot), CornerRadius::ZERO);
+            let area = PaintShape::Rect(sweep.intersect(if inline { cx.rect } else { plot }), CornerRadius::ZERO);
             draw.fill(&area, style.marquee_fill);
             draw.stroke(&area, StrokeWidth::Thin, style.marquee_edge);
         }
         let x = x_of(self.playhead);
-        draw.stroke(&PaintShape::Path(vec![Pos2::new(x, plot.top()), Pos2::new(x, plot.bottom())]), StrokeWidth::Thin, style.playhead);
+        if plot.x_range().expand(EDGE_ROUNDING).contains(x) {
+            draw.stroke(&PaintShape::Path(vec![Pos2::new(x, plot.top()), Pos2::new(x, plot.bottom())]), StrokeWidth::Thin, style.playhead);
+        }
 
         // The bottom bar, over whatever the curves drew past the plot.
         if self.layout == GraphLayout::Full {
@@ -1385,6 +1402,9 @@ impl Component for GraphEditor<'_> {
 
     fn access(&self, access: &mut Access, cx: &Cx<'_, Self>) {
         access.value(self.shown.items.len().to_string());
+        if self.layout == GraphLayout::Inline {
+            access.bounds(self.split(cx.rect, cx.style, &cx.env).0);
+        }
         let words = cx.words::<GraphEditorWords>();
         if self.layout == GraphLayout::Full {
             for (at, button) in Button::ALL.into_iter().enumerate() {
@@ -1414,8 +1434,12 @@ impl Component for GraphEditor<'_> {
 
     fn finish(self, mut cx: Cx<'_, Self>) -> GraphEditorOutput {
         let context_held = held_menu(&mut cx, self.context);
+        let mut range = cx.edit_response();
+        if self.layout == GraphLayout::Inline {
+            range.response.rect = self.split(cx.rect, cx.style, &cx.env).0;
+        }
         GraphEditorOutput {
-            range: cx.edit_response(),
+            range,
             selection: self.picked,
             keys_moved: self.keys,
             handle_moved: self.handle,
@@ -1506,7 +1530,7 @@ pub fn auto_range(curves: &[GraphCurve], mode: GraphMode) -> (f64, f64) {
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct GraphEditorOutput {
-    /// The value range: a wheel zoom's or a button's change.
+    /// The value range: a wheel zoom's or a button's change. The response's rect is an inline graph's plot.
     pub range: EditResponse<GraphRange>,
     /// The selection change a click or box selection made, for the app to apply to its selection.
     pub selection: Option<SelectionChange<KeyframeId>>,

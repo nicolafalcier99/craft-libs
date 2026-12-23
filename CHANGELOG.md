@@ -10,6 +10,9 @@ All crates share the workspace version. See [the versioning policy](docs/version
   whole and the rows' scroll bar can stand past the lanes. With margins a key shows only while its middle is on the lane, or
   up to half a key past its row's bounds while the view shows that bound, under the keys inside them. The margins take the
   empty lane's clicks and marquees, off the scroll bar.
+- With those margins the host's `Cell::DetailLane` runs on over them, off the scroll bar. An inline `GraphEditor` there keeps
+  its plot, its node and its response's rect to the lanes' time, draws the keys on the plot's ends whole, and takes the
+  clicks and boxes of its empty plot in the margins too.
 - `TimelineView::trailing_extent` leaves room at the time area's end edge: what counts as in view, the playhead's line and
   the edge scroll stop before it. A strip over rows with margins leaves the same.
 - Changed: `KeyGroup::limits` no longer pulls a key that is already outside its row's bounds into them: it stays, or moves

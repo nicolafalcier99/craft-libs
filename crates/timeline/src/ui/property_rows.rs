@@ -25,7 +25,7 @@ use egui::{CornerRadius, Rect, Response, Ui, Vec2, pos2, vec2};
 
 use super::keyframes::{KeyGroup, KeyframeId, KeyframeLane, KeyframeLaneOutput, KeyframeMark, KeyframeWords};
 use super::stack::set_event;
-use super::view::{EDGE_ROUNDING, Overlay, TimelineView};
+use super::view::{EDGE_ROUNDING, LaneSpan, Overlay, TimelineView};
 use crate::time::{FrameRate, Tick, TimeRange, TimeView};
 use crate::timecode::TimeFormat;
 
@@ -250,7 +250,8 @@ pub enum Cell {
     Content,
     /// The list of a detail row.
     DetailList,
-    /// The lane of a detail row.
+    /// The lane of a detail row. With [`PropertyRows::lane_margins`] the cell runs on over them, off the scroll bar; an
+    /// inline graph in it keeps its plot, and its response's rect, to the lanes' time.
     DetailLane,
 }
 
@@ -315,7 +316,8 @@ impl<'a> PropertyRows<'a> {
     /// lane, so the room holds no more than the outer half of one at an edge. The exception is a key outside its row's
     /// [`bounds`](PropertyRowInfo::bounds), by up to half its size, while the view shows the bound it lies past: it shows
     /// in the room and can be dragged in. The room is still the lanes': a click there, off the scroll bar, clears the
-    /// selection of keys and a drag sweeps a marquee. The host's view spans the lane column
+    /// selection of keys and a drag sweeps a marquee; beside an inline graph in a detail row it is the graph's empty plot,
+    /// which does the same with the graph's keys. The host's view spans the lane column
     /// less both, and whatever it lines up over the lanes (a ruler, a zoom bar) leaves the same: a
     /// [`TimelineView`] over them does with [`header_extent`](TimelineView::header_extent) and
     /// [`trailing_extent`](TimelineView::trailing_extent). None by default.
@@ -440,13 +442,25 @@ impl<'a> PropertyRows<'a> {
                     let start = cell.left() + left;
                     Rect::from_min_max(pos2(start, cell.top()), pos2((cell.right() - right).max(start), cell.bottom()))
                 });
+                // With margins the lanes and the host's lane cells fill their cell and show their time between them; the
+                // scroll bar keeps its place in the margin, off the lanes.
+                let span = lane.filter(|_| (left, right) != (0.0, 0.0)).map(|lane| lane.x_range());
+                let clear = whole.map(|cell| match span {
+                    None => cell,
+                    Some(span) if rtl => cell.with_min_x((cell.left() + bar).min(span.min)),
+                    Some(span) => cell.with_max_x((cell.right() - bar).max(span.max)),
+                });
                 lane_left = lane_left.or(lane.map(|lane| lane.left()));
                 let places = Places::of(list, row, &sizes, needs[index], Env::of(ui).view().direction().is_rtl());
                 show_controls(ui, row, &places, &words, &key_words, &mut |event| added.push((row.key, event)));
-                for (part, rect) in places.host_cells(row, list, lane) {
-                    Stack::new().enabled(row.enabled).show_at(ui, rect, |ui, _| cell(ui, row.key, part));
+                for (part, rect) in places.host_cells(row, list, clear) {
+                    let mut show = |ui: &mut Ui| _ = Stack::new().enabled(row.enabled).show_at(ui, rect, |ui, _| cell(ui, row.key, part));
+                    match span {
+                        Some(span) if part == Cell::DetailLane => with_env(ui, |overrides| _ = overrides.values.set(LaneSpan(Some(span))), show),
+                        _ => show(ui),
+                    }
                 }
-                if let (RowKind::Property { .. }, Some(cell), Some(lane)) = (&row.kind, whole, lane) {
+                if let (RowKind::Property { .. }, Some(clear)) = (&row.kind, clear) {
                     // The lane is `<row key>.lane`; its keys sit under the row, `<row key>.keyframe.<tail>`.
                     let lane_view = KeyframeLane::new(row.label.clone(), row.keys, selection).group(&group).enabled(row.enabled);
                     let lane_view = match row.bounds {
@@ -457,19 +471,8 @@ impl<'a> PropertyRows<'a> {
                         Some(key) => lane_view.automation_key(format!("{key}.lane")).parts_key(Arc::clone(key)),
                         None => lane_view,
                     };
-                    // With margins the lane fills its cell and shows its time between them; the scroll bar keeps its
-                    // place in the margin, off the lane.
-                    let mut out = if (left, right) == (0.0, 0.0) {
-                        lane_view.show_at(ui, lane)
-                    } else {
-                        let clear = if rtl {
-                            cell.with_min_x((cell.left() + bar).min(lane.left()))
-                        } else {
-                            cell.with_max_x((cell.right() - bar).max(lane.right()))
-                        };
-                        lane_view.time_span = Some(lane.x_range());
-                        lane_view.show_at(ui, clear)
-                    };
+                    lane_view.time_span = span;
+                    let mut out = lane_view.show_at(ui, clear);
                     if row.enabled {
                         if let Some(event) = &out.delta {
                             write_drag(&mut key_drag, event, row.label.as_str());

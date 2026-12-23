@@ -22,7 +22,7 @@ use craft_ui::runtime::env::{AppValues, EnvValue, EnvView, Label};
 use craft_ui::runtime::focus::KeyUse;
 use craft_ui::runtime::motion::{Animate as _, spec};
 use craft_ui::style::{ComponentStyle, ScrollBarKind, ScrollBarLook, StyleColor, StyleCx, UiTokens};
-use egui::{CornerRadius, Pos2, Rect, Response, Vec2};
+use egui::{CornerRadius, Pos2, Rangef, Rect, Response, Vec2};
 use std::cell::{Cell, RefCell};
 use std::ops::Deref;
 use std::sync::Arc;
@@ -169,6 +169,18 @@ impl EnvValue for InTimeline {
 /// The axis of the `TimelineView` around the component, or `None` outside one.
 pub fn time_axis(env: &EnvView<'_>) -> Option<TimeAxis> {
     env.get::<InTimeline>().0
+}
+
+/// The env value that carries where the lanes beside a host's lane cell show their time, screen x, when the cell runs on
+/// past it over the lanes' margins; `None` elsewhere.
+#[derive(Clone, Copy, Debug, PartialEq, craft_ui::contract::MemoProps)]
+#[memo_props(every_pass = "the span the rows lay out each pass")]
+pub(super) struct LaneSpan(pub(super) Option<Rangef>);
+
+impl EnvValue for LaneSpan {
+    fn root() -> Self {
+        LaneSpan(None)
+    }
 }
 
 /// The factor one wheel reading zooms by in Alt+wheel (FilmCraft `interact.rs`, Premiere): `1 + dy * 0.01` within half

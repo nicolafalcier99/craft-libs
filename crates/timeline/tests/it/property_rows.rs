@@ -5,9 +5,13 @@ use std::rc::Rc;
 
 use craft_behavior::{ColumnKey, EditEvent, Selection, SelectionModel};
 use craft_timeline::ui::property_rows::{LANE, LIST};
-use craft_timeline::ui::{Cell, KeyframeId, KeyframeInterpolation, KeyframeMark, PropertyRowInfo, PropertyRows, RowEvent, RowKey, RowKind};
-use craft_timeline::{FrameRate, Tick, TimeFormat, TimeRange, TimeView};
-use craft_ui::contract::{Bind, CollectionEvent, Props as _, Role, Show as _, ShowContainer as _};
+use craft_timeline::ui::{
+    Cell, GraphCurve, GraphEditor, GraphKey, GraphLayout, GraphRange, KeyframeId, KeyframeInterpolation, KeyframeMark, PropertyRowInfo, PropertyRows,
+    RowEvent, RowKey, RowKind,
+};
+use craft_timeline::{FrameRate, Tick, TimeFormat, TimeRange, TimeView, format_time};
+use craft_ui::contract::{Bind, CollectionEvent, Outcome as _, Props as _, Role, Show as _, ShowContainer as _};
+use craft_ui::layout_components::Stack;
 use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::runtime::env::Direction;
 use craft_ui::testing::{Fixture, Target, pointer, trial};
@@ -26,7 +30,8 @@ fn format() -> TimeFormat {
     TimeFormat::timecode(FrameRate::FPS_24)
 }
 
-/// One row of a fixture: its key, name, keys as (id, seconds), the range its keys may move in and whether it is on.
+/// One row of a fixture: its key, name, keys as (id, seconds), the range its keys may move in and whether it is on. A
+/// detail row with keys shows them on an inline graph, each with handles [`LIMB`] seconds long.
 struct Spec {
     key: u64,
     label: &'static str,
@@ -39,6 +44,9 @@ struct Spec {
 fn spec(key: u64, label: &'static str, keys: &[(u64, f64)]) -> Spec {
     Spec { key, label, keys: keys.to_vec(), bounds: None, enabled: true, detail: false }
 }
+
+/// How long the handles of a graph's keys are, in seconds.
+const LIMB: f64 = 0.5;
 
 /// What a fixture's rows reported.
 type SeenRow = (RowKey, Rect, Vec<(ColumnKey, Rect)>);
@@ -61,6 +69,10 @@ struct Seen {
     playhead: Tick,
     /// The view the next pass starts from, in place of the one the rows left.
     jump: Option<TimeView>,
+    /// The rect of the last inline graph's response.
+    graph: Rect,
+    /// Whether a handle of a graph was dragged.
+    limb_moved: bool,
 }
 
 impl Seen {
@@ -79,6 +91,8 @@ impl Seen {
             margins: (0.0, 0.0),
             playhead: Tick::ZERO,
             jump: None,
+            graph: Rect::NOTHING,
+            limb_moved: false,
         }
     }
 
@@ -108,6 +122,18 @@ impl Seen {
         ids.sort_unstable();
         ids
     }
+}
+
+/// The curve of a detail row's graph: through its keys, from 0 at the first to 100 at the last.
+fn curve(spec: &Spec) -> GraphCurve {
+    let last = spec.keys.len().saturating_sub(1).max(1) as f64;
+    let points: Vec<(Tick, f64)> = spec.keys.iter().enumerate().map(|(n, (_, at))| (seconds(*at), 100.0 * n as f64 / last)).collect();
+    let key = |((id, at), (time, value)): (&(u64, f64), &(Tick, f64))| {
+        GraphKey::new(KeyframeId::new(*id), *time, *value, KeyframeInterpolation::Bezier)
+            .handles((seconds(at - LIMB), *value), (seconds(at + LIMB), *value))
+    };
+    let keys = spec.keys.iter().zip(&points).map(key).collect();
+    GraphCurve::new(1, spec.label, points, keys)
 }
 
 /// Property rows (or a detail row) over `specs`, with `selected` keys selected; a detail row's list cell is
@@ -144,6 +170,8 @@ fn rows_with(specs: Vec<Spec>, selected: &[u64], detail_height: f32, off: Rc<std
                 }
             })
             .collect();
+        let curves: Vec<Option<[GraphCurve; 1]>> = specs.iter().map(|spec| (spec.detail && !spec.keys.is_empty()).then(|| [curve(spec)])).collect();
+        let mut graphed = None;
         let selection = seen.selection.clone();
         let (grid, (left, right), playhead) = (seen.grid, seen.margins, seen.playhead);
         let out = PropertyRows::new("Rows", &rows, &selection, Bind::bound(&mut seen.key_drag), Bind::bound(&mut *view), format(), seconds(10.0))
@@ -151,13 +179,25 @@ fn rows_with(specs: Vec<Spec>, selected: &[u64], detail_height: f32, off: Rc<std
             .grid(grid)
             .lane_margins(left, right)
             .playhead(playhead)
-            .show(ui, |ui, _, cell| {
+            .show(ui, |ui, key, cell| {
                 if matches!(cell, Cell::DetailList) {
                     ui.allocate_space(vec2(10.0, detail_height));
                 }
+                let row = specs.iter().position(|spec| RowKey::new(spec.key) == key);
+                if let (Cell::DetailLane, Some(curves)) = (cell, row.and_then(|row| curves[row].as_ref())) {
+                    // in a body of its own, as a host stacks the graph over its grip
+                    Stack::new().fill_width().show(ui, |ui, _| {
+                        let graph = GraphEditor::new("Graph", Bind::given(GraphRange::default()), curves, &selection);
+                        graphed = Some(graph.layout(GraphLayout::Inline).show(ui));
+                    });
+                }
             });
-        if let Some(change) = out.keys.select.clone() {
+        if let Some(change) = out.keys.select.clone().or(graphed.as_ref().and_then(|graph| graph.selection.clone())) {
             seen.selection.apply(change);
+        }
+        if let Some(graph) = &graphed {
+            seen.graph = graph.response().rect;
+            seen.limb_moved |= graph.handle_moved.is_some();
         }
         seen.gesture.extend(out.keys.delta.clone());
         if let Some(&delta) = out.keys.delta.as_ref().and_then(EditEvent::value) {
@@ -487,6 +527,91 @@ fn the_lanes_margins_take_the_clicks_and_marquees_of_the_empty_lane() {
 
     fixture.drag_at(cell.left_top() + vec2(2.0, 2.0), vec2(20.0, cell.height() - 4.0));
     assert_eq!(seen.borrow().selected(), vec![11], "a marquee from the outer side of the first key takes it");
+}
+
+/// Beside an open graph the margins are the graph's empty plot: a click there lets go of the selected keys and presses
+/// no row, and a box begun there takes the key at the edge.
+#[trial]
+fn the_margins_beside_a_graph_take_the_clicks_and_boxes_of_its_empty_plot() {
+    let mut graph = spec(1, "Scale", &[(11, 0.0), (12, 4.0)]);
+    graph.detail = true;
+    let (mut fixture, seen) = rows_beside_margins(vec![graph], &[12], Tick::ZERO, POINTS_PER_SECOND);
+    let cell = seen.borrow().cell(1, &LANE);
+    for x in [cell.left() + 2.0, cell.right() - 2.0] {
+        seen.borrow_mut().selection = Selection::new(vec![KeyframeId::new(12)], None, None);
+        fixture.click_at(pos2(x, cell.center().y));
+        assert!(seen.borrow().selected().is_empty(), "a click at {x} in {cell:?} lets go of the keys");
+    }
+    assert!(!seen.borrow().pressed_a_row(), "and presses no row: {:?}", seen.borrow().events);
+
+    fixture.drag_at(cell.left_top() + vec2(2.0, 2.0), vec2(20.0, cell.height() - 4.0));
+    assert_eq!(seen.borrow().selected(), vec![11], "a box from the outer side of the first key takes it");
+}
+
+/// The keys of an inline graph on the first and last time of the view are drawn whole and take a press on both halves,
+/// while the graph's plot, its response and its node keep to the lanes' time.
+#[trial]
+fn a_graphs_keys_on_the_lanes_edges_are_whole() {
+    let mut graph = spec(1, "Scale", &[(11, 0.0), (12, 10.0)]);
+    graph.detail = true;
+    let (mut fixture, seen) = rows_beside_margins(vec![graph], &[], Tick::ZERO, POINTS_PER_SECOND);
+    let lane = seen.borrow().lane(1);
+    show_from(&mut fixture, &seen, Tick::ZERO, f64::from(lane.width()) / 10.0);
+    let plot = seen.borrow().graph;
+    assert!((plot.left() - lane.left()).abs() < 0.5 && (plot.right() - lane.right()).abs() < 0.5, "the plot is the lane: {plot:?} in {lane:?}");
+    let node = fixture.by_label("Graph").expect("the graph").rect;
+    assert!((node.left() - lane.left()).abs() < 0.5 && (node.right() - lane.right()).abs() < 0.5, "and so is its node: {node:?} in {lane:?}");
+
+    for (id, at, edge) in [(11, 0.0, lane.left()), (12, 10.0, lane.right())] {
+        let key = fixture.by_label(&format!("Scale {}", format_time(seconds(at), &format()))).expect("the key").center();
+        assert!((key.x - edge).abs() < 0.5, "premise: the key stands on the edge");
+        fixture.frame(vec![pointer::moved(lane.center())]);
+        let dot = |shape: &&Rect| (shape.center() - key).length() < 0.5 && shape.width() > 3.0 && shape.width() < 12.0;
+        let drawn = fixture.shape_bounds().iter().find(dot).copied();
+        assert!(drawn.is_some_and(|dot| (dot.width() - dot.height()).abs() < 0.5), "the dot at {key:?} is drawn whole: {drawn:?}");
+        for side in [-2.5, 2.5] {
+            seen.borrow_mut().selection = Selection::default();
+            fixture.click_at(key + vec2(side, 0.0));
+            assert_eq!(seen.borrow().selected(), vec![id], "the key at {at} s takes a press {side} points from its middle");
+        }
+    }
+}
+
+/// A zoomed graph draws its curve on the lanes' time alone, and a key past their edge does not show in the margin. The
+/// limb of a key in view may run into it, but never takes a press on the scroll bar.
+#[trial]
+fn a_zoomed_graph_stays_off_the_margin_and_the_scroll_bar() {
+    let mut specs: Vec<Spec> = (1..=40).map(|row| spec(row, "Opacity", &[])).collect();
+    specs[0] = spec(1, "Scale", &[(11, 1.0), (12, 3.0), (13, 5.0)]);
+    specs[0].detail = true;
+    let (mut fixture, seen) = rows_beside_margins(specs, &[], Tick::ZERO, CLOSE);
+    let (cell, lane) = (seen.borrow().cell(1, &LANE), seen.borrow().lane(1));
+    let start_for = |at: f64, points: f32| seconds(at) - Tick::from_seconds_f64(f64::from(lane.width() + points) / CLOSE);
+
+    show_from(&mut fixture, &seen, start_for(3.0, 3.0), CLOSE);
+    // Its keys lie past both ends of the view, so the curve runs across it on a slope.
+    let sloped = |shape: &&Rect| {
+        let within = shape.top() > lane.top() + 1.0 && shape.bottom() < lane.bottom() - 1.0;
+        within && shape.width() > lane.width() / 2.0 && shape.height() > 3.0
+    };
+    let curve: Vec<Rect> = fixture.shape_bounds().iter().filter(sloped).copied().collect();
+    assert!(!curve.is_empty(), "premise: the curve shows");
+    let inside = |shape: &Rect| shape.left() > lane.left() - 1.0 && shape.right() < lane.right() + 1.0;
+    assert!(curve.iter().all(inside), "the curve stays on the lane's time: {curve:?} {lane:?}");
+    let past = lane.right() + 3.0;
+    let marks = fixture.shape_bounds().iter().filter(|shape| lane.y_range().contains(shape.center().y) && shape.width() < 12.0);
+    let marks: Vec<Rect> = marks.filter(|shape| shape.right() > lane.right() + 1.0 && shape.left() < past + 4.0).copied().collect();
+    assert!(marks.is_empty(), "no part of the key past the edge shows: {marks:?}");
+
+    // The end of the first key's limb lies under the scroll bar.
+    let bar = cell.right() - 3.0;
+    show_from(&mut fixture, &seen, start_for(1.0 + LIMB, bar - lane.right()), CLOSE);
+    seen.borrow_mut().selection = Selection::new(vec![KeyframeId::new(11)], None, None);
+    fixture.settle();
+    let limb = fixture.by_label(&format!("Scale {} outgoing handle", format_time(seconds(1.0), &format()))).expect("the limb").center();
+    assert!((limb.x - bar).abs() < 1.0, "premise: the limb ends under the bar: {limb:?}");
+    fixture.drag_at(limb, vec2(0.0, 40.0));
+    assert!(!seen.borrow().limb_moved, "the bar takes the press");
 }
 
 /// A key that a trim left just past the end of its row's range shows in the margin once the view reaches that end, so it
