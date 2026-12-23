@@ -361,6 +361,24 @@ fn a_toggle_cell_of_a_row_is_explained_by_its_own_key() {
     assert!(shown(&fixture, OFF).is_some(), "a locked cell says what it needs");
 }
 
+/// A press in a greyed-out list does nothing; its switches say what they need all the same.
+#[trial]
+fn a_toggle_cell_of_a_greyed_out_list_is_explained() {
+    let mut fixture = Fixture::new(|ui| {
+        let columns = vec![ColumnSpec::toggle(LOCK, "", ToggleColumn::default()), ColumnSpec::new(NAME, "", ColumnWidth::fill(1.0))];
+        let _ = List::new("Tracks").columns(columns).enabled(false).show_items(ui, &Rows, &mut |at, icx| {
+            let lock = ToggleCell::check(LOCK, ToggleState::Off, "Lock {row}");
+            ListRow::new(format!("Track {at}")).cells(icx.cells()).toggle(lock).automation_key(format!("row.{at}"))
+        });
+    });
+    set_explainer(fixture.ctx(), Some(Explainer::new(5.0, by_state)));
+    fixture.settle();
+    let at = fixture.by_label("Lock Track 0").expect("the lock cell").center();
+    hover(&mut fixture, at);
+    wait(&mut fixture, 5.5);
+    assert!(shown(&fixture, "row.0.lock needs a clip").is_some());
+}
+
 #[trial]
 fn a_press_on_a_toggle_cell_hides_its_explanation_until_the_pointer_leaves() {
     for rest in [6.0, 1.0] {
