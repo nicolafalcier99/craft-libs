@@ -139,7 +139,7 @@ pub struct ThumbnailSlider<'a> {
     ends: Ends,
     placed: Option<Placed>,
     /// Names the track for automation and explanations: the track, which the pointer rests on, is a control of its
-    /// own inside the group that [`Props::automation_key`] names.
+    /// own inside the group that `automation_key` names.
     #[prop(into)]
     track_key: Option<std::sync::Arc<str>>,
 }

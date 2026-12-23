@@ -18,7 +18,8 @@ All crates share the workspace version. See [the versioning policy](docs/version
   - craft-browse: `<bin key>.iconSize.track` for the track of a bin's size slider, `<bin key>.searchAction.<command id>`
     for the buttons beside its search field.
   - craft-timeline: `<track key>.name` for a track's name in its header.
-  - craft-ui-panels: `<tab key>.strip` for the strip of a docked group, its overflow button `<tab key>.strip.more`.
+  - craft-ui-panels: `<tab key>.strip` for the strip of a docked group, its overflow button `<tab key>.strip.more`; the
+    answers of `RecoveryDialog`, `recovery.discard`, `recovery.later` and `recovery.recover`.
   - craft-ui-patterns: the preset row of a form dialog, `<dialog key>.preset` and `<dialog key>.presets.<button>`.
   - craft-ui-widgets: `<slider key>.smaller` and `<slider key>.larger` for the step buttons of a `ThumbnailSlider`, and
     `<strip key>.more` for the More button of `BarItems`.
