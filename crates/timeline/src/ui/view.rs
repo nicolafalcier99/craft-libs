@@ -424,7 +424,7 @@ pub struct TimelineView<'a> {
     #[prop(quantity = "points")]
     trailing_extent: f32,
     /// The part of `header_extent` next to the time area that is the lanes' own surface, not the headers'.
-    leading_room: f32,
+    pub(super) leading_room: f32,
     follow: FollowMode,
     playing: bool,
     playhead: Tick,
@@ -565,12 +565,6 @@ impl<'a> TimelineView<'a> {
     #[must_use]
     pub fn bar_keys(mut self, thumb: impl Into<Arc<str>>, track: impl Into<Arc<str>>) -> Self {
         self.bar_keys = Some((thumb.into(), track.into()));
-        self
-    }
-
-    /// The last `room` points of the headers are the lanes' own surface: the time starts after them.
-    pub(super) fn leading_room(mut self, room: f32) -> Self {
-        self.leading_room = room;
         self
     }
 

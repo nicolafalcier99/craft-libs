@@ -408,13 +408,13 @@ impl<'a> PropertyRows<'a> {
         let overlay = Overlay::keyed(None);
         // The lanes stand on the view's lane surface down to the foot and show the host's view of the clip: no zoom
         // bar. The playhead's line runs down the lanes; the host's view stays where it is.
-        let area = TimelineView::new(label.clone(), view, format, end)
+        let mut area = TimelineView::new(label.clone(), view, format, end)
             .lanes()
             .follow(crate::clock::FollowMode::None, false, playhead)
             .header_extent(list_width + leading)
-            .leading_room(leading)
             .trailing_extent(trailing)
             .overlay(&overlay);
+        area.leading_room = leading;
         type Shown = (CollectionResponse<RowKey, RowEvent>, KeyEvents, Option<(KeyframeId, Response)>, Option<EditEvent<f32>>);
         let mut shown: Option<Shown> = None;
         let body = |ui: &mut Ui, _: &mut BodyCx<'_>| {
@@ -447,7 +447,7 @@ impl<'a> PropertyRows<'a> {
                 if let (RowKind::Property { .. }, Some(cell), Some(lane)) = (&row.kind, whole, lane) {
                     // The lane is `<row key>.lane`; its keys sit under the row, `<row key>.keyframe.<tail>`.
                     let lane_view = KeyframeLane::new(row.label.clone(), row.keys, selection).group(&group).enabled(row.enabled);
-                    let lane_view = match &row.automation_key {
+                    let mut lane_view = match &row.automation_key {
                         Some(key) => lane_view.automation_key(format!("{key}.lane")).parts_key(Arc::clone(key)),
                         None => lane_view,
                     };
@@ -461,7 +461,8 @@ impl<'a> PropertyRows<'a> {
                         } else {
                             cell.with_max_x((cell.right() - bar).max(lane.right()))
                         };
-                        lane_view.time_span(lane.x_range()).show_at(ui, clear)
+                        lane_view.time_span = Some(lane.x_range());
+                        lane_view.show_at(ui, clear)
                     };
                     if row.enabled {
                         if let Some(event) = &out.delta {

@@ -240,8 +240,10 @@ pub struct KeyframeLane<'a> {
     /// `<row key>.keyframe.<tail>` beside the lane's `<row key>.lane`.
     #[prop(into)]
     parts_key: Option<Arc<str>>,
-    /// Where the lane shows its time, when that is less than its rect ([`time_span`](Self::time_span)).
-    time_span: Option<Rangef>,
+    /// Where the lane shows its time, screen x inside its rect, when that is less than the rect. The rest is room beside
+    /// the time: it takes the empty lane's presses, and a key shows only while its middle stands in the span, so none
+    /// lies in the room but the outer half of one at the span's edge. The lane's access node covers the span.
+    pub(super) time_span: Option<Rangef>,
     report: Report,
 }
 
@@ -280,14 +282,6 @@ impl<'a> KeyframeLane<'a> {
         }
         .label(label)
         .ltr_axis()
-    }
-
-    /// Shows the time over `span` alone, screen x inside the lane's rect, and leaves the rest of the rect as room beside
-    /// it: the room takes the empty lane's presses, and a key shows only while its middle stands in the span, so none
-    /// lies in the room but the outer half of one at the span's edge. The lane's access node covers the span.
-    pub(super) fn time_span(mut self, span: Rangef) -> Self {
-        self.time_span = Some(span);
-        self
     }
 
     /// Where a lane in `rect` shows its time.
