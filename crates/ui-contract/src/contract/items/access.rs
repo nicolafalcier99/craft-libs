@@ -85,8 +85,8 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
             .toggle_columns()
             .filter_map(|(column, toggle)| {
                 let (_, rect) = cells.iter().find(|(held, _)| *held == column)?;
-                let whole = self.header.toggle_cell(ctx, item, &column, env).and_then(|cell| cell.key);
-                let name = whole.or_else(|| Some(access::part_key(row_key?, toggle.automation_part.unwrap_or(&column.part()))))?;
+                let cell = self.header.toggle_cell(ctx, item, &column, env)?;
+                let name = cell.key.or_else(|| Some(access::part_key(row_key?, toggle.automation_part.unwrap_or(&column.part()))))?;
                 let part = TOGGLE_CELL.at(key_hash(&(super::members::item_hash(ctx, id, key), &column)));
                 let enabled = enabled && self.source.enabled(at) && self.toggle_open(at, &column);
                 Some(CellKey { part, rect: *rect, key: name, node: access::sub_node_id(id, part), enabled })

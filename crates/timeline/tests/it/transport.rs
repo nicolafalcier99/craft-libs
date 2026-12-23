@@ -7,10 +7,11 @@ use std::rc::Rc;
 use craft_behavior::{IconId, Mixed};
 use craft_timeline::ui::{TransportBar, TransportBarSettings, TransportButton, TransportLook};
 use craft_ui::buttons::Button;
+use craft_ui::contract::explain::{Explainer, set_explainer};
 use craft_ui::contract::{Bind, Role, Show as _};
 use craft_ui::runtime::env::Direction;
-use craft_ui::testing::{Fixture, trial};
-use egui::vec2;
+use craft_ui::testing::{Fixture, pointer, trial};
+use egui::{Key, Modifiers, vec2};
 
 #[derive(Default)]
 struct Seen {
@@ -88,6 +89,39 @@ fn a_narrow_media_transport_moves_its_last_buttons_into_more_and_a_more_row_pres
     let reset = fixture.by_label("Reset").expect("reset");
     fixture.click(&reset).settle();
     assert_eq!(saved.borrow().hidden, vec![TransportButton::MarkIn], "reset uses the supplied settings");
+}
+
+/// The keyboard on the first button, the pointer on More, which has no name box: the explanation of More shows alone, not
+/// under the first button's name. A More the app has no text for leaves the name of the keyboard's button up.
+#[trial]
+fn the_explanation_of_more_does_not_join_the_name_of_the_button_the_keyboard_is_on() {
+    const TEXT: &str = "Shows the buttons that do not fit.";
+    for explained in [true, false] {
+        let mut fixture = Fixture::new(|ui| {
+            let buttons = [TransportButton::MarkIn, TransportButton::PlayStop, TransportButton::StepForward, TransportButton::Loop];
+            let _ = TransportBar::new("Transport", &buttons).editable(false).automation_key("transport").show(ui);
+        });
+        let explainer = Explainer::new(5.0, move |control| control.key.filter(|key| explained && key.ends_with(".more")).map(|_| TEXT.to_owned()));
+        set_explainer(fixture.ctx(), Some(explainer));
+        fixture.root_value(TransportLook::Media);
+        fixture.room(vec2(100.0, 100.0)).settle();
+        let shown =
+            |fixture: &Fixture, needle: &str| fixture.texts().iter().find(|run| run.text.contains(needle)).map(|run| (run.text.clone(), run.rect));
+        let more = fixture.by_label("More").expect("the premise: some buttons moved into More").rect;
+        fixture.key(Key::Tab, Modifiers::NONE).idle(2);
+        fixture.advance(1.0).idle(3);
+        assert!(shown(&fixture, "Mark In").is_some(), "the premise: the keyboard's button shows its name");
+        fixture.frame(vec![pointer::moved(more.center())]).idle(1);
+        fixture.advance(5.5).idle(3);
+        if explained {
+            let (text, at) = shown(&fixture, TEXT).expect("the button under the pointer is explained");
+            assert_eq!(text, TEXT, "alone");
+            assert!(at.min.x < more.max.x && at.max.x > more.min.x, "at its own button: {at:?} for {more:?}");
+            assert!(shown(&fixture, "Mark In").is_none(), "one box");
+        } else {
+            assert!(shown(&fixture, "Mark In").is_some(), "nothing to explain: the name stays as it was");
+        }
+    }
 }
 
 /// In the standard look a narrow transport keeps every button in the row and offers no More menu: the bar scrolls, as

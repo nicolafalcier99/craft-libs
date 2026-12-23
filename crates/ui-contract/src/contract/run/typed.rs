@@ -1134,7 +1134,8 @@ fn member_target(
     if let Some((cell, pressed)) = cell_under(ctx, id, core.response.layer_id) {
         return Some(cell.target(pressed));
     }
-    let pressed = core.press.phase.is_press();
+    // (a press on one of its parts, a tab's close button, is a press on the member)
+    let pressed = core.press.phase.is_press() || core.results.values().any(|result| result.press.phase.is_press());
     let elsewhere = pointer::press_captured(ctx) && !pressed;
     if over
         && !elsewhere

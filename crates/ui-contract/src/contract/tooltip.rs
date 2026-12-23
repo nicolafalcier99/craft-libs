@@ -22,8 +22,10 @@
 //! place the grown card fits in from the start, so it does not jump as it grows. The app is asked for the text once for
 //! each part the pointer comes to, not in every pass, and not while a press or a drag keeps the box hidden.
 //!
-//! What is explained is the toggle cell, the member or the part under the pointer, by its own key and its own enabled
-//! state. One the app has no text for is explained as the component it belongs to, unless it is a control of its own.
+//! What is explained is the toggle cell, the member or the part under the pointer, else the one the keyboard is on, by
+//! its own key and its own enabled state. One the app has no text for is explained as the component it belongs to, unless
+//! it is a control of its own. While the pointer is on a part the app has a text for, the name of another part, shown
+//! only because the keyboard is on it, makes way.
 //!
 //! A box that fades out stays what and where it was: the pointer has left what it would be built from.
 
@@ -117,7 +119,11 @@ impl Rest {
             Some(rest) if rest.target == explain.target && rest.explainer.same(&explain.explainer) => (rest, None),
             before => {
                 let (target, explainer) = (explain.target.clone(), explain.explainer.clone());
-                (Rest { target, explainer, found: None, since: now, dismissed: false }, before)
+                // A press stays with its control when the click greys it out: the pointer has not left. The old answer
+                // never shows then; it only tells what the press was on.
+                let pressed = before.as_ref().filter(|rest| rest.dismissed && rest.target.part == target.part && rest.target.key == target.key);
+                let (found, dismissed) = (pressed.and_then(|rest| rest.found.clone()), pressed.is_some());
+                (Rest { target, explainer, found, since: now, dismissed }, before)
             }
         };
         // (a pressed target needs no text: it shows none until the pointer has left it)
@@ -134,6 +140,11 @@ impl Rest {
         }
         rest.dismissed |= explain.pressed;
         rest
+    }
+
+    /// Whether the app has a text for the target.
+    fn has_text(&self) -> bool {
+        matches!(self.found, Some(Some(_)))
     }
 
     /// The explanation the box shows or will show, with the moment it is due.
@@ -161,6 +172,9 @@ struct Explain<'a> {
     whole: Spot,
     /// A press on the target or the component runs.
     pressed: bool,
+    /// The box's name is of the part the keyboard is on, and the pointer is on another: a text of the pointer's part does
+    /// not join that name.
+    apart: bool,
     /// Asks the app. It may build the component's access data.
     look: &'a dyn Fn(&Explainer) -> Option<Found>,
 }
@@ -490,6 +504,12 @@ pub(crate) fn run(core: &super::CxCore<'_>, input: TipIn<'_>) {
     let plain = part.is_some() || input.rich.is_none();
     let explainer = if hovered && input.env.tooltips && plain { explain::explainer(&core.ctx) } else { None };
     let explained = explainer.map(|explainer| (explainer, target_of(core, cell, input.parts, keyboard)));
+    // The part a name is of only because the keyboard is on it.
+    let keyboards = match (&part, &cut) {
+        (Some(tip), _) if !tip.hovered => Some(tip.part),
+        (None, Some(cut)) if !cut.hovered => Some(cut.part),
+        _ => None,
+    };
     let look = |explainer: &Explainer| {
         let (_, pointed) = explained.as_ref()?;
         look_up(core, explainer, pointed, input.parts, input.part_facts)
@@ -500,6 +520,7 @@ pub(crate) fn run(core: &super::CxCore<'_>, input: TipIn<'_>) {
         spot: pointed.spot,
         whole: Spot { part: None, rect: core.rect, node: core.id },
         pressed: pointed.pressed || core.press.phase.is_press() || core.results.values().any(|result| result.press.phase.is_press()),
+        apart: pointed.under_pointer && keyboards.is_some_and(|named| pointed.target.part != Some(named)),
         look: &look,
     });
     let call = TipCall {
@@ -525,17 +546,8 @@ pub(crate) fn run(core: &super::CxCore<'_>, input: TipIn<'_>) {
     show_tip(call);
 }
 
-/// The part under the pointer, else the keyboard's active one. A disabled part reports no hover, so a part whose rect
+/// The part under the pointer of the component or the member `id`. A disabled part reports no hover, so a part whose rect
 /// holds the pointer counts while the component is hovered.
-fn pointed_part<'a>(core: &'a super::CxCore<'_>, parts: &Decls, keyboard: bool) -> Option<(PartRef, &'a PartResult)> {
-    if let Some(found) = part_under(core, parts.parts(), core.id) {
-        return Some(found);
-    }
-    let active = core.active.filter(|_| keyboard)?;
-    core.results.get(&(active.key, active.index)).map(|result| (active, result))
-}
-
-/// The part under the pointer of the component or the member `id`, a disabled one too.
 pub(crate) fn part_under<'a>(core: &'a super::CxCore<'_>, parts: &[PartDecl], id: egui::Id) -> Option<(PartRef, &'a PartResult)> {
     let at = |decl: &PartDecl| {
         let part = PartRef { key: decl.key, index: decl.index };
@@ -557,6 +569,8 @@ struct Pointed {
     target: Target,
     spot: Spot,
     pressed: bool,
+    /// The pointer is on a member, a toggle cell or a part, not only the keyboard.
+    under_pointer: bool,
     from: From,
 }
 
@@ -572,27 +586,34 @@ enum From {
     Component,
 }
 
-/// The member, the toggle cell or the part under the pointer or the keyboard, else the component.
+/// The member, the toggle cell or the part under the pointer, else the part or the member the keyboard is on, else the
+/// component.
 fn target_of(core: &super::CxCore<'_>, cell: Option<(CellKey, bool)>, parts: &Decls, keyboard: bool) -> Pointed {
-    let member = core.member_tip.as_ref().and_then(|member| member.explained.clone());
-    let cell = cell.map(|(cell, pressed)| cell.target(pressed));
-    if let Some(member) = member.or(cell) {
+    let member = |hovered: bool| core.member_tip.as_ref().filter(|member| member.hovered == hovered).and_then(|member| member.explained.clone());
+    let over = member(true).or_else(|| cell.map(|(cell, pressed)| cell.target(pressed)));
+    let under = if over.is_none() { part_under(core, parts.parts(), core.id) } else { None };
+    let under_pointer = over.is_some() || under.is_some();
+    let part = under.or_else(|| {
+        let active = core.active.filter(|_| keyboard && over.is_none())?;
+        core.results.get(&(active.key, active.index)).map(|result| (active, result))
+    });
+    if let Some(member) = over.or_else(|| if part.is_none() { member(false) } else { None }) {
         let MemberTarget { part, rect, node, key, enabled, falls_back, pressed } = member;
         let target = Target { part: Some(part), key, command: None, enabled, takes_press: true };
-        return Pointed { target, spot: Spot { part: Some(part), rect, node }, pressed, from: From::Keyed { falls_back } };
+        return Pointed { target, spot: Spot { part: Some(part), rect, node }, pressed, under_pointer, from: From::Keyed { falls_back } };
     }
     let key = core.resolved.automation_key.map(std::sync::Arc::from);
     let command = core.command.as_deref().map(|command| std::sync::Arc::from(command.command.id.as_ref()));
     let enabled = core.resolved.enabled;
-    let Some((part, result)) = pointed_part(core, parts, keyboard) else {
+    let Some((part, result)) = part else {
         let target = Target { part: None, key, command, enabled, takes_press: true };
-        return Pointed { target, spot: Spot { part: None, rect: core.rect, node: core.id }, pressed: false, from: From::Component };
+        return Pointed { target, spot: Spot { part: None, rect: core.rect, node: core.id }, pressed: false, under_pointer, from: From::Component };
     };
     let greyed = result.inactive || core.paint.borrow().faces.iter().any(|face| face.part == part && !face.enabled);
     let enabled = enabled && !greyed;
     let target = Target { part: Some(part), key, command, enabled, takes_press: result.sense.takes_press() };
     let spot = Spot { part: Some(part), rect: result.rect, node: crate::runtime::access::sub_node_id(core.id, part) };
-    Pointed { target, spot, pressed: false, from: From::Part(part) }
+    Pointed { target, spot, pressed: false, under_pointer, from: From::Part(part) }
 }
 
 /// Asks the app for the text of `pointed`, else of the component it belongs to.
@@ -825,6 +846,9 @@ fn show_tip(call: TipCall<'_>) {
     }
     let blocked = pressed || opened || overlay_blocks(ctx, screen.center()) || pointer::press_captured(ctx) || drag::running(ctx);
     state.rest = explain.as_ref().map(|explain| Rest::on(state.rest.take(), explain, blocked || explain.pressed, now));
+    // One box, for what the pointer is on: the name of the keyboard's part makes way for the text of the pointer's.
+    let apart = explain.as_ref().is_some_and(|explain| explain.apart) && state.rest.as_ref().is_some_and(Rest::has_text);
+    let named = named && !apart;
     if named {
         state.since.get_or_insert(now);
     } else {
@@ -877,7 +901,7 @@ fn show_tip(call: TipCall<'_>) {
             let rect = spot.filter(|_| !named).map_or(rect, |spot| spot.rect);
             let describes = spot.filter(|_| grown).map_or(describes, |spot| Some(spot.node));
             let anchor = areas::layer_to_screen(ctx, rect_layer) * rect;
-            let name = if rich.is_some() { None } else { text() };
+            let name = if rich.is_some() || apart { None } else { text() };
             let at_pointer = at_pointer || spec.is_some_and(|spec| spec.at == TooltipAt::Pointer);
             draw_box(ctx, env, (rect, anchor), at_pointer, (name, found.map(|found| &*found.text), grown), (subject, describes))
         }

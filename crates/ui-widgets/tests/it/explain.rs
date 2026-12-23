@@ -1,6 +1,6 @@
 //! An app's explanation of a control (`contract::explain`) joins its tooltip box after a longer rest.
 
-use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, ItemSource};
+use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, IconId, ItemSource};
 use craft_ui::bars::{BarItem, BarItems};
 use craft_ui::buttons::{Button, SplitButton};
 use craft_ui::choice::Segmented;
@@ -8,8 +8,9 @@ use craft_ui::contract::explain::{Explained, Explainer, set_explainer};
 use craft_ui::contract::{Bind, ColumnSpec, Entry, Props as _, Show as _, ShowCollection as _, ToggleColumn};
 use craft_ui::list::{List, ListRow, ToggleCell, ToggleState};
 use craft_ui::runtime::commands::{CommandState, EditCommands};
-use craft_ui::tabs::{Tab, TabStrip};
+use craft_ui::tabs::{StripEnd, Tab, TabStrip};
 use craft_ui::testing::{Fixture, pointer, trial};
+use craft_ui::tile_grid::{ThumbnailSlider, TileZoom};
 use egui::{Key, Modifiers, Pos2, Rect};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -504,6 +505,159 @@ fn a_press_on_arrival_asks_for_no_text_and_shows_none() {
     hover(&mut fixture, at);
     wait(&mut fixture, 5.5);
     assert!(shown(&fixture, SPLIT).is_some(), "the pointer came back");
+}
+
+/// The center of the node keyed `key`.
+fn keyed(fixture: &Fixture, key: &str) -> Pos2 {
+    let tree = fixture.tree();
+    let node = tree.keys().into_iter().find(|node| tree.key_of(*node) == Some(key)).unwrap_or_else(|| panic!("no node keyed {key}"));
+    tree.bounds_of(node).expect("its bounds").center()
+}
+
+/// The keyboard on a tab, the pointer on the strip's overflow button: the button under the pointer is explained. The
+/// tab is again once the pointer is gone, and not while the keyboard is on an end item of the strip.
+#[trial]
+fn the_strips_own_button_under_the_pointer_comes_before_the_tab_the_keyboard_is_on() {
+    let mut fixture = Fixture::new(|ui| {
+        let keys: Vec<usize> = (0..12).collect();
+        let source = craft_behavior::keyed(&keys, |key: &usize| *key);
+        let ends = [StripEnd::command("Share", IconId::new("link").into(), EditCommands::Copy)];
+        let _ = TabStrip::new("Pages")
+            .shown(0)
+            .automation_key("pages")
+            .trailing(&ends)
+            .show_items(ui, &source, &mut |key, _| Tab::new(format!("Document {key}")).automation_key(format!("tab.{key}")));
+    });
+    set_explainer(fixture.ctx(), Some(Explainer::new(5.0, by_state)));
+    fixture.command_state(EditCommands::Copy, CommandState::new());
+    fixture.room(egui::vec2(400.0, 80.0)).settle();
+    fixture.key(Key::Tab, Modifiers::NONE).idle(2);
+    wait(&mut fixture, 5.5);
+    assert!(shown(&fixture, "tab.0 works").is_some(), "the premise: the keyboard is on the tab");
+    let more = keyed(&fixture, "pages.more");
+    hover(&mut fixture, more);
+    wait(&mut fixture, 4.0);
+    assert!(shown(&fixture, "works").is_none(), "the button starts its own wait");
+    wait(&mut fixture, 1.5);
+    assert!(shown(&fixture, "pages.more works").is_some(), "the button under the pointer");
+    hover(&mut fixture, Pos2::new(200.0, 700.0));
+    wait(&mut fixture, 5.5);
+    assert!(shown(&fixture, "tab.0 works").is_some(), "the keyboard is still on the tab");
+    fixture.key(Key::Tab, Modifiers::NONE).idle(2);
+    wait(&mut fixture, 5.5);
+    assert!(shown(&fixture, "tab.0 works").is_none(), "the keyboard is on the end item, not on the tab");
+}
+
+/// A press on a part of a tab hides the part's explanation until the pointer leaves it, before the text showed and after.
+#[trial]
+fn a_press_on_a_tabs_close_button_hides_its_explanation_until_the_pointer_leaves() {
+    for rest in [6.0, 1.0] {
+        let mut fixture = tabs();
+        set_explainer(fixture.ctx(), Some(Explainer::new(5.0, by_state)));
+        fixture.settle();
+        let close = keyed(&fixture, "tab.1.close");
+        hover(&mut fixture, close);
+        wait(&mut fixture, rest);
+        assert_eq!(shown(&fixture, "tab.1.close works").is_some(), rest > 5.0, "the premise");
+        fixture.click_at(close);
+        wait(&mut fixture, 6.0);
+        assert!(shown(&fixture, "works").is_none(), "pressed after {rest} s: nothing until the pointer leaves");
+        let other = fixture.by_label("Import").expect("another tab").center();
+        hover(&mut fixture, other);
+        hover(&mut fixture, close);
+        wait(&mut fixture, 5.5);
+        assert!(shown(&fixture, "tab.1.close works").is_some(), "the pointer came back");
+    }
+}
+
+/// A click that greys out its own button hides the explanation all the same: the pointer has not left. Also when the
+/// press came with the pointer, and when the app had no text for the button while it could be used.
+#[trial]
+fn a_button_that_greys_out_on_its_click_stays_silent_until_the_pointer_leaves() {
+    for (on_arrival, always) in [(true, true), (false, true), (false, false)] {
+        let usable = Rc::new(Cell::new(true));
+        let rect = Rc::new(Cell::new(Rect::NOTHING));
+        let (state, seen) = (usable.clone(), rect.clone());
+        let mut fixture = Fixture::new(move |ui| {
+            let button = Button::new("Lift").enabled(state.get()).automation_key("lift").show(ui);
+            seen.set(button.rect);
+            if craft_ui::contract::clicked(&button) {
+                state.set(false);
+            }
+        });
+        let text = move |control: &Explained<'_>| (always || !control.enabled).then(|| OFF.to_owned());
+        set_explainer(fixture.ctx(), Some(Explainer::new(5.0, text)));
+        fixture.settle();
+        let at = rect.get().center();
+        if on_arrival {
+            fixture.frame(vec![pointer::moved(at), pointer::press(at)]).idle(2);
+            fixture.frame(vec![pointer::release(at)]).idle(1);
+        } else {
+            hover(&mut fixture, at);
+            wait(&mut fixture, 1.0);
+            fixture.click_at(at);
+        }
+        wait(&mut fixture, 6.0);
+        assert!(!usable.get(), "the premise: the click greyed the button out");
+        assert!(shown(&fixture, OFF).is_none(), "on arrival {on_arrival}, always a text {always}: the pointer never left");
+        hover(&mut fixture, Pos2::new(at.x, at.y + 300.0));
+        hover(&mut fixture, at);
+        wait(&mut fixture, 5.5);
+        assert!(shown(&fixture, OFF).is_some(), "the pointer came back");
+    }
+}
+
+/// A row with no switch in the lock column has none to explain there: the row itself is.
+#[trial]
+fn the_empty_spot_of_a_row_without_a_switch_explains_the_row() {
+    let mut fixture = Fixture::new(|ui| {
+        let columns = vec![ColumnSpec::toggle(LOCK, "", ToggleColumn::default()), ColumnSpec::new(NAME, "", ColumnWidth::fill(1.0))];
+        let _ = List::new("Tracks").columns(columns).show_items(ui, &Rows, &mut |at, icx| {
+            let row = ListRow::new(format!("Track {at}")).cells(icx.cells()).automation_key(format!("row.{at}"));
+            if *at == 1 { row } else { row.toggle(ToggleCell::check(LOCK, ToggleState::Off, "Lock {row}")) }
+        });
+    });
+    set_explainer(fixture.ctx(), Some(Explainer::new(5.0, by_state)));
+    fixture.settle();
+    let switch = fixture.by_label("Lock Track 0").expect("the switch of the first row").center();
+    let row = keyed(&fixture, "row.1");
+    hover(&mut fixture, Pos2::new(switch.x, row.y));
+    wait(&mut fixture, 5.5);
+    assert!(shown(&fixture, "row.1.lock").is_none(), "there is no such switch");
+    assert!(shown(&fixture, "row.1 works").is_some(), "the row under the pointer");
+}
+
+/// The step buttons at the ends of a thumbnail slider are controls of their own, a greyed-out one too.
+#[trial]
+fn the_step_buttons_of_a_thumbnail_slider_are_explained_by_their_own_keys() {
+    let mut fixture = Fixture::new(|ui| {
+        let smallest = TileZoom::LADDER[0];
+        let _ = ThumbnailSlider::new("Thumbnail size", Bind::given(smallest), TileZoom::Ladder).automation_key("size").show(ui);
+    });
+    set_explainer(fixture.ctx(), Some(Explainer::new(5.0, by_state)));
+    fixture.settle();
+    for (label, text) in [("Smaller Thumbnails", "size.smaller needs a clip"), ("Larger Thumbnails", "size.larger works")] {
+        let at = fixture.by_label(label).expect("the step button").center();
+        hover(&mut fixture, at);
+        wait(&mut fixture, 5.5);
+        assert!(shown(&fixture, text).is_some(), "{label}: {:?}", fixture.texts().iter().map(|run| &run.text).collect::<Vec<_>>());
+    }
+}
+
+/// The overflow button of a strip of items is keyed under the strip, as a tab strip's is.
+#[trial]
+fn the_overflow_button_of_a_strip_of_items_is_explained_by_its_own_key() {
+    let mut fixture = Fixture::new(|ui| {
+        let items = [EditCommands::Undo, EditCommands::Redo, EditCommands::Cut, EditCommands::Copy, EditCommands::Paste];
+        let items = items.into_iter().enumerate().map(|(at, command)| BarItem::new(command).section(at as u16)).collect();
+        let _ = BarItems::new(items).automation_key("tools").show(ui);
+    });
+    set_explainer(fixture.ctx(), Some(Explainer::new(5.0, by_state)));
+    fixture.room(egui::vec2(100.0, 80.0)).settle();
+    let more = fixture.by_label("More").expect("the premise: some items moved into More").center();
+    hover(&mut fixture, more);
+    wait(&mut fixture, 5.5);
+    assert!(shown(&fixture, "tools.more works").is_some());
 }
 
 /// A setting that went wrong neither shows a box at once nor asks for a frame at no time at all.

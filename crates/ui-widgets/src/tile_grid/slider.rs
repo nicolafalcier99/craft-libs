@@ -247,8 +247,11 @@ impl Component for ThumbnailSlider<'_> {
             return;
         }
         let words = cx.words::<TileWords>();
-        access.node(OUT, Role::BUTTON).name = Name::Text(words.smaller.as_str().to_owned());
-        access.node(IN, Role::BUTTON).name = Name::Text(words.larger.as_str().to_owned());
+        for (part, name, key) in [(OUT, &words.smaller, "smaller"), (IN, &words.larger, "larger")] {
+            let node = access.node(part, Role::BUTTON);
+            node.name = Name::Text(name.as_str().to_owned());
+            node.automation_key(key);
+        }
     }
 
     fn paint(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {
