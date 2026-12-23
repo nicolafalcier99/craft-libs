@@ -4,6 +4,18 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
+### craft-ui-contract: an app's explanation of a control in its tooltip
+
+- `contract::explain`: an app hands a context an `Explainer`, a lookup from a control's automation key, command and
+  enabled state to a text and the seconds of rest before it shows. The tooltip box then grows by that text; a control
+  with no tooltip shows it alone; the control the keyboard is on has it in its accessible description. With no
+  explainer the tooltips stay as they were.
+- `AppearancePage::keys` (craft-theme-store) keys the appearance page's lists and theme chips, a chip's star as
+  `<chip>.favorite`. `ThumbnailSlider::track_key` (craft-ui-widgets) keys the slider's own track.
+- New automation keys: `<fader key>.track` for a fader's track, `<tab key>.strip` for the strip of a docked group, the
+  set and filter lists, the search buttons and the row buttons of the shortcuts window, and the preset row of a form
+  dialog (`<dialog key>.preset`, `<dialog key>.presets.<button>`).
+
 ### craft-timeline: selecting and moving several keys of the clips' value lines
 
 - `TimelineEdit::SelectLineKeys`: a click on a key of a clip's or a track's value line selects it, a click with Shift or
