@@ -19,10 +19,11 @@
 //! An app's explanation of a control ([`explain`](super::explain)) joins the same box after its own, longer rest,
 //! counted from the pointer's or the keyboard's arrival: the grace that shows a neighbour's name at once never brings
 //! an explanation early. A press hides it until the pointer leaves what it explains. Where only the keyboard is on it,
-//! each key starts the wait again: typing in a field is not a rest. The box takes the side and the place the grown card
-//! fits in from the start, so it does not jump as it grows; only a box that shows at the pointer (`TooltipAt::Pointer`)
-//! is placed anew. The app is asked for the text once for each part the pointer comes to, not in every pass, and not
-//! while a press or a drag keeps the box hidden.
+//! each key starts the wait again: typing in a field is not a rest. The box takes the side the grown card fits on from
+//! the start. Under or over its subject the name stands where it does without an explanation, and the box grows from its
+//! start edge, or, with too little room to the window's edge, from its end edge the other way. A box that shows at the
+//! pointer (`TooltipAt::Pointer`) is placed anew. The app is asked for the text once for each part the pointer comes to,
+//! not in every pass, and not while a press or a drag keeps the box hidden.
 //!
 //! What is explained is the toggle cell, the member or the part under the pointer, else the one the keyboard is on, by
 //! its own key and its own enabled state. One the app has no text for is explained as the component it belongs to, unless
@@ -64,7 +65,8 @@ pub const GRACE: f64 = 0.3;
 const MIN_BESIDE: f32 = 120.0;
 /// How wide a card with an explanation wraps, in points: lines short enough to read.
 const EXPLAIN_WRAP: f32 = 300.0;
-/// The least room, in points, an explanation wraps into beside the window's edge. With less, the box moves off the edge.
+/// The least room, in points, an explanation wraps into between the start of its box and the window's edge. With less, the
+/// box grows the other way when there is more room there.
 const EXPLAIN_LEAST: f32 = 200.0;
 
 #[derive(Clone, Default)]
@@ -1099,8 +1101,9 @@ fn show_tip(call: TipCall<'_>) {
 }
 
 /// The box over `rect`, `anchor` on the screen: the name `name`, with the explanation `more` under it once it has
-/// `grown`. While the explanation is still to come, the name's box stands where the grown card will, except `at_pointer`,
-/// where each box is placed by its own size.
+/// `grown`. While the explanation is still to come, the name's box takes the side the grown card will, and beside a menu
+/// the height too; under or over its subject it stands across the window where it does with no explanation. `at_pointer`,
+/// each box is placed by its own size.
 fn draw_box(
     ctx: &egui::Context,
     env: &Env,
@@ -1132,8 +1135,9 @@ fn draw_box(
                 Some(full) => {
                     let (across, wrap, size) = place_card(ctx, env, menu, name, full);
                     card = Some((wrap, size));
-                    anchor.min.x = across.min;
-                    anchor.max.x = across.max;
+                    if grown {
+                        (anchor.min.x, anchor.max.x) = (across.min, across.max);
+                    }
                     side_for(ctx, env, menu, size.y, Side::Above)
                 }
                 None => Side::Above,
@@ -1159,10 +1163,11 @@ fn draw_box(
     } else if let Some(full) = full.as_deref() {
         let (across, wrap, size) = place_card(ctx, env, anchor, name, full);
         card = Some((wrap, size));
-        // Both boxes line up with the grown card's own edges, so the one starts where the other ends up.
         let side = side_for(ctx, env, anchor, size.y, Side::Below);
-        anchor.min.x = across.min;
-        anchor.max.x = across.max;
+        // The name's box keeps its place; the grown card shares an edge with it.
+        if grown {
+            (anchor.min.x, anchor.max.x) = (across.min, across.max);
+        }
         Place::anchored(Anchor::Rect(anchor), side, Align::Start)
     } else {
         Place::anchored(Anchor::Rect(rect), Side::Below, Align::Start)
@@ -1198,9 +1203,11 @@ fn card_size(ctx: &egui::Context, env: &Env, text: &str, wrap: f32, grown: bool)
     style.card_size(wrap, |width| run.layout(ctx, &text_env, width).size() + Vec2::new(0.0, air))
 }
 
-/// Where the grown card of `full` stands across the window, its wrap width and its size. It wraps into the room between
-/// the name's box over `anchor` and the window's edge, so it starts where that box does; with too little room there it
-/// takes its own width and stands against the edge.
+/// Where the grown card of `full` stands across the window, its wrap width and its size. The box of `name` starts at the
+/// start of `anchor`, or as far in as it has to to end inside the window. The card starts at the start of `anchor` too and
+/// wraps into the room up to the window's edge. With too little room there, and more the other way, it ends where the
+/// name's box ends and wraps into the room up to the other edge. With no name and too little room it takes its own width
+/// and stands against the edge.
 fn place_card(ctx: &egui::Context, env: &Env, anchor: Rect, name: Option<&str>, full: &str) -> (egui::Rangef, f32, Vec2) {
     let room = overlay::layer_room(ctx);
     let rtl = env.layer_direction().is_rtl();
@@ -1208,13 +1215,22 @@ fn place_card(ctx: &egui::Context, env: &Env, anchor: Rect, name: Option<&str>, 
     let named = name.map_or(0.0, |name| card_size(ctx, env, name, widest, false).x);
     let want = EXPLAIN_WRAP.max(named).min(widest);
     let beside = if rtl { anchor.right() - room.left() } else { room.right() - anchor.left() };
-    let wrap = if beside >= EXPLAIN_LEAST.max(named) { want.min(beside) } else { want };
+    // Where the name's box ends, and the room from there back to the other edge of the window.
+    let end = if rtl { (anchor.right() - named).max(room.left()) } else { (anchor.left() + named).min(room.right()) };
+    let back = if rtl { room.right() - end } else { end - room.left() };
+    let starts = beside >= EXPLAIN_LEAST.max(named) || (name.is_some() && beside >= back);
+    let ends = name.filter(|_| !starts).map(|_| end);
+    let wrap = match ends {
+        _ if starts => want.min(beside),
+        Some(_) => want.min(back),
+        None => want,
+    };
     let size = card_size(ctx, env, full, wrap, true);
     let across = if rtl {
-        let right = anchor.right().max(room.left() + size.x).min(room.right());
+        let right = ends.map_or(anchor.right(), |end| end + size.x).max(room.left() + size.x).min(room.right());
         egui::Rangef::new(right - size.x, right)
     } else {
-        let left = anchor.left().min(room.right() - size.x).max(room.left());
+        let left = ends.map_or(anchor.left(), |end| end - size.x).min(room.right() - size.x).max(room.left());
         egui::Rangef::new(left, left + size.x)
     };
     (across, wrap, size)

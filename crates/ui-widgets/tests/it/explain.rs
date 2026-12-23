@@ -11,6 +11,7 @@ use craft_ui::contract::{MemoProps, MemoView};
 use craft_ui::list::{List, ListRow, ToggleCell, ToggleState};
 use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::runtime::commands::{CommandState, EditCommands};
+use craft_ui::runtime::env::Direction;
 use craft_ui::tabs::{StripEnd, Tab, TabStrip};
 use craft_ui::testing::{Fixture, measuring_run, pointer, trial};
 use craft_ui::text::TextField;
@@ -205,52 +206,59 @@ fn near_the_bottom_edge_the_box_takes_the_side_the_grown_one_fits_from_the_start
     assert!((big.max.y - small.max.y).abs() < 1.5, "it grows away from the button: {small:?} then {big:?}");
 }
 
-/// Near the end edge the explanation wraps into the room its button leaves it; a button with too little room shows its
-/// name from the start where the grown box will stand.
-#[trial]
-fn near_the_right_edge_the_box_grows_without_moving_sideways() {
-    for left in [500.0, 690.0, 850.0, 940.0] {
-        let shown_at = Rc::new(Cell::new(Rect::NOTHING));
-        let seen = shown_at.clone();
-        let mut fixture = Fixture::new(move |ui| {
-            let at = Rect::from_min_size(Pos2::new(left, 40.0), egui::vec2(50.0, 24.0));
-            ui.scope_builder(egui::UiBuilder::new().max_rect(at), |ui| {
-                seen.set(Button::new("Cut").tooltip("Razor (R)").automation_key("split").show(ui).rect);
-            });
+/// The boxes of a button whose left edge is at `left` in a window 1000 points wide: the name's, and the grown one if the
+/// app explains the button.
+fn boxes_at(left: f32, direction: Direction, explained: bool) -> (Rect, Option<Rect>) {
+    let shown_at = Rc::new(Cell::new(Rect::NOTHING));
+    let seen = shown_at.clone();
+    let mut fixture = Fixture::new(move |ui| {
+        let at = Rect::from_min_size(Pos2::new(left, 40.0), egui::vec2(50.0, 24.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(at), |ui| {
+            seen.set(Button::new("Cut").tooltip("Razor (R)").automation_key("split").show(ui).rect);
         });
-        set_explainer(fixture.ctx(), Some(Explainer::new(5.0, |_| Some([SPLIT; 3].join(" ")))));
-        fixture.window(egui::vec2(1000.0, 600.0)).settle();
-        hover(&mut fixture, shown_at.get().center());
-        wait(&mut fixture, 1.0);
-        let (_, small) = shown(&fixture, "Razor").expect("the name");
-        fixture.advance(5.0).idle(1);
-        let (_, big) = shown(&fixture, SPLIT).expect("the explanation");
-        assert!((big.min - small.min).length() < 1.5, "button at {left}: the box stays: {small:?} then {big:?}");
-        assert!(big.max.x <= 1000.0 && big.width() < 400.0, "button at {left}: inside the window, a readable width: {big:?}");
+    });
+    set_explainer(fixture.ctx(), explained.then(|| Explainer::new(5.0, |_| Some([SPLIT; 3].join(" ")))));
+    fixture.direction(direction).window(egui::vec2(1000.0, 600.0)).settle();
+    hover(&mut fixture, shown_at.get().center());
+    wait(&mut fixture, 1.0);
+    let (_, small) = shown(&fixture, "Razor").expect("the name");
+    fixture.advance(5.0).idle(1);
+    (small, shown(&fixture, SPLIT).map(|(_, big)| big))
+}
+
+/// Whether two boxes stand in the same place, but for the rounding to whole pixels.
+fn same_place(a: Rect, b: Rect) -> bool {
+    (a.min - b.min).length() < 1.5 && (a.max - b.max).length() < 1.5
+}
+
+/// The name's box stands where it does in an app without explanations. The grown one starts where it starts, or, with too
+/// little room to the window's right edge, ends where it ends.
+#[trial]
+fn near_the_right_edge_the_names_box_stays_and_the_grown_one_shares_an_edge_with_it() {
+    for (left, starts) in [(500.0, true), (690.0, true), (850.0, false), (940.0, false)] {
+        let (plain, _) = boxes_at(left, Direction::Ltr, false);
+        let (small, big) = boxes_at(left, Direction::Ltr, true);
+        let big = big.expect("the explanation");
+        assert!(same_place(small, plain), "button at {left}: the name where it always was: {plain:?}, now {small:?}");
+        assert!((big.min.y - small.min.y).abs() < 1.5, "button at {left}: the same height: {small:?} then {big:?}");
+        let moved = if starts { big.min.x - small.min.x } else { big.max.x - small.max.x };
+        assert!(moved.abs() < 1.5, "button at {left}: one edge stays: {small:?} then {big:?}");
+        assert!(big.min.x >= 0.0 && big.max.x <= 1000.0 && big.width() < 400.0, "button at {left}: inside, a readable width: {big:?}");
     }
 }
 
-/// Read right to left, the box keeps its right edge near the left edge of the window.
+/// Read right to left, the same with the two edges changed over, near the left edge of the window.
 #[trial]
-fn near_the_left_edge_a_right_to_left_box_grows_without_moving_sideways() {
-    for left in [10.0, 150.0, 300.0] {
-        let shown_at = Rc::new(Cell::new(Rect::NOTHING));
-        let seen = shown_at.clone();
-        let mut fixture = Fixture::new(move |ui| {
-            let at = Rect::from_min_size(Pos2::new(left, 40.0), egui::vec2(50.0, 24.0));
-            ui.scope_builder(egui::UiBuilder::new().max_rect(at), |ui| {
-                seen.set(Button::new("Cut").tooltip("Razor (R)").automation_key("split").show(ui).rect);
-            });
-        });
-        set_explainer(fixture.ctx(), Some(Explainer::new(5.0, |_| Some([SPLIT; 3].join(" ")))));
-        fixture.direction(craft_ui::runtime::env::Direction::Rtl).window(egui::vec2(1000.0, 600.0)).settle();
-        hover(&mut fixture, shown_at.get().center());
-        wait(&mut fixture, 1.0);
-        let (_, small) = shown(&fixture, "Razor").expect("the name");
-        fixture.advance(5.0).idle(1);
-        let (_, big) = shown(&fixture, SPLIT).expect("the explanation");
-        assert!((big.right_top() - small.right_top()).length() < 1.5, "button at {left}: the box stays: {small:?} then {big:?}");
-        assert!(big.min.x >= 0.0, "button at {left}: inside the window: {big:?}");
+fn near_the_left_edge_a_right_to_left_names_box_stays_and_the_grown_one_shares_an_edge_with_it() {
+    for (left, starts) in [(10.0, false), (100.0, false), (300.0, true)] {
+        let (plain, _) = boxes_at(left, Direction::Rtl, false);
+        let (small, big) = boxes_at(left, Direction::Rtl, true);
+        let big = big.expect("the explanation");
+        assert!(same_place(small, plain), "button at {left}: the name where it always was: {plain:?}, now {small:?}");
+        assert!((big.min.y - small.min.y).abs() < 1.5, "button at {left}: the same height: {small:?} then {big:?}");
+        let moved = if starts { big.max.x - small.max.x } else { big.min.x - small.min.x };
+        assert!(moved.abs() < 1.5, "button at {left}: one edge stays: {small:?} then {big:?}");
+        assert!(big.min.x >= 0.0 && big.max.x <= 1000.0, "button at {left}: inside the window: {big:?}");
     }
 }
 
