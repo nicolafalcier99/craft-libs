@@ -3,12 +3,14 @@
 //! position.
 
 use craft_behavior::{Selection, keyed};
+use craft_theme::{Contrast, Mode, ThemeId};
 use craft_ui::buttons::Button;
 use craft_ui::contract::{Bind, CollectionEvent, Props as _, ReorderRule, Show as _, ShowCollection as _, ShowContainer as _};
 use craft_ui::display::Text;
 use craft_ui::layout_components::{Row, Stack};
 use craft_ui::list::{ThumbAspect, ToggleState};
-use craft_ui::runtime::env::Label;
+use craft_ui::runtime::env::{Env, Label};
+use craft_ui::style::rgba_color;
 use craft_ui::testing::{Fixture, Target, pointer};
 use craft_ui::tile_grid::{
     Around, ArrangeSpacing, CaptionPlace, ColumnRule, GridEvent, GridZoom, GroupHeads, HeaderScroll, PictureEdge, TailRow, Tile, TileGrid, TileGroup,
@@ -1076,4 +1078,41 @@ fn an_insert_gap_at_rest_is_muted() {
     fixture.frame(vec![pointer::moved(gap.center())]).settle();
     let hovered = strokes(&fixture.frame_shapes());
     assert!(hovered.iter().any(|color| !rest.contains(color)), "the gap under the pointer is drawn in another colour: {rest:?} / {hovered:?}");
+}
+
+/// An insert gap is a place to click, not a drop place: under a theme that pins `line.drop` to a colour of its own
+/// (Charcoal), the gap under the pointer stays in the accent fill.
+#[craft_ui::testing::trial]
+fn a_hovered_insert_gap_keeps_the_accent_where_drop_lines_have_their_own_colour() {
+    let mut fixture = Fixture::new(move |ui| {
+        let keys: Vec<usize> = (0..4).collect();
+        let source = keyed(&keys, |key: &usize| *key);
+        let name = |at: usize| Label::from(format!("Insert before {}", at + 1));
+        let _ = TileGrid::new("Library").insert_gaps(&name).show_items(ui, &source, &mut |key, _| Tile::new(format!("Tile {key}")));
+    });
+    fixture.theme_id(ThemeId::parse("craft.charcoal").expect("a theme id")).theme(Mode::Dark, Contrast::Standard);
+    fixture.room(Vec2::new(600.0, 300.0)).settle();
+    let color = Env::of_root(fixture.ctx()).tokens.color;
+    let (accent, drop) = (rgba_color(color.accent.solid), rgba_color(color.line.drop));
+    assert_ne!(accent, drop, "premise: Charcoal's drop line is not its accent fill");
+    let gap = fixture.by_label("Insert before 1").expect("the first gap").rect;
+    fixture.frame(vec![pointer::moved(gap.center())]).settle();
+    let lines: Vec<_> = fixture
+        .frame_shapes()
+        .into_iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::LineSegment { points, stroke } if (points[0].x - gap.center().x).abs() < 1.0 && points[0].x == points[1].x => {
+                Some(stroke.color)
+            }
+            egui::Shape::Path(path) if path.points.len() == 2 && path.points.iter().all(|p| (p.x - gap.center().x).abs() < 1.0) => {
+                match path.stroke.color {
+                    egui::epaint::ColorMode::Solid(color) => Some(color),
+                    egui::epaint::ColorMode::UV(_) => None,
+                }
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(!lines.is_empty(), "the gap under the pointer draws its line");
+    assert!(lines.iter().all(|line| *line == accent), "the gap's line and plus are in accent.solid, not line.drop {drop:?}: {lines:?}");
 }
