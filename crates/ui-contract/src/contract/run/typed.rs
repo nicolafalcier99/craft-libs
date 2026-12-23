@@ -528,6 +528,10 @@ impl<'a, C: Component> ErasedPass<'a> for TypedPass<'_, 'a, C> {
         self.hooks.position(self.comp)
     }
 
+    fn shape_part_facts(&self, part: PartRef) -> Option<steps::PartFacts> {
+        self.hooks.part_facts(self.cx.core, part)
+    }
+
     fn scrolls(&self) -> (bool, bool) {
         self.hooks.scrolls(self.comp)
     }
@@ -1116,7 +1120,8 @@ fn part_of_member(member: PartRef, part: PartRef) -> PartRef {
 
 /// What the app may explain of a member the pointer or the keyboard is on: the toggle cell or the part under the pointer,
 /// else the member itself, by its own key. `part_facts` gives a part's key and its node's enabled state. `None` while
-/// the app has no explanations, and while a press or a drag that is not on the member runs.
+/// the app has no explanations. While a press or a drag that is not on the member runs, its part is not looked up and
+/// the member itself is returned: the box stays hidden then.
 fn member_target(
     core: &CxCore<'_>,
     decls: &crate::contract::cx::Decls,
@@ -1144,9 +1149,11 @@ fn member_target(
     {
         let acts = decls.parts().iter().any(|decl| decl.key == part.key && decl.index == part.index && decl.sense.takes_press());
         let crate::contract::tooltip::MemberPartFacts { key, enabled: on } = part_facts(part);
-        // The close button of a tab, with a text or without one, is not the tab.
-        if acts || key.is_some() {
-            let enabled = enabled && on && !result.inactive;
+        let on = on && !result.inactive;
+        // The close button of a tab, with a text or without one, is not the tab; nor is a greyed-out one, which may take
+        // no press.
+        if acts || !on || key.is_some() {
+            let enabled = enabled && on;
             let (part, node) = (part_of_member(node.part, part), sub_node_id(id, part));
             return Some(MemberTarget { part, rect: result.rect, node, key, enabled, falls_back: false, pressed });
         }

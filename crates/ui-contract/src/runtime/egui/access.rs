@@ -267,6 +267,11 @@ pub(crate) fn pass_through(ctx: &Context, id: Id) {
     });
 }
 
+/// Whether the running pass has written a node for `id`.
+pub(crate) fn has_node(ctx: &Context, id: Id) -> bool {
+    ctx.has_accesskit_node(id)
+}
+
 /// Marks the node of `id` modal, when the pass has written it.
 pub(crate) fn set_modal(ctx: &Context, id: Id) {
     if ctx.has_accesskit_node(id) {

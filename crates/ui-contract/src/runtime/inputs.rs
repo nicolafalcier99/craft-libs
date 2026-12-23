@@ -1,6 +1,6 @@
 //! Tracked inputs: the framework inputs a view can read outside its props (the modifiers, the pointer, its presses, the
 //! window's facts, the keyboard layout, the keymap, a drag, the focus, the open layers, the toast queues, the keys held,
-//! the events sent to the focus, the requests to collections), each with a generation that moves when its value
+//! the events sent to the focus, the requests to collections, the tooltips the pointer holds), each with a generation that moves when its value
 //! changes. The accessor that reads one notes it into the records open around the running
 //! code (`replay::note_input`); a memoized view's replay is refused when an input its run read has another generation
 //! now (`runtime::lazy::settled`), so a change runs only the views that read it, and a view absent while it changed
@@ -49,12 +49,15 @@ pub(crate) enum Input {
     /// The requests to collections from outside them (`items::request_rename`), read by the item step that takes
     /// them, so a pending request runs the view that takes it.
     Requests,
+    /// The tooltips the pointer holds (`tooltip::held_by_pointer`): a control only the keyboard is on reads them, as its
+    /// own box makes way.
+    Tips,
     /// The view of the scroll area a nested `Lazy` child decides by. No generation: compared by value.
     Scroll,
 }
 
 impl Input {
-    pub(crate) const ALL: [Input; 14] = [
+    pub(crate) const ALL: [Input; 15] = [
         Input::Modifiers,
         Input::Pointer,
         Input::Press,
@@ -68,6 +71,7 @@ impl Input {
         Input::Overlays,
         Input::Toasts,
         Input::Requests,
+        Input::Tips,
         Input::Scroll,
     ];
 
@@ -140,7 +144,7 @@ pub(crate) fn observe<T: PartialEq + Send + Sync + 'static>(ctx: &Context, input
 }
 
 /// The generation `input` has now. The inputs a pass can change while views run (keys, drag, focus, open layers, toast
-/// queues) are observed here, and so are the events sent to the focus, which the key stage counts; the pointer, its
+/// queues, tooltips) are observed here, and so are the events sent to the focus, which the key stage counts; the pointer, its
 /// presses and the modifiers by the pointer's begin hook, the window facts and the layout where the frame's root env is built, the
 /// keymap by the command board, the requests by each request.
 pub(crate) fn generation(ctx: &Context, input: Input) -> u64 {
@@ -151,6 +155,7 @@ pub(crate) fn generation(ctx: &Context, input: Input) -> u64 {
         Input::Focus => observe(ctx, input, crate::runtime::focus::focus_state(ctx)),
         Input::Overlays => observe(ctx, input, crate::runtime::overlay::open_state(ctx)),
         Input::Toasts => observe(ctx, input, crate::runtime::toast::queued(ctx)),
+        Input::Tips => observe(ctx, input, crate::contract::tooltip::held_by_pointer(ctx)),
         Input::Keymap => return crate::runtime::commands::keymap_built(ctx),
         Input::Modifiers | Input::Pointer | Input::Press | Input::Shell | Input::Keyboard | Input::Requests | Input::Scroll => {}
     }

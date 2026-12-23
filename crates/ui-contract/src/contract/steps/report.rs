@@ -223,7 +223,8 @@ fn report_access(p: &dyn ErasedPass<'_>, facts: &TypeFacts, input: &ReportIn<'_>
     };
     let live_state = flags.contains(Flags::RECORDING).then(|| core.env.words::<crate::runtime::words::CommonWords>().recording.clone());
     // Only the focused control is looked up: a screen reader hears its explanation as soon as it arrives.
-    let explanation = flags.contains(Flags::FOCUSED).then(|| {
+    let explained = flags.contains(Flags::FOCUSED) && !crate::contract::tooltip::is_menu_row(facts.role);
+    let explanation = explained.then(|| {
         let command = core.command.as_deref().map(|command| command.command.id.as_ref());
         let control = explain::Explained { key: resolved.automation_key, command, enabled: resolved.enabled };
         explain::explainer(ctx).and_then(|explainer| explainer.explain(&control))
@@ -385,12 +386,16 @@ pub(crate) struct PartFacts {
     pub key: Option<std::sync::Arc<str>>,
     /// The node's own enabled state.
     pub enabled: bool,
-    /// The name of the button the node is.
+    /// The name of the button, or of the other control of its own, the node is.
     pub button: Option<String>,
 }
 
-/// The facts of the part `part`, as its node reports them: it builds the component's whole access data.
+/// The facts of the part `part`, as its node reports them. For a part of the component, not of its shape, it builds the
+/// component's whole access data.
 pub(crate) fn part_facts(p: &dyn ErasedPass<'_>, part: PartRef) -> Option<PartFacts> {
+    if let Some(facts) = p.shape_part_facts(part) {
+        return Some(facts);
+    }
     let (access, _) = p.access();
     let node = access.nodes.iter().find(|node| node.part == part)?;
     let button = match &node.name {

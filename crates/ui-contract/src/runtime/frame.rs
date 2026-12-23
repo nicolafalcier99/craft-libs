@@ -1111,6 +1111,7 @@ pub(crate) fn end_pass(ui: &mut Ui) {
     for sweep in sweeps {
         sweep(&ctx);
     }
+    crate::contract::tooltip::end_pass(&ctx);
     // Evict shown memory by id and queue the evicted slots (7.2).
     memory::evict(&ctx);
     layout_memory::end_hook(&ctx);

@@ -5,11 +5,14 @@ use craft_ui::bars::{BarItem, BarItems};
 use craft_ui::buttons::{Button, SplitButton};
 use craft_ui::choice::Segmented;
 use craft_ui::contract::explain::{Explained, Explainer, set_explainer};
-use craft_ui::contract::{Bind, ColumnSpec, Entry, Props as _, Show as _, ShowCollection as _, ToggleColumn};
+use craft_ui::contract::{Bind, ColumnSpec, Entry, Props as _, Show as _, ShowCollection as _, ShowContainer as _, ToggleColumn, Trigger};
+use craft_ui::contract::{MemoProps, MemoView};
 use craft_ui::list::{List, ListRow, ToggleCell, ToggleState};
+use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::runtime::commands::{CommandState, EditCommands};
 use craft_ui::tabs::{StripEnd, Tab, TabStrip};
 use craft_ui::testing::{Fixture, pointer, trial};
+use craft_ui::text::TextField;
 use craft_ui::tile_grid::{ThumbnailSlider, TileZoom};
 use egui::{Key, Modifiers, Pos2, Rect};
 use std::cell::Cell;
@@ -641,6 +644,319 @@ fn the_step_buttons_of_a_thumbnail_slider_are_explained_by_their_own_keys() {
         hover(&mut fixture, at);
         wait(&mut fixture, 5.5);
         assert!(shown(&fixture, text).is_some(), "{label}: {:?}", fixture.texts().iter().map(|run| &run.text).collect::<Vec<_>>());
+    }
+}
+
+/// A greyed-out part takes no press; it is a control of its own all the same, as it is while it can be used.
+#[trial]
+fn a_greyed_out_part_with_its_own_action_does_not_borrow_the_components_explanation() {
+    let mut fixture = Fixture::new(|ui| {
+        let smallest = TileZoom::LADDER[0];
+        let _ = ThumbnailSlider::new("Thumbnail size", Bind::given(smallest), TileZoom::Ladder).automation_key("size").show(ui);
+        let usable = BarItem::new(EditCommands::Undo);
+        let grey = BarItem::new(EditCommands::Cut).enabled(false);
+        let _ = BarItems::new(vec![usable, grey]).automation_key("tools").show(ui);
+    });
+    let whole = |control: &Explained<'_>| by_state(control).filter(|_| matches!(control.key, Some("size" | "tools")));
+    set_explainer(fixture.ctx(), Some(Explainer::new(5.0, whole)));
+    fixture.command_state(EditCommands::Undo, CommandState::new());
+    fixture.settle();
+    for label in ["Larger Thumbnails", "Smaller Thumbnails", "Undo", "Cut"] {
+        let at = fixture.by_label(label).expect("the part").center();
+        hover(&mut fixture, at);
+        wait(&mut fixture, 5.5);
+        assert!(shown(&fixture, "size ").is_none() && shown(&fixture, "tools ").is_none(), "{label} is not the whole component");
+    }
+}
+
+/// The header cells and the resize grips of a keyed list are explained by the keys their nodes have.
+#[trial]
+fn a_column_header_and_its_grip_are_explained_by_their_own_keys() {
+    let mut fixture = Fixture::new(|ui| {
+        let column = |key, name: &'static str| ColumnSpec::new(ColumnKey::new(key), name, ColumnWidth::Fixed(120.0)).sortable().resizable();
+        let _ = List::new("Clips").columns(vec![column("name", "Name"), column("rate", "Frame Rate")]).automation_key("clips").show_items(
+            ui,
+            &Rows,
+            &mut |at, icx| ListRow::new(format!("Clip {at}")).cells(icx.cells()),
+        );
+    });
+    set_explainer(fixture.ctx(), Some(Explainer::new(5.0, by_state)));
+    fixture.settle();
+    for key in ["clips.header.name", "clips.header.rate", "clips.resize.name"] {
+        let at = keyed(&fixture, key);
+        hover(&mut fixture, at);
+        wait(&mut fixture, 5.5);
+        let text = format!("{key} works");
+        assert!(shown(&fixture, &text).is_some(), "{key}: {:?}", fixture.texts().iter().map(|run| &run.text).collect::<Vec<_>>());
+    }
+    let said = |fixture: &Fixture, key: &str| {
+        let tree = fixture.tree();
+        let node = tree.keys().into_iter().find(|node| tree.key_of(*node) == Some(key)).expect("the header's node");
+        tree.description_of(node).is_some_and(|description| description.contains(&format!("{key} works")))
+    };
+    assert!(!said(&fixture, "clips.header.name"), "nothing is said of a header the keyboard is not on");
+    hover(&mut fixture, Pos2::new(600.0, 700.0));
+    // Tab enters the rows; Shift+Tab goes back to the header row, on its first column.
+    fixture.key(Key::Tab, Modifiers::NONE).key(Key::Tab, Modifiers::SHIFT).idle(2);
+    assert!(said(&fixture, "clips.header.name"), "the screen reader hears the header the keyboard is on");
+    assert!(!said(&fixture, "clips.header.rate"), "and only that one");
+    wait(&mut fixture, 5.5);
+    assert!(shown(&fixture, "clips.header.name works").is_some(), "the eyes see it");
+}
+
+/// Shows the button "split" of [`split_view`]: a view that replays its last run while nothing it reads changes.
+#[derive(MemoProps)]
+struct Split {}
+
+fn split_view(_: &mut Split, ui: &mut egui::Ui) {
+    let _ = Button::new("Cut").automation_key("split").show(ui);
+}
+
+/// The keyboard on one button, the pointer on another: one explanation, of the one the pointer is on. The keyboard's
+/// comes back after its own wait. The same whether the focused button runs before or after the other, or replays.
+#[trial]
+fn the_explanation_under_the_pointer_comes_before_the_one_of_the_button_the_keyboard_is_on() {
+    for (split_first, memo) in [(true, false), (false, false), (true, true), (false, true)] {
+        let join = Rc::new(Cell::new(Rect::NOTHING));
+        let seen = join.clone();
+        let mut fixture = Fixture::new(move |ui| {
+            let split = |ui: &mut egui::Ui| {
+                if memo {
+                    MemoView::new("split", Split {}, split_view).show(ui);
+                } else {
+                    let _ = Button::new("Cut").automation_key("split").show(ui);
+                }
+            };
+            if split_first {
+                split(ui);
+            }
+            ui.add_space(200.0);
+            seen.set(Button::new("Glue").automation_key("join").show(ui).rect);
+            ui.add_space(200.0);
+            if !split_first {
+                split(ui);
+            }
+        });
+        let case = format!("the focused button first: {split_first}, in a view that replays: {memo}");
+        set_explainer(fixture.ctx(), Some(Explainer::new(5.0, by_state)));
+        fixture.settle();
+        fixture.key(Key::Tab, Modifiers::NONE).idle(2);
+        if !split_first {
+            fixture.key(Key::Tab, Modifiers::NONE).idle(2);
+        }
+        wait(&mut fixture, 5.5);
+        assert!(shown(&fixture, "split works").is_some(), "{case}: the premise, the keyboard's button is explained");
+        hover(&mut fixture, join.get().center());
+        wait(&mut fixture, 5.5);
+        assert!(shown(&fixture, "join works").is_some(), "{case}: the button under the pointer");
+        assert!(shown(&fixture, "split works").is_none(), "{case}: never two boxes");
+        assert!(!fixture.idle(2).next_frame_asked(), "{case}: the two boxes do not keep each other repainting");
+        hover(&mut fixture, Pos2::new(600.0, 700.0));
+        wait(&mut fixture, 4.0);
+        assert!(shown(&fixture, "works").is_none(), "{case}: the keyboard's button starts its wait again");
+        wait(&mut fixture, 1.5);
+        assert!(shown(&fixture, "split works").is_some(), "{case}: and is explained again");
+    }
+}
+
+/// A button that goes away under the pointer gives the explanation back to the button the keyboard is on.
+#[trial]
+fn the_keyboards_button_is_explained_again_when_the_button_under_the_pointer_is_gone() {
+    let (there, join) = (Rc::new(Cell::new(true)), Rc::new(Cell::new(Rect::NOTHING)));
+    let (state, seen) = (there.clone(), join.clone());
+    let mut fixture = Fixture::new(move |ui| {
+        let _ = Button::new("Cut").automation_key("split").show(ui);
+        ui.add_space(200.0);
+        if state.get() {
+            seen.set(Button::new("Glue").automation_key("join").show(ui).rect);
+        }
+    });
+    set_explainer(fixture.ctx(), Some(Explainer::new(5.0, by_state)));
+    fixture.settle();
+    fixture.key(Key::Tab, Modifiers::NONE).idle(2);
+    hover(&mut fixture, join.get().center());
+    wait(&mut fixture, 5.5);
+    assert!(shown(&fixture, "join works").is_some() && shown(&fixture, "split works").is_none(), "the premise");
+    there.set(false);
+    fixture.idle(3);
+    wait(&mut fixture, 5.5);
+    assert!(shown(&fixture, "split works").is_some(), "nothing is under the pointer any more");
+}
+
+/// A name the keyboard's button shows makes way once the explanation under the pointer shows, not before.
+#[trial]
+fn the_name_of_the_keyboards_button_makes_way_for_the_explanation_under_the_pointer() {
+    let (mut fixture, rects, _) = fixture();
+    fixture.key(Key::Tab, Modifiers::NONE).idle(2);
+    wait(&mut fixture, 5.5);
+    assert!(shown(&fixture, SPLIT).is_some(), "the premise");
+    hover(&mut fixture, rects[1].get().center());
+    wait(&mut fixture, 1.0);
+    assert!(shown(&fixture, "Razor").is_some() && shown(&fixture, "Join (J)").is_some(), "both names show, as without explanations");
+    assert!(shown(&fixture, SPLIT).is_none(), "the keyboard's explanation does not");
+    wait(&mut fixture, 4.5);
+    // The name fades out.
+    fixture.idle(20);
+    assert!(shown(&fixture, JOIN).is_some() && shown(&fixture, "Razor").is_none(), "one box");
+}
+
+/// Typing is not a rest: the explanation of the field that takes the text waits until the keys are still.
+#[trial]
+fn typing_in_a_field_keeps_its_explanation_away() {
+    let rect = Rc::new(Cell::new(Rect::NOTHING));
+    let seen = rect.clone();
+    let mut text = String::new();
+    let mut fixture = Fixture::new(move |ui| {
+        seen.set(TextField::new("Search", Bind::bound(&mut text)).automation_key("search").show(ui).response.rect);
+    });
+    set_explainer(fixture.ctx(), Some(Explainer::new(5.0, by_state)));
+    fixture.settle();
+    fixture.click_at(rect.get().center());
+    hover(&mut fixture, Pos2::new(600.0, 700.0));
+    for letter in 0..8 {
+        fixture.type_key(Key::A, "a");
+        wait(&mut fixture, 1.0);
+        assert!(shown(&fixture, "search works").is_none(), "after letter {letter}");
+    }
+    wait(&mut fixture, 5.0);
+    assert!(shown(&fixture, "search works").is_some(), "the keys are still");
+    fixture.type_key(Key::A, "a").idle(1);
+    fixture.advance(1.0).idle(3);
+    assert!(shown(&fixture, "search works").is_none(), "the next letter hides it");
+}
+
+/// The explanation of a switch in a row joins the switch's node where it is in the tree.
+#[trial]
+fn an_explained_toggle_cell_stays_in_its_row_in_the_accessibility_tree() {
+    let (mut fixture, at) = cells();
+    let place = |fixture: &Fixture| {
+        let tree = fixture.tree();
+        let cell = fixture.by_label("Lock Track 0").expect("the lock cell").node;
+        let parent = tree.parent_of_key(cell);
+        let described = tree.update().nodes.iter().find(|(id, _)| id.0 == cell.raw()).is_some_and(|(_, node)| !node.described_by().is_empty());
+        (parent, parent.map(|parent| tree.children_of(parent)), described)
+    };
+    let before = place(&fixture);
+    assert!(before.0.is_some() && !before.2, "the premise: {before:?}");
+    hover(&mut fixture, at[0]);
+    wait(&mut fixture, 5.5);
+    assert!(shown(&fixture, SPLIT).is_some(), "the premise: the cell is explained");
+    let during = place(&fixture);
+    assert_eq!((during.0, &during.1), (before.0, &before.1), "the cell keeps its parent and its place");
+    assert!(during.2, "the box describes the cell");
+}
+
+/// The explanation of a part that is gone fades out without a node for the part.
+#[trial]
+fn a_box_that_fades_out_makes_no_node_for_a_part_that_is_gone() {
+    let narrow = Rc::new(Cell::new(true));
+    let state = narrow.clone();
+    let mut fixture = Fixture::new(move |ui| {
+        let all = [EditCommands::Undo, EditCommands::Redo, EditCommands::Cut, EditCommands::Copy, EditCommands::Paste];
+        let shown = if state.get() { &all[..] } else { &all[..1] };
+        let items = shown.iter().enumerate().map(|(at, command)| BarItem::new(*command).section(at as u16)).collect();
+        let _ = BarItems::new(items).automation_key("tools").show(ui);
+    });
+    set_explainer(fixture.ctx(), Some(Explainer::new(5.0, by_state)));
+    fixture.room(egui::vec2(100.0, 80.0)).settle();
+    let more = fixture.by_label("More").expect("the premise: some items moved into More");
+    hover(&mut fixture, more.center());
+    wait(&mut fixture, 5.5);
+    assert!(shown(&fixture, "tools.more works").is_some(), "the premise: More is explained");
+    narrow.set(false);
+    fixture.idle(1);
+    assert!(shown(&fixture, "tools.more works").is_some(), "the premise: the box fades out");
+    assert_eq!(fixture.tree().role_of(more.node), None, "no node stands for the button that is gone");
+}
+
+/// A row of a menu says what it does by its name. A control inside the menu is explained as anywhere else.
+#[trial]
+fn a_menu_row_is_not_explained_and_a_button_in_the_menu_is() {
+    let mut fixture = Fixture::new(|ui| {
+        let opener = Button::new("Open").show(ui);
+        Menu::new("Edit").opened_by(&opener, Trigger::Click).show(ui, |ui, _| {
+            MenuItem::command(EditCommands::Copy).show(ui);
+            let _ = Button::new("Pin").automation_key("pin").show(ui);
+        });
+    });
+    set_explainer(fixture.ctx(), Some(Explainer::new(5.0, |control| by_state(control).or_else(|| control.command.map(|id| format!("runs {id}"))))));
+    fixture.command_state(EditCommands::Copy, CommandState::new());
+    fixture.settle();
+    let opener = fixture.by_label("Open").expect("the opener");
+    fixture.click(&opener).settle();
+    let row = fixture.by_label("Copy").expect("the menu is open");
+    hover(&mut fixture, row.center());
+    fixture.key(Key::ArrowDown, Modifiers::NONE).idle(2);
+    wait(&mut fixture, 5.5);
+    assert!(shown(&fixture, "runs ").is_none(), "no box beside the row");
+    let tree = fixture.tree();
+    let said = tree.keys().into_iter().filter_map(|node| tree.description_of(node)).any(|text| text.contains("runs "));
+    assert!(!said, "and no description of it");
+    let pin = keyed(&fixture, "pin");
+    hover(&mut fixture, pin);
+    wait(&mut fixture, 5.5);
+    assert!(shown(&fixture, "pin works").is_some(), "the button in the menu");
+}
+
+/// Beside a menu the name's box takes the side and the height the grown card fits in.
+#[trial]
+fn beside_a_menu_the_box_grows_without_jumping() {
+    for (left, top) in [(100.0, 40.0), (550.0, 40.0), (650.0, 40.0), (750.0, 40.0), (850.0, 40.0), (100.0, 500.0), (750.0, 500.0)] {
+        let shown_at = Rc::new(Cell::new(Rect::NOTHING));
+        let seen = shown_at.clone();
+        let mut fixture = Fixture::new(move |ui| {
+            let at = Rect::from_min_size(Pos2::new(left, top), egui::vec2(60.0, 24.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(at), |ui| {
+                let opener = Button::new("Open").show(ui);
+                Menu::new("Edit").opened_by(&opener, Trigger::Click).show(ui, |ui, _| {
+                    seen.set(Button::new("Cut").tooltip("Razor (R)").automation_key("split").show(ui).rect);
+                });
+            });
+        });
+        set_explainer(fixture.ctx(), Some(Explainer::new(5.0, |_| Some([SPLIT; 3].join(" ")))));
+        fixture.window(egui::vec2(1000.0, 600.0)).settle();
+        let opener = fixture.by_label("Open").expect("the opener");
+        fixture.click(&opener).settle();
+        hover(&mut fixture, shown_at.get().center());
+        wait(&mut fixture, 1.0);
+        let (_, small) = shown(&fixture, "Razor").expect("the name");
+        fixture.advance(5.0).idle(1);
+        let (_, big) = shown(&fixture, SPLIT).expect("the explanation");
+        let near = |a: f32, b: f32| (a - b).abs() < 1.5;
+        assert!(near(small.min.x, big.min.x) || near(small.max.x, big.max.x), "menu at {left}, {top}: the same side: {small:?} then {big:?}");
+        assert!(near(small.min.y, big.min.y), "menu at {left}, {top}: the same height: {small:?} then {big:?}");
+        assert!(!big.intersects(shown_at.get()), "menu at {left}, {top}: clear of the button");
+    }
+}
+
+/// In a window with no room beside the menu both boxes stand on the same side of it, clear of the menu.
+#[trial]
+fn with_no_room_beside_a_menu_the_box_grows_on_one_side_of_it() {
+    for top in [20.0, 300.0] {
+        let shown_at = Rc::new(Cell::new(Rect::NOTHING));
+        let seen = shown_at.clone();
+        let mut fixture = Fixture::new(move |ui| {
+            let at = Rect::from_min_size(Pos2::new(90.0, top), egui::vec2(60.0, 24.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(at), |ui| {
+                let opener = Button::new("Open").show(ui);
+                Menu::new("Edit").opened_by(&opener, Trigger::Click).show(ui, |ui, _| {
+                    seen.set(Button::new("Cut").tooltip("Razor (R)").automation_key("split").show(ui).rect);
+                });
+            });
+        });
+        set_explainer(fixture.ctx(), Some(Explainer::new(5.0, |_| Some([SPLIT; 3].join(" ")))));
+        fixture.window(egui::vec2(260.0, 400.0)).settle();
+        let opener = fixture.by_label("Open").expect("the opener");
+        fixture.click(&opener).settle();
+        let button = shown_at.get();
+        hover(&mut fixture, button.center());
+        wait(&mut fixture, 1.0);
+        let (_, small) = shown(&fixture, "Razor").expect("the name");
+        fixture.advance(5.0).idle(1);
+        let (_, big) = shown(&fixture, SPLIT).expect("the explanation");
+        assert_eq!(small.center().y < button.center().y, big.center().y < button.center().y, "at {top}: {button:?}, {small:?} then {big:?}");
+        assert!((small.min.x - big.min.x).abs() < 1.5, "at {top}: the same edge: {small:?} then {big:?}");
+        assert!(!big.intersects(button), "at {top}: clear of the button");
     }
 }
 

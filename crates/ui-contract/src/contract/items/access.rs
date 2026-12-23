@@ -62,6 +62,7 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
                 parent: cell.cell,
             };
             access::report_sub(ctx, &decl);
+            tooltip::join_late(ctx, access::sub_node_id(id, node.part));
         }
     }
 

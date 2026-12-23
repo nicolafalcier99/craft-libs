@@ -214,6 +214,12 @@ pub(crate) trait ShapeHooks<C: Component> {
         None
     }
 
+    /// What the node of `part` tells an app's explanation of it, for a part whose node the shape reports itself: the
+    /// component's `access` does not know it.
+    fn part_facts(&self, _core: &CxCore<'_>, _part: PartRef) -> Option<steps::PartFacts> {
+        None
+    }
+
     /// The axes the shape's body scrolls on, vertical then horizontal.
     fn scrolls(&self, _comp: &C) -> (bool, bool) {
         (false, false)
@@ -653,6 +659,8 @@ pub(crate) trait ErasedPass<'a> {
     fn expanded(&self) -> Option<bool>;
     fn live(&self) -> Option<Politeness>;
     fn position(&self) -> Option<SetPosition>;
+    /// The shape's own facts of `part` ([`ShapeHooks::part_facts`]).
+    fn shape_part_facts(&self, part: PartRef) -> Option<steps::PartFacts>;
     fn scrolls(&self) -> (bool, bool);
     fn overflow(&self) -> f32;
     fn sensed(&mut self);
@@ -1330,6 +1338,7 @@ fn sense_steps(p: &mut Pass<'_, '_, '_>, ui: &mut Ui, (host_at, place): (Option<
         if node {
             steps::report_inert(e.core_ref(), facts);
         }
+        tooltip::let_go(&ctx, id);
         if inspected {
             inspect::close_element(&ctx, id, rect, rect);
         }
@@ -1619,6 +1628,7 @@ fn report_steps(p: &mut Pass<'_, '_, '_>, ui: &mut Ui, env: &Env, h: &HostStep) 
         canvas_control: facts.canvas_control,
         message,
         part_facts: &part_facts,
+        menu_row: tooltip::is_menu_row(facts.role),
     };
     tooltip::run(shared.core_ref(), tip_in);
     // Activations accumulate across the passes of a viewport mount; step 17 fires the bound command once, with the

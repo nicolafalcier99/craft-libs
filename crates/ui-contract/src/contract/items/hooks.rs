@@ -53,6 +53,10 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         true
     }
 
+    fn part_facts(&self, core: &crate::contract::cx::CxCore<'_>, part: craft_behavior::PartRef) -> Option<crate::contract::steps::PartFacts> {
+        self.header.part_facts(core, part)
+    }
+
     /// A collection whose rows run along X is one line; one whose rows run along Y has no line of its own.
     fn first_line(&self, comp: &C, _ctx: &Context, _id: Id, height: f32) -> Option<f32> {
         (comp.items().overflow == Axis::X).then_some(height / 2.0)
