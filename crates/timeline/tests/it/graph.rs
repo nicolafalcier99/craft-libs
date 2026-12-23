@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use craft_behavior::{PartKey, Selection};
 use craft_timeline::ui::{
-    GraphCurve, GraphEditor, GraphKey, GraphKeyDrag, GraphKeyMove, GraphLayout, GraphMode, GraphRange, GraphResize, HandleMove, KeyframeId,
-    KeyframeInterpolation, TimelineView,
+    GraphCurve, GraphEditor, GraphKey, GraphKeyDrag, GraphKeyMove, GraphLayout, GraphMode, GraphRange, GraphResize, GraphScale, HandleMove,
+    KeyframeId, KeyframeInterpolation, TimelineView,
 };
 use craft_timeline::{FrameRate, Tick, TimeFormat, TimeView, format_time};
 use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
@@ -396,35 +396,85 @@ fn grabbing_a_short_live_handle_leaves_it_where_it_is() {
     });
 }
 
-/// Alt breaks the pair and Shift asks for one line, pressed before the drag or during it, and each counts to the end of
-/// the drag. With both, Alt wins.
+const BOTH: Modifiers = Modifiers { alt: true, shift: true, ctrl: false, mac_cmd: false, command: false };
+
+/// Alt breaks the pair and Shift asks for one line for as long as they are held, before the drag or during it: let go,
+/// the drag goes on as it would without them. With both, the one pressed first says which handles move.
 #[trial]
-fn alt_and_shift_count_from_when_they_are_pressed_in_a_live_handle_drag() {
-    for (held, broken, rejoin) in [
-        (Modifiers::NONE, false, false),
-        (Modifiers::ALT, true, false),
-        (Modifiers::SHIFT, false, true),
-        (Modifiers::ALT | Modifiers::SHIFT, true, false),
+fn alt_and_shift_count_while_they_are_held_in_a_live_handle_drag() {
+    let (none, alt, shift) = (Modifiers::NONE, Modifiers::ALT, Modifiers::SHIFT);
+    let (free, alone, joined) = ((false, false), (true, false), (false, true));
+    for steps in [
+        vec![(alt, alone), (none, free), (shift, joined), (none, free)],
+        vec![(alt, alone), (BOTH, alone), (alt, alone), (none, free)],
+        vec![(shift, joined), (BOTH, joined), (shift, joined), (none, free)],
+        vec![(alt, alone), (BOTH, alone), (shift, joined), (BOTH, joined), (alt, alone)],
+        vec![(BOTH, alone)],
     ] {
-        for during in [false, true] {
+        for before in [0, 1, 2] {
             let (mut fixture, _, seen) = live_graph();
             let at = target(&fixture, " outgoing handle").center();
-            if !during {
-                fixture.hold(held);
+            for (held, _) in steps.iter().take(before) {
+                fixture.hold(*held);
+                fixture.frame(vec![moved(at)]);
             }
-            fixture.drag_at_pausing(at, vec2(30.0, -20.0), |fixture| {
-                fixture.hold(held);
-                fixture.frame(vec![moved(at + vec2(31.0, -21.0))]);
-                fixture.hold(Modifiers::NONE);
+            fixture.drag_at_pausing(at, vec2(30.0, -40.0), |fixture| {
+                for (step, (held, asks)) in steps.iter().enumerate().skip(before.saturating_sub(1)) {
+                    fixture.hold(*held);
+                    fixture.frame(vec![moved(at + vec2(31.0, -41.0))]);
+                    let last = *seen.borrow().handles.last().expect("handle drag");
+                    assert_eq!((last.broken, last.rejoin), *asks, "step {step} of {steps:?}, {before} before the drag");
+                    assert!(last.value > 30.0 && last.time > secs(3.0), "Shift holds no axis: {last:?}");
+                }
             });
-            let last = *seen.borrow().handles.last().expect("handle drag");
-            assert_eq!((last.broken, last.rejoin), (broken, rejoin), "{held:?} during the drag: {during}");
-            assert!(last.value > 30.0 && last.time > secs(3.0), "Shift holds no axis: {last:?}");
-            let handle = target(&fixture, " outgoing handle");
-            fixture.drag(&handle, vec2(30.0, -20.0));
+            let (last, asks) = (*seen.borrow().handles.last().expect("handle drag"), steps[steps.len() - 1].1);
+            assert_eq!((last.broken, last.rejoin), asks, "the release keeps what the drag showed: {steps:?}");
+            fixture.hold(none);
+            fixture.frame(Vec::new());
+            fixture.drag(&target(&fixture, " outgoing handle"), vec2(30.0, -20.0));
             let next = *seen.borrow().handles.last().expect("handle drag");
-            assert_eq!((next.broken, next.rejoin), (false, false), "the next drag starts without them");
+            assert_eq!((next.broken, next.rejoin), free, "the next drag starts without them");
         }
+    }
+}
+
+/// The key and the button are let go at about the same time: a key up in the pass of the release takes nothing back.
+#[trial]
+fn a_key_let_go_with_the_button_still_counts() {
+    let (mut fixture, _, seen) = live_graph();
+    let at = target(&fixture, " outgoing handle").center();
+    fixture.hold(Modifiers::ALT);
+    fixture.drag_at_pausing(at, vec2(30.0, -40.0), |fixture| {
+        fixture.hold(Modifiers::NONE);
+    });
+    assert!(seen.borrow().handles.last().expect("handle drag").broken);
+}
+
+/// Shift holds a handle level while the pointer is near its key's height, and lets it go past that. Alt pressed after it
+/// takes the hold away, and pressed before it keeps it.
+#[trial]
+fn shift_holds_a_live_handle_level_until_it_is_pulled_away() {
+    for (first, then, holds) in [
+        (Modifiers::NONE, Modifiers::NONE, false),
+        (Modifiers::SHIFT, Modifiers::SHIFT, true),
+        (Modifiers::ALT, Modifiers::ALT, false),
+        (Modifiers::ALT, BOTH, true),
+        (Modifiers::SHIFT, BOTH, false),
+    ] {
+        let (mut fixture, _, seen) = live_graph();
+        let at = target(&fixture, " outgoing handle").center();
+        fixture.drag_at_pausing(at, vec2(30.0, -40.0), |fixture| {
+            let mut value = |held, by: f32| {
+                fixture.hold(held);
+                fixture.frame(vec![moved(at + vec2(30.0, by))]);
+                seen.borrow().handles.last().expect("handle drag").value
+            };
+            value(first, -40.0);
+            for near in [-3.0, 3.0] {
+                assert_eq!(value(then, near) == 30.0, holds, "{first:?} then {then:?}, {near} points off");
+            }
+            assert!(value(then, -40.0) > 30.0 && value(then, 40.0) < 30.0, "{first:?} then {then:?}: pulled away it follows");
+        });
     }
 }
 
@@ -500,6 +550,46 @@ fn a_held_range_does_not_follow_the_curves() {
     fixture.frame(Vec::new());
     fixture.frame(Vec::new());
     assert!(model.borrow().range.high > 900.0);
+}
+
+/// A graph the user scaled keeps its range whatever its curves do.
+#[trial]
+fn a_graph_scaled_by_hand_does_not_widen() {
+    let (mut fixture, model, _) = graph(GraphLayout::Inline);
+    let set = GraphRange { low: 40.0, high: 60.0, auto_zoom: false, ..model.borrow().range };
+    model.borrow_mut().range = set;
+    fixture.frame(Vec::new());
+    fixture.frame(Vec::new());
+    assert_eq!(model.borrow().range, set);
+}
+
+/// The scale beside a graph makes its curves larger by a drag up and smaller by one down, as the arrow keys do, and a
+/// double-click fits them.
+#[trial]
+fn the_scale_beside_a_graph_scales_it() {
+    let fit = (0.0, 100.0);
+    let wide = GraphRange { low: -20.0, high: 4000.0, ..GraphRange::default() };
+    let range = Rc::new(RefCell::new(wide));
+    let shown = range.clone();
+    let mut fixture = Fixture::new(move |ui| {
+        let mut range = shown.borrow_mut();
+        GraphScale::new("Value", GraphMode::Value, "4000").low("-20").plot_height(120.0_f32).scales(Bind::bound(&mut *range), fit).show(ui);
+    });
+    fixture.room(vec2(200.0, 200.0));
+    fixture.settle();
+    let at = fixture.by_label("Value, Drag up or down to scale the graph, double-click to fit it").expect("the scale").center();
+    let span = |range: &Rc<RefCell<GraphRange>>| range.borrow().high - range.borrow().low;
+    fixture.drag_at(at, vec2(0.0, -40.0));
+    let nearer = span(&range);
+    assert!(nearer < wide.high - wide.low && range.borrow().low <= fit.0 && range.borrow().high >= fit.1, "{:?}", range.borrow());
+    assert!(!range.borrow().auto_zoom);
+    fixture.key(Key::ArrowDown, Modifiers::NONE);
+    let farther = span(&range);
+    assert!(farther > nearer, "an arrow down shows more");
+    fixture.key(Key::ArrowUp, Modifiers::NONE);
+    assert!(span(&range) < farther);
+    fixture.click_at(at).click_at(at);
+    assert_eq!((range.borrow().low, range.borrow().high, range.borrow().auto_zoom), (fit.0, fit.1, true));
 }
 
 /// The grip under a graph makes it taller by a drag and by the arrow keys, and no shorter than a short plot.

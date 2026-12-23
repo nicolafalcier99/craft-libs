@@ -2,6 +2,7 @@
 //! graph; a range that differs across a selection; and one the check refuses.
 
 use super::resize::GRIP;
+use super::scale::SCALE;
 use super::{GraphCurve, GraphEditor, GraphKey, GraphLayout, GraphMode, GraphRange, GraphResize, GraphScale};
 use crate::time::{Tick, TimeView};
 use crate::timecode::TimeFormat;
@@ -178,14 +179,36 @@ fn graph_inline_speed(ui: &mut Ui, data: &mut StoryData) -> StoryOutput {
     out
 }
 
-#[story(GraphScale, covers = [Default], drive = Drive::Never)]
+#[story(GraphScale<'static>, covers = [Default], drive = Drive::Never)]
 fn graph_scale_value(ui: &mut Ui, _: &mut StoryData) -> StoryOutput {
     GraphScale::new("Value", GraphMode::Value, "1532.0").low("168.0").legend(["X", "Y"]).show(ui).into()
 }
 
-#[story(GraphScale, covers = [], drive = Drive::Never)]
+#[story(GraphScale<'static>, covers = [], drive = Drive::Never)]
 fn graph_scale_speed(ui: &mut Ui, _: &mut StoryData) -> StoryOutput {
     GraphScale::new("Velocity", GraphMode::Speed, "209.4/s").show(ui).into()
+}
+
+#[story(GraphScale<'static>, covers = [], drive = Drive::Drag(Grip::part(SCALE.at(0)).toward(Vec2::Y)))]
+fn graph_scale_that_scales(ui: &mut Ui, data: &mut StoryData) -> StoryOutput {
+    let (range, range_at) = data.value_at("range", GraphRange::default());
+    let (low, high) = (format!("{:.1}", range.low), format!("{:.1}", range.high));
+    GraphScale::new("Value", GraphMode::Value, high).low(low).scales(range_at.bind(range), (0.0, 100.0)).show(ui).into()
+}
+
+#[story(GraphScale<'static>, covers = [Mixed], drive = Drive::Never)]
+fn graph_scale_of_ranges_that_differ(ui: &mut Ui, data: &mut StoryData) -> StoryOutput {
+    let (range, range_at) = data.value_at("range", Mixed::<GraphRange>::Mixed);
+    GraphScale::new("Value", GraphMode::Value, "100.0").low("0.0").scales(range_at.bind_mixed(range), (0.0, 100.0)).show(ui).into()
+}
+
+#[story(GraphScale<'static>, covers = [Invalid], drive = Drive::Never)]
+fn graph_scale_wider_than_the_limit(ui: &mut Ui, data: &mut StoryData) -> StoryOutput {
+    let (range, range_at) = data.value_at("range", GraphRange { high: WIDEST + 1.0, ..GraphRange::default() });
+    let narrow = |range: &GraphRange| {
+        if range.high - range.low > WIDEST { Validity::Refuse(Message::new("The range is wider than the graph shows")) } else { Validity::Ok }
+    };
+    GraphScale::new("Value", GraphMode::Value, "201.0").low("0.0").scales(range_at.bind(range).check(narrow), (0.0, 100.0)).show(ui).into()
 }
 
 #[story(GraphResize<'static>, covers = [Default], drive = Drive::Drag(Grip::part(GRIP.at(0)).toward(Vec2::Y)))]

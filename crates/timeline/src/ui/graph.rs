@@ -25,6 +25,7 @@ use craft_ui::contract::{
 use craft_ui::primitives::{Dashes, GridInk, GridLines, IconSpec, PaintShape, RectSide, RuleKind, StrokeWidth, TextRun, TickRank};
 use craft_ui::runtime::env::Label;
 use craft_ui::runtime::focus::KeyUse;
+use craft_ui::runtime::pointer::mods;
 use craft_ui::style::{ComponentStyle, Flags, FocusLook, Resolve as _, State, StateMix, Stateful, States, StyleColor, StyleCx, TextLook, TypeRole};
 use egui::{Color32, CornerRadius, Pos2, Rect, Response, Vec2};
 use std::ops::Deref;
@@ -87,6 +88,7 @@ craft_ui::words! {
         easy_ease_out: "graphEditor.easyEaseOut" = "Easy Ease Out (Ctrl+Shift+F9)";
         handle_in: "graphEditor.handleIn" = "incoming handle";
         handle_out: "graphEditor.handleOut" = "outgoing handle";
+        scale: "graphEditor.scale" = "Drag up or down to scale the graph, double-click to fit it";
     }
 }
 
@@ -194,7 +196,8 @@ pub struct GraphRange {
     pub high: f64,
     /// Which graph shows.
     pub mode: GraphMode,
-    /// The range follows the shown curves (After Effects' Auto-zoom graph height).
+    /// The range follows the shown curves (After Effects' Auto-zoom graph height). An inline graph's widens to them; off,
+    /// it stays as the user scaled it ([`GraphScale::scales`]).
     pub auto_zoom: bool,
     /// Show only the selected properties' curves; otherwise all animated ones.
     pub selected_only: bool,
@@ -246,9 +249,9 @@ pub struct HandleMove {
     pub time: Tick,
     /// The handle's new value.
     pub value: f64,
-    /// The two handles of the key move independently (Alt held).
+    /// The two handles of the key move independently (Alt held; in a [`live`](GraphEditor::live) graph, not after Shift).
     pub broken: bool,
-    /// The two handles of the key go back in one line (Shift held, and Alt not); a [`live`](GraphEditor::live) graph's.
+    /// The two handles of the key go back in one line (Shift held, and not after Alt); a live graph's.
     pub rejoin: bool,
     /// The handle's reach as a share of its segment, clamped to 0.01 to 1.
     pub influence: f64,
@@ -262,8 +265,8 @@ pub enum GraphLayout {
     #[default]
     Full,
     /// No bottom bar and a fixed mode: a key drag moves the value only, a handle drag keeps its value and sets the
-    /// influence, and the wheel does not zoom. A property row's graph: the range widens to hold the curves and keeps
-    /// that height while shown, the plot draws no grid or value labels (the row's list cell names the range), and its
+    /// influence, and the wheel does not zoom. A property row's graph: with auto-zoom the range widens to hold the curves
+    /// and keeps that height while shown, the plot draws no grid or value labels (the row's list cell names the range), and its
     /// keys are dots.
     Inline,
 }
@@ -470,7 +473,6 @@ enum Hold {
         time: Tick,
         value: f64,
         broken: bool,
-        rejoin: bool,
         range: (f64, f64),
     },
     Marquee(MarqueeSelect<KeyframeId>),
@@ -483,6 +485,39 @@ impl Hold {
             Hold::Keys { range, .. } | Hold::Handle { range, .. } => Some(*range),
             Hold::Idle | Hold::Marquee(_) => None,
         }
+    }
+}
+
+/// What Alt and Shift ask of a handle in a live graph while they are held. The one pressed first says which handles
+/// move: Alt this one alone, Shift both in one line. Shift also holds a handle near level, except after it Alt is
+/// pressed too. Let go, a key asks for nothing any more, also during a drag.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum HandleKeys {
+    #[default]
+    None,
+    Alone {
+        level: bool,
+    },
+    Joined {
+        level: bool,
+    },
+}
+
+impl HandleKeys {
+    /// The state once `alt` and `shift` are held as given, after this one. Both pressed at once count as Alt first.
+    fn next(self, alt: bool, shift: bool) -> Self {
+        match (alt, shift) {
+            (false, false) => HandleKeys::None,
+            (true, false) => HandleKeys::Alone { level: false },
+            (false, true) => HandleKeys::Joined { level: true },
+            (true, true) if matches!(self, HandleKeys::Joined { .. }) => HandleKeys::Joined { level: false },
+            (true, true) => HandleKeys::Alone { level: true },
+        }
+    }
+
+    /// Whether a handle near level stays level.
+    fn level(self) -> bool {
+        matches!(self, HandleKeys::Alone { level: true } | HandleKeys::Joined { level: true })
     }
 }
 
@@ -521,6 +556,8 @@ pub struct GraphEditorStyle {
     key_side: f32,
     /// A key's and a handle's pointer reach.
     hit: f32,
+    /// How far from its key's height a handle Shift holds level lets go.
+    level_reach: f32,
     /// Between the buttons of a group, and between groups.
     gap: f32,
     section_gap: f32,
@@ -590,9 +627,11 @@ pub struct GraphEditor<'a> {
     layout: GraphLayout,
     /// The host puts every update of a drag into `curves`, so the curve follows the pointer: the editor shifts no key
     /// itself. In an inline graph a handle then moves in time and in value, on its own side of its key and no further
-    /// than the neighbour (past it, at the pointer's slope), Alt breaks the pair and Shift puts it back in one line
-    /// ([`HandleMove::rejoin`]), also when pressed during the drag; and the range keeps still while the drag runs. A
-    /// speed graph's handles lie level, each at its own speed, which is the pointer's also past the neighbour.
+    /// than the neighbour (past it, at the pointer's slope); and the range keeps still while the drag runs. Alt breaks
+    /// the pair ([`HandleMove::broken`]) and Shift puts it in one line ([`HandleMove::rejoin`]) as long as they are held:
+    /// let go during the drag, it goes on as without them. With both, the one pressed first counts. Shift also holds a
+    /// handle near its key's height level, until the pointer is clearly past it; Alt pressed after it lets the pair move
+    /// freely. A speed graph's handles lie level, each at its own speed, which is the pointer's also past the neighbour.
     #[prop]
     live: bool,
     /// An inline graph's range stays as given, whatever its curves do: while a drag in another graph changes them.
@@ -768,6 +807,19 @@ impl<'a> GraphEditor<'a> {
     /// The handles: a drag moves one, or with Alt breaks the pair.
     fn press_handles(&mut self, cx: &mut Cx<'_, Self>, hold: &Hold, axis: &TimeAxis, frame: &Frame, left: f32, shown_range: (f64, f64)) {
         let level = self.level(cx.value());
+        // Alt and Shift are followed before the press too: which came first counts. A release keeps what the last pass of
+        // its drag showed, as the hand lets go of the button and of the key at about the same time.
+        let held = {
+            let released = (0..self.keys_in_order().count()).flat_map(|n| [handle_index(n, 0), handle_index(n, 1)]).any(|index| {
+                cx.part_if_declared(HANDLE.at(index)).is_some_and(|part| matches!(part.press.phase, PressPhase::Release { click: false, .. }))
+            });
+            let mods = mods(&cx.ctx);
+            let held = cx.memory::<HandleKeys>();
+            if !released {
+                *held = held.next(mods.alt, mods.shift);
+            }
+            *held
+        };
         let handles: Vec<_> = self
             .keys_of_curves()
             .flat_map(|(n, curve, key)| {
@@ -785,22 +837,15 @@ impl<'a> GraphEditor<'a> {
             if !primary(&press) {
                 continue;
             }
-            let (grab_time, grab_value, mut broken, mut rejoin) = match hold {
+            let (grab_time, grab_value, broken) = match hold {
                 // a drag that starts keeps nothing of the one before it
-                Hold::Handle { time, value, broken, rejoin, .. } if !matches!(press.phase, PressPhase::DragStart { .. }) => {
-                    (*time, *value, *broken, *rejoin)
-                }
-                _ => (time, value, press.mods.alt, false),
+                Hold::Handle { time, value, broken, .. } if !matches!(press.phase, PressPhase::DragStart { .. }) => (*time, *value, *broken),
+                _ => (time, value, press.mods.alt),
             };
             let free = self.live && self.layout == GraphLayout::Inline;
-            if self.live {
-                // a key pressed during the drag counts from then on, and Alt wins over Shift
-                broken |= press.mods.alt;
-                rejoin = (rejoin || press.mods.shift) && !broken;
-                if let Some(Hold::Handle { broken: held, rejoin: line, .. }) = cx.press_slot::<Hold>().as_mut() {
-                    (*held, *line) = (broken, rejoin);
-                }
-            }
+            let (now_broken, rejoin) =
+                if self.live { (matches!(held, HandleKeys::Alone { .. }), matches!(held, HandleKeys::Joined { .. })) } else { (broken, false) };
+            let reach = if held.level() && !level { cx.style.level_reach } else { 0.0 };
             let at = |dt: Tick, dv: f64| {
                 let proposed = grab_time + dt;
                 let direction = if side == 0 { -1 } else { 1 };
@@ -812,6 +857,9 @@ impl<'a> GraphEditor<'a> {
                     let away = (proposed - key_time).0 * direction;
                     let length = segment.map_or(away.max(nearest), |segment| away.max(nearest).min(segment.0));
                     let mut value = grab_value + dv;
+                    if (frame.y_of(value) - frame.y_of(key_value)).abs() < reach {
+                        value = key_value;
+                    }
                     if away > length && !level {
                         // the handle ends at the neighbour and still points at the pointer
                         value = key_value + (value - key_value) * length as f64 / away as f64;
@@ -830,11 +878,11 @@ impl<'a> GraphEditor<'a> {
                         None => (proposed, value, 1.0),
                     }
                 };
-                HandleMove { key: id, side: side_of(side), time, value, broken, rejoin, influence }
+                HandleMove { key: id, side: side_of(side), time, value, broken: now_broken, rejoin, influence }
             };
             match press.phase {
                 PressPhase::DragStart { .. } => {
-                    *cx.press_slot::<Hold>() = Some(Hold::Handle { time, value, broken, rejoin, range: shown_range });
+                    *cx.press_slot::<Hold>() = Some(Hold::Handle { time, value, broken, range: shown_range });
                     self.handle = Some(DragEvent::Begin(at(Tick::ZERO, 0.0)));
                 }
                 PressPhase::Drag { start, pos, .. } | PressPhase::Release { start, pos, click: false, .. } => {
@@ -866,7 +914,7 @@ impl<'a> GraphEditor<'a> {
 
     fn inline_range(&self, range: &GraphRange) -> GraphRange {
         // a live graph's curves change under the drag, which its range outlasts
-        if self.hold_range || self.live && self.frozen.is_some() {
+        if self.hold_range || !range.auto_zoom || self.live && self.frozen.is_some() {
             return *range;
         }
         let auto = auto_range(self.curves, range.mode);
@@ -1011,6 +1059,7 @@ impl Component for GraphEditor<'_> {
             control: cx.control().height,
             key_side: tokens.size.handle.sm,
             hit: tokens.size.hit.target,
+            level_reach: tokens.size.handle.md,
             gap: tokens.space.gap.inline,
             section_gap: tokens.space.gap.section,
             pad: tokens.space.gap.inline,
