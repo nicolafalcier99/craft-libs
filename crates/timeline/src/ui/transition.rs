@@ -245,11 +245,11 @@ pub struct TransitionSpans<'a> {
 
 const A: PartKey = PartKey::new("a");
 const B: PartKey = PartKey::new("b");
-/// How high a small row's transition bar stands at rest and while hovered or selected, the narrowest it is painted, and
-/// the posts at a selected bar's ends.
+/// How high a small row's transition bar stands at rest and while hovered or selected, and the narrowest it is painted.
 const BAR: f32 = 3.0;
 const BAR_UP: f32 = 5.0;
 const BAR_NARROWEST: f32 = 2.0;
+/// The size of the post at each end of a selected bar.
 const POST: Vec2 = vec2(2.0, 10.0);
 const LANE_SPAN: PartKey = PartKey::new("span");
 const LANE_IN: PartKey = PartKey::new("span.in");
