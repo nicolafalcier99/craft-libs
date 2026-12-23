@@ -29,7 +29,7 @@ use craft_ui::style::{ComponentStyle, DataColor, Stateful, States, StyleColor, S
 use egui::{CornerRadius, Pos2, Rect, Response, Vec2, pos2};
 
 use super::transition::{TransitionContent, TransitionInfo, TransitionSpanEvents, TransitionSpans};
-use super::value_line::{self, ValueLine, ValueLineEdit, ValueLineLook};
+use super::value_line::{self, LineKey, ValueLine, ValueLineEdit, ValueLineLook};
 use super::view::{TimelineLook, TimelineWords, time_axis};
 use super::{TimeAxis, label_palette};
 use crate::clips::{ClipEdge, ClipEdit, EdgeHit, EdgeZones, SnapTargets, TrimKind, edge_at, edge_zone, selection_trim, snap_time_except};
@@ -205,6 +205,17 @@ pub enum LineOwner {
     Clip(ClipId),
     /// A track's line.
     Track(TrackId),
+}
+
+/// The band a value line is drawn in, over the clips of `lane`: the height under their name band, which `name_band` high
+/// stands over at least `least_picture`; the whole height where the lane is too short for both.
+fn line_band(lane: Rect, name_band: f32, least_picture: f32) -> Rect {
+    if lane.height() >= name_band + least_picture { lane.with_min_y(lane.top() + name_band) } else { lane }
+}
+
+/// The keys a box can pick on the value line `info` of `clip`, over the clips of `lane`, and where their glyphs are.
+pub(super) fn boxed_line_keys(clip: ClipId, info: ValueLineInfo<'_>, lane: Rect, axis: &TimeAxis, look: &ClipLook) -> Vec<(LineKey, Rect)> {
+    ValueLine::new(LineOwner::Clip(clip), info, line_band(lane, look.name_band, look.zones.edge)).boxed_keys(axis, &look.lines)
 }
 
 /// The tiles of a clip's thumbnails at the settled zoom, stretched while a zoom eases: `(x, width, time)`.
@@ -567,16 +578,20 @@ pub struct ClipLaneEvents {
     pub marquee: Option<MarqueeSelect<ClipId>>,
     /// The marquee ended in this pass (released): its last position is in [`marquee`](Self::marquee).
     pub marquee_ended: bool,
+    /// The marquee takes the keys of the value lines it covers, not the clips: the Pen tool's, from anywhere on the lane.
+    pub marquee_keys: bool,
+    /// A press on a key of a value line picked it.
+    pub select_keys: Option<SelectionChange<LineKey>>,
 }
 
-/// A marquee under way on empty lane space, kept from the drag start to the release, and whether Alt left the linked
-/// partners out.
+/// A marquee under way, kept from the drag start to the release, whether Alt left the linked partners out, and whether it
+/// takes keys, not clips.
 #[derive(Clone)]
-struct Sweep(MarqueeSelect<ClipId>, bool);
+struct Sweep(MarqueeSelect<ClipId>, bool, bool);
 
 impl Default for Sweep {
     fn default() -> Self {
-        Sweep(MarqueeSelect::begin(Pos2::ZERO, craft_keymap::Mods::NONE, Vec::new()), false)
+        Sweep(MarqueeSelect::begin(Pos2::ZERO, craft_keymap::Mods::NONE, Vec::new()), false, false)
     }
 }
 
@@ -779,7 +794,7 @@ pub enum ClipFill {
 ///   the selection, the edit points' too (Shift or Cmd/Ctrl keeps it); a drag from it sweeps a marquee (Alt leaves the
 ///   linked partners out).
 /// - Track Select reports the press time and moves what the host picked; Hand and a middle drag pan; Zoom reports a
-///   click's time (Alt: out); Pen adds keys on the value lines.
+///   click's time (Alt: out); Pen adds keys on the value lines, and its marquee, from anywhere on the lane, takes keys.
 /// - A locked track draws stripes over its clips (over its whole lane under [`TimelineLook::Video`]) and its clips take
 ///   no press. Under [`LockedClips::Pickable`] a click still picks and a secondary click still asks for a menu, but a
 ///   drag of an editing tool starts no gesture and is reported as [`refused`](ClipLaneEvents::refused).
@@ -1030,8 +1045,7 @@ impl<'a> ClipLane<'a> {
         // A line measures its times from its band's left, so a band is the lane's width over the height under the name
         // band (the whole height where it is too short for both), so a press on a clip's name is the clip's.
         let band = |body: Rect| {
-            let top = if geometry.splits(body.height()) { body.top() + geometry.name_band } else { body.top() };
-            Rect::from_min_max(pos2(geometry.lane.left(), top), pos2(geometry.lane.right(), body.bottom()))
+            line_band(body.with_min_x(geometry.lane.left()).with_max_x(geometry.lane.right()), geometry.name_band, geometry.least_picture)
         };
         if let Some(info) = &self.track_line {
             return geometry.track.map(|track| vec![(LineOwner::Track(track), info.clone(), band(geometry.lane))]).unwrap_or_default();
@@ -1249,7 +1263,7 @@ impl<'a> ClipLane<'a> {
         }
         self.run_lines(cx, axis, look, &geometry, &mut events);
         self.run_picks(cx, &geometry, &mut events);
-        self.run_marquee(cx, &geometry, &mut events);
+        self.run_marquee(cx, &geometry, pressing.map(|(_, press)| press), &mut events);
         self.run_context(cx, &geometry, &mut events);
         events
     }
@@ -1267,6 +1281,9 @@ impl<'a> ClipLane<'a> {
             let line = ValueLine::new(owner, info, band).grid(self.grid).update(axis, &look.lines, self.tool == TimelineTool::Pen, cx);
             if events.line.is_none() {
                 events.line = line.edit.map(|edit| (owner, edit));
+            }
+            if events.select_keys.is_none() {
+                events.select_keys = line.select;
             }
             // A clip's line passes its click to its clip; a track's line to the clip at the press point, or none over a gap.
             if events.select.is_none()
@@ -1424,19 +1441,22 @@ impl<'a> ClipLane<'a> {
     }
 
     /// A drag from empty lane space sweeps a marquee (Shift adds, Cmd/Ctrl toggles; Alt leaves the linked partners out
-    /// and reports [`unlinked`](ClipLaneEvents::unlinked)); Esc restores the selection it started from.
-    fn run_marquee<C: Component>(&self, cx: &mut Cx<'_, C>, geometry: &Lane<'_>, events: &mut ClipLaneEvents) {
-        let press = cx.part_if_declared(BACKDROP).map(|result| result.press);
+    /// and reports [`unlinked`](ClipLaneEvents::unlinked)); Esc restores the selection it started from. The Pen tool, which
+    /// works the value lines and moves no clip, sweeps one from a clip too (`pressing`, the press on the lane's clips or
+    /// its empty space), and its marquee takes keys.
+    fn run_marquee<C: Component>(&self, cx: &mut Cx<'_, C>, geometry: &Lane<'_>, pressing: Option<PressState>, events: &mut ClipLaneEvents) {
+        let keys = self.tool == TimelineTool::Pen;
+        let press = if keys { pressing } else { cx.part_if_declared(BACKDROP).map(|result| result.press) };
         match press.map(|press| press.phase) {
             Some(PressPhase::DragStart { start, pos, .. })
-                if start.button == PointerButton::Primary && self.tool.sweeps() && geometry.clip_at(start.origin.x).is_none() =>
+                if start.button == PointerButton::Primary && self.tool.sweeps() && (keys || geometry.clip_at(start.origin.x).is_none()) =>
             {
                 let mods = press.map_or(craft_keymap::Mods::NONE, |press| press.mods);
                 // Alt picks without the partners here, so it does not subtract: the other modifiers pick the mode.
                 let mode = MarqueeMode::of(craft_keymap::Mods { alt: false, ..mods });
                 let mut marquee = MarqueeSelect::begin_as(start.origin, mode, self.selection.to_vec());
                 marquee.update(pos);
-                *cx.press_slot::<Sweep>() = Some(Sweep(marquee, mods.alt));
+                *cx.press_slot::<Sweep>() = Some(Sweep(marquee, mods.alt, keys));
             }
             Some(PressPhase::Drag { pos, .. }) => {
                 if let Some(sweep) = cx.press_slot::<Sweep>().as_mut() {
@@ -1452,15 +1472,16 @@ impl<'a> ClipLane<'a> {
             // The press is no longer the lane's (the panel took it over): neither is the marquee it swept.
             Some(PressPhase::Idle | PressPhase::Hover) | None => *cx.press_slot::<Sweep>() = None,
             Some(PressPhase::Cancel { .. }) => {
-                if let Some(Sweep(marquee, _)) = cx.press_slot::<Sweep>().take() {
+                if let Some(Sweep(marquee, _, false)) = cx.press_slot::<Sweep>().take() {
                     let base = marquee.cancel();
                     events.select = Some(if base.is_empty() { SelectionChange::Clear } else { SelectionChange::Set(base) });
                 }
             }
             _ => {}
         }
-        if let Some(Sweep(marquee, unlinked)) = cx.press_slot::<Sweep>().clone() {
+        if let Some(Sweep(marquee, unlinked, keys)) = cx.press_slot::<Sweep>().clone() {
             events.marquee = Some(marquee);
+            events.marquee_keys = keys;
             events.unlinked |= unlinked;
         }
         if events.marquee_ended {

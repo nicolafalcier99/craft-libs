@@ -229,6 +229,10 @@ pub struct ValueLineInfo<'a> {
     /// pointer is going, across or up and down. `false` leaves Shift to a host that gives it a meaning of its
     /// own on this line (moving the level of several lines together): the key then moves both ways.
     pub shift_locks_axis: bool,
+    /// The host moves its [`selected`](ValueKey::selected) keys together, on this line and on others: a drag of one of
+    /// them is reported as where the pointer takes that key, not kept between its neighbours, and the host keeps the keys
+    /// it moves in order. `false`, the default, keeps every dragged key between its neighbours.
+    pub moves_selected: bool,
 }
 
 impl<'a> ValueLineInfo<'a> {
@@ -237,12 +241,18 @@ impl<'a> ValueLineInfo<'a> {
 
     /// A line through `points` with `keys`, automation key `key`.
     pub const fn new(points: &'a [(Tick, f32)], keys: &'a [ValueKey], key: &'a str) -> Self {
-        ValueLineInfo { points, keys, name: None, text: None, key, key_cover: Some(Self::KEY_COVER), shift_locks_axis: true }
+        ValueLineInfo { points, keys, name: None, text: None, key, key_cover: Some(Self::KEY_COVER), shift_locks_axis: true, moves_selected: false }
     }
 
     /// Whether Shift keeps a dragged key to one axis (the default); `false` leaves Shift to the host on this line.
     pub const fn shift_locks_axis(mut self, locks: bool) -> Self {
         self.shift_locks_axis = locks;
+        self
+    }
+
+    /// Whether the host moves the selected keys together (see [`moves_selected`](Self::moves_selected)).
+    pub const fn moves_selected(mut self, together: bool) -> Self {
+        self.moves_selected = together;
         self
     }
 
@@ -274,12 +284,20 @@ pub struct ValueKey {
     pub at: Tick,
     /// The key's position, 0 to 1.
     pub position: f32,
+    /// The key is one of the keys the host has selected: drawn larger and in the accent.
+    pub selected: bool,
 }
 
 impl ValueKey {
     /// A key at `at` with `position`.
     pub const fn new(at: Tick, position: f32) -> Self {
-        ValueKey { at, position }
+        ValueKey { at, position, selected: false }
+    }
+
+    /// Whether the key is selected.
+    pub const fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
     }
 }
 
@@ -408,6 +426,14 @@ pub trait TimelineModel {
     fn track_line(&self, track: TrackId) -> Option<ValueLineInfo<'_>> {
         let _ = track;
         None
+    }
+
+    /// The selected keys of the clips' value lines, on every track: what a box drawn with Shift or Cmd held over keys
+    /// adds to or takes from. A host that keeps such a selection also marks the keys ([`ValueKey::selected`]) and takes
+    /// [`TimelineEdit::SelectLineKeys`](crate::ui::TimelineEdit::SelectLineKeys).
+    #[cfg(feature = "ui")]
+    fn selected_line_keys(&self) -> Vec<crate::ui::LineKey> {
+        Vec::new()
     }
 
     /// The transitions over the cuts of `track` in `visible`.

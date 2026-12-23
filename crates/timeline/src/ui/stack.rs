@@ -11,7 +11,7 @@
 
 use super::clips::{ClipLane, ClipLaneEvents, ClipLook, ContextTarget, LaneStep, LineOwner, context_menu};
 use super::transition::TransitionSpanEvents;
-use super::value_line::ValueLineEdit;
+use super::value_line::{LineKey, ValueLineEdit};
 use super::view::{TimelineLook, TimelineWords, time_axis};
 use super::{DragEvent, LabelPalette, label_palette};
 use crate::clips::ClipEdit;
@@ -657,6 +657,10 @@ pub struct TrackEvent {
     pub marquee: Option<MarqueeSelect<ClipId>>,
     /// The marquee was released in this pass.
     pub marquee_ended: bool,
+    /// The marquee takes keys of value lines, not clips.
+    pub marquee_keys: bool,
+    /// A press on a key of a value line picked it.
+    pub select_keys: Option<SelectionChange<LineKey>>,
 }
 
 /// The pointer of a clip move drag over the row that holds the dragged clips: the panel works the track change out
@@ -1264,6 +1268,8 @@ impl Component for TrackRow<'_> {
             self.event.snapped_at = events.snapped_at;
             self.event.marquee = events.marquee;
             self.event.marquee_ended = events.marquee_ended;
+            self.event.marquee_keys = events.marquee_keys;
+            self.event.select_keys = events.select_keys;
             self.event.pointer = events.pointer_y.map(|y| MovePointer { y, row: self.row() });
             self.event.move_start = events.move_start;
         }

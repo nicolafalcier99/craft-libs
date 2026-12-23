@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use craft_behavior::{CancelReason, EditEvent, Mixed, SelectionChange};
-use craft_timeline::ui::{ContextTarget, LineOwner, Timeline, TimelineEdit, TimelineTool, ValueLineEdit};
+use craft_timeline::ui::{ContextTarget, LineKey, LineOwner, Timeline, TimelineEdit, TimelineTool, ValueLineEdit};
 use craft_timeline::{
     ClipId, ClipInfo, FrameRate, Tick, TimeFormat, TimeRange, TimeView, TimelineModel, TrackId, TrackInfo, TrackKind, ValueKey, ValueLineInfo,
 };
@@ -47,6 +47,8 @@ struct Model {
     over: Option<(f64, f64)>,
     /// A third clip, without a line, listed after the second, over this time.
     next: Option<(f64, f64)>,
+    /// The host moves the selected keys together.
+    together: bool,
 }
 
 impl Model {
@@ -119,13 +121,17 @@ impl TimelineModel for Model {
                 Some(text) => line.text(text),
                 None => line,
             };
-            let line = line.shift_locks_axis(!self.shift_taken);
+            let line = line.shift_locks_axis(!self.shift_taken).moves_selected(self.together);
             self.key_cover.map_or(line.clone(), |cover| line.keys_hide_past(cover))
         })
     }
 
     fn track_line(&self, track: TrackId) -> Option<ValueLineInfo<'_>> {
         (track == A1 && self.on_track).then(|| ValueLineInfo::new(&self.points, &self.keys, "timeline.track.1.volume").name("Track volume"))
+    }
+
+    fn selected_line_keys(&self) -> Vec<LineKey> {
+        self.keys.iter().filter(|key| key.selected).map(|key| LineKey::new(LineOwner::Clip(ALPHA), key.at)).collect()
     }
 
     fn edit_grid(&self, track: TrackId) -> Option<FrameRate> {
@@ -161,6 +167,7 @@ fn panel_at(view: TimeView) -> (Fixture, Rc<RefCell<Model>>, Rc<RefCell<Seen>>) 
         shift_taken: false,
         over: None,
         next: None,
+        together: false,
     };
     model.redraw();
     let model = Rc::new(RefCell::new(model));
@@ -175,6 +182,16 @@ fn panel_at(view: TimeView) -> (Fixture, Rc<RefCell<Model>>, Rc<RefCell<Seen>>) 
         for edit in &out.edits {
             match edit {
                 TimelineEdit::Select { change: SelectionChange::Set(clips), .. } => model.selection = clips.clone(),
+                TimelineEdit::SelectLineKeys(change) => {
+                    for key in &mut model.keys {
+                        let this = LineKey::new(LineOwner::Clip(ALPHA), key.at);
+                        key.selected = match change {
+                            SelectionChange::Set(keys) => keys.contains(&this),
+                            SelectionChange::Toggle(toggled) => key.selected != (*toggled == this),
+                            _ => false,
+                        };
+                    }
+                }
                 TimelineEdit::Line { edit: EditEvent::Set { after, .. }, .. } => {
                     match after {
                         ValueLineEdit::AddKey { at, position, .. } => model.keys.push(ValueKey::new(*at, *position)),
@@ -1284,5 +1301,102 @@ fn panning_at_the_edge_zoom_does_not_hide_the_keys() {
     for step in 0..200 {
         let start = Tick::from_seconds_f64(0.01 * f64::from(step));
         assert!(key_shown_at(&mut fixture, start, edge), "the key hides at {edge} points a second with the view panned to {start:?}");
+    }
+}
+
+/// The times (seconds) of the keys the host has selected.
+fn selected(model: &Rc<RefCell<Model>>) -> Vec<f64> {
+    model.borrow().keys.iter().filter(|key| key.selected).map(|key| key.at.seconds()).collect()
+}
+
+/// A click on a key selects it alone, a click with Shift or Cmd adds a key or takes it out, and none of them selects the
+/// clip under the line or moves the key.
+#[trial]
+fn clicks_select_keys_and_shift_or_cmd_add_and_take_out() {
+    let (mut fixture, model, seen) = panel();
+    let place = Place::of(&fixture);
+    for (held, at, want) in [
+        (Modifiers::NONE, 3.0, vec![3.0]),
+        (Modifiers::SHIFT, 5.0, vec![3.0, 5.0]),
+        (Modifiers::SHIFT, 3.0, vec![5.0]),
+        (Modifiers::COMMAND, 3.0, vec![3.0, 5.0]),
+        (Modifiers::NONE, 5.0, vec![5.0]),
+    ] {
+        fixture.hold(held);
+        fixture.click_at(place.at(at));
+        fixture.hold(Modifiers::NONE);
+        fixture.settle();
+        assert_eq!(selected(&model), want, "a click at {at} s with {held:?}");
+    }
+    assert!(model.borrow().selection.is_empty(), "the clip under the keys is not selected");
+    assert!(line_events(&seen.borrow()).is_empty(), "no click moves a key");
+}
+
+/// The Pen tool's box, drawn from the clip's body, takes the keys it covers and moves no clip; with Shift it adds to the
+/// keys that were selected. A box beside the keys' height takes none, and Escape brings the selection back.
+#[trial]
+fn a_pen_box_from_a_clip_selects_the_keys_it_covers() {
+    let (mut fixture, model, seen) = panel();
+    model.borrow_mut().height = Some(100.0);
+    seen.borrow_mut().tool = TimelineTool::Pen;
+    fixture.settle();
+    let place = Place::of(&fixture);
+    let top = place.line_y - 14.0;
+    let sweep = |fixture: &mut Fixture, held: Modifiers, from: Pos2, to: Pos2| {
+        fixture.hold(held);
+        fixture.drag_hold_at(from, to - from);
+        fixture.frame(vec![pointer::moved(to)]);
+        fixture.release_at(to);
+        fixture.hold(Modifiers::NONE);
+        fixture.settle();
+    };
+    let below = |at: f64| place.at(at) + vec2(0.0, 14.0);
+    let above = |at: f64| pos2(place.at(at).x, top);
+    sweep(&mut fixture, Modifiers::NONE, above(2.5), below(3.5));
+    assert_eq!(selected(&model), vec![3.0], "the key the box covers");
+    sweep(&mut fixture, Modifiers::SHIFT, above(4.5), below(5.5));
+    assert_eq!(selected(&model), vec![3.0, 5.0], "Shift adds");
+    sweep(&mut fixture, Modifiers::NONE, above(2.5), below(5.5));
+    assert_eq!(selected(&model), vec![3.0, 5.0], "both at once");
+    fixture.drag_hold_at(above(2.5), below(3.5) - above(2.5));
+    assert_eq!(selected(&model), vec![3.0], "premise: the box selects as it goes");
+    fixture.key(Key::Escape, Modifiers::NONE);
+    fixture.settle();
+    assert_eq!(selected(&model), vec![3.0, 5.0], "Escape brings the selection back");
+    fixture.release_at(below(3.5));
+    fixture.settle();
+    sweep(&mut fixture, Modifiers::NONE, above(2.5), above(5.5) + vec2(0.0, 3.0));
+    assert!(selected(&model).is_empty(), "a box over the clip but above the keys takes none");
+    let moved = seen.borrow().edits.iter().any(|edit| matches!(edit, TimelineEdit::Clip(_) | TimelineEdit::Line { .. }));
+    assert!(!moved, "no box moves a clip, adds a key or changes the level");
+}
+
+/// A drag of a key that is not selected takes it alone, before it moves. A selected key dragged where the host moves the
+/// selection together keeps the selection and is not stopped by its neighbours, which may be moving with it; the host's
+/// say is needed for that.
+#[trial]
+fn a_drag_of_a_selected_key_is_the_selections() {
+    for together in [false, true] {
+        let (mut fixture, model, seen) = panel();
+        model.borrow_mut().together = together;
+        fixture.settle();
+        let place = Place::of(&fixture);
+        fixture.click_at(place.at(5.0));
+        fixture.settle();
+        let past = vec2(2.5 * POINTS_PER_SECOND as f32, 0.0);
+        let (_, to, _) = key_drag(&mut fixture, &seen, Modifiers::NONE, past);
+        assert_eq!(selected(&model), vec![3.0], "the dragged key was taken alone");
+        let picked = seen.borrow().edits.iter().position(|edit| matches!(edit, TimelineEdit::SelectLineKeys(_)));
+        let begun = seen.borrow().edits.iter().position(|edit| matches!(edit, TimelineEdit::Line { .. }));
+        assert!(picked.is_some() && picked < begun, "selected before it moves: {picked:?}, {begun:?}");
+        assert!(to < seconds(5.0), "a key dragged alone stops before its neighbour: {to:?}");
+
+        for key in &mut model.borrow_mut().keys {
+            key.selected = true;
+        }
+        fixture.settle();
+        let (_, to, _) = key_drag(&mut fixture, &seen, Modifiers::NONE, past);
+        assert_eq!(selected(&model), vec![3.0, 5.0], "a drag of a selected key keeps the selection");
+        assert_eq!(to > seconds(5.0), together, "past its neighbour only where the host moves both: {to:?}");
     }
 }

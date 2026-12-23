@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use super::clips::{ClipContent, ClipFill, ClipLane, ClipLook, ContextTarget, LineOwner, MoveStart, TimelineTool, context_menu};
+use super::clips::{ClipContent, ClipFill, ClipLane, ClipLook, ContextTarget, LineOwner, MoveStart, TimelineTool, boxed_line_keys, context_menu};
 use super::drops::{DropBand, DropHover, DropPreview, TimelineDrop, register, show_bands};
 use super::markers::{MarkerEdit, MarkerSpan, MarkerStrip, RulerWithMarkers};
 use super::ruler::{RenderSpan, SplitMarks, TimelineRuler};
@@ -17,7 +17,7 @@ use super::stack::{
     TrackRow, TrackSizes, TrackStack, Tracks, resolve_move, set_event,
 };
 use super::transition::{TransitionContent, TransitionEdit, TransitionInfo};
-use super::value_line::ValueLineEdit;
+use super::value_line::{LineKey, ValueLineEdit};
 use super::view::{MARQUEE_CAPTURE, MOVE_CAPTURE, Overlay, TimeAxis, TimelineLook, TimelineView, TimelineWords, WheelScroll, time_axis};
 use super::{DragEvent, LabelPalette, TimecodeField, label_palette, marked_edges, marked_range};
 use crate::clips::{ClipEdit, EdgeZones, SnapTargets};
@@ -220,6 +220,10 @@ pub enum TimelineEdit {
         /// The time under the pointer.
         at: Tick,
     },
+    /// The selected keys of the clips' value lines changed: a click on a key, or a box the Pen tool draws over keys. A
+    /// key a drag takes that was not selected comes as the selection right before that drag's
+    /// [`Line`](TimelineEdit::Line). The host keeps the selection ([`TimelineModel::selected_line_keys`]).
+    SelectLineKeys(SelectionChange<LineKey>),
     /// A value line's drag.
     #[non_exhaustive]
     Line {
@@ -907,8 +911,10 @@ fn carry_marquee(cx: &mut BodyCx<'_>, capture: &mut Option<MarqueeReport>, repor
         }
         PressPhase::Cancel { .. } => {
             let base = held.marquee.clone().cancel();
-            let change = if base.is_empty() { SelectionChange::Clear } else { SelectionChange::Set(base) };
-            edits.push(TimelineEdit::Select { change, unlinked: held.unlinked });
+            edits.push(match &held.keys {
+                Some(before) => TimelineEdit::SelectLineKeys(set_or_clear(before.clone())),
+                None => TimelineEdit::Select { change: set_or_clear(base), unlinked: held.unlinked },
+            });
             None
         }
         _ => Some(held.clone()),
@@ -940,6 +946,11 @@ fn scroll_at_edges(ui: &Ui, pane_rects: &[(Side, Rect)], left: f32, sideways: bo
     }
 }
 
+/// The change that makes `items` the selection.
+fn set_or_clear<K>(items: Vec<K>) -> SelectionChange<K> {
+    if items.is_empty() { SelectionChange::Clear } else { SelectionChange::Set(items) }
+}
+
 /// A marquee a pane reported in a pass.
 #[derive(Clone, Debug)]
 struct MarqueeReport {
@@ -952,6 +963,8 @@ struct MarqueeReport {
     side: Side,
     /// Where the press that sweeps it began, when the pane holds it.
     origin: Option<Pos2>,
+    /// It takes keys of value lines, not clips: the keys that were selected when it began.
+    keys: Option<Vec<LineKey>>,
 }
 
 /// What the panes reported in a pass that the panel works out across all of them.
@@ -1222,6 +1235,8 @@ impl Mapping<'_> {
                     edits.extend(row.transitions.edit.clone().map(TimelineEdit::Transition));
                     edits.extend(row.transitions.select.clone().map(TimelineEdit::SelectTransitions));
                     edits.extend(row.transitions.open.map(TimelineEdit::OpenTransition));
+                    // before the drag of a key, which this can select
+                    edits.extend(row.select_keys.clone().map(TimelineEdit::SelectLineKeys));
                     if let Some((owner, edit)) = row.line.clone() {
                         edits.push(TimelineEdit::Line { owner, edit });
                     }
@@ -1236,8 +1251,14 @@ impl Mapping<'_> {
                     }
                     reports.snapped = reports.snapped.or(row.snapped_at);
                     if let Some(marquee) = row.marquee.clone() {
-                        reports.marquee =
-                            Some(MarqueeReport { marquee, ended: row.marquee_ended, unlinked: row.unlinked, side: self.side, origin: press });
+                        reports.marquee = Some(MarqueeReport {
+                            marquee,
+                            ended: row.marquee_ended,
+                            unlinked: row.unlinked,
+                            side: self.side,
+                            origin: press,
+                            keys: row.marquee_keys.then(Vec::new),
+                        });
                     }
                 }
                 _ => {}
@@ -1817,6 +1838,11 @@ impl<M: TimelineModel> Timeline<'_, M> {
                 if ended || refused_now {
                     held.move_capture = None;
                 }
+                if held.marquee_capture.is_none()
+                    && let Some(before) = reports.marquee.as_mut().and_then(|report| report.keys.as_mut())
+                {
+                    *before = model.selected_line_keys();
+                }
                 carry_marquee(cx, &mut held.marquee_capture, &mut reports.marquee, &mut edits);
                 let mut marquee_rect = None;
                 match (&reports.marquee, &axis, lane_left) {
@@ -1826,7 +1852,19 @@ impl<M: TimelineModel> Timeline<'_, M> {
                         let held_clips = |track: TrackId, range: TimeRange| {
                             model.clips(track, range).into_iter().map(|clip| (clip.id, clip.range)).collect::<Vec<_>>()
                         };
-                        let (select, shown) = laid.marquee(report, axis, lane_left, &mut held.marquee, &held_clips, &selection);
+                        let look = ClipLook::of(&StyleCx::of_env(ui.ctx(), &Env::of(ui)));
+                        // the keys of the lines worked in the lane of a track: none on a locked track, nor where the
+                        // track's own line hides its clips'
+                        let held_keys = |track: &TrackInfo<'_>, range: TimeRange, lane: Rect| {
+                            if track.locked == Some(true) || model.track_line(track.id).is_some() {
+                                return Vec::new();
+                            }
+                            let lines = model.clips(track.id, range).into_iter().filter_map(|clip| Some((clip.id, model.clip_line(clip.id)?)));
+                            lines.flat_map(|(clip, line)| boxed_line_keys(clip, line, lane, axis, &look)).collect::<Vec<_>>()
+                        };
+                        let now = report.keys.as_ref().map(|_| model.selected_line_keys()).unwrap_or_default();
+                        let sources = Swept { clips: &held_clips, selection: &selection, keys: &held_keys, selected_keys: &now };
+                        let (select, shown) = laid.marquee(report, axis, lane_left, &mut held.marquee, &sources);
                         edits.extend(select);
                         marquee_rect = shown;
                     }
@@ -2161,6 +2199,17 @@ struct Laid<'r, 'a> {
     pane_rects: &'r [(Side, Rect)],
 }
 
+/// The keys of value lines a marquee can take in the lane (a rect) of a track over a range, and where each is.
+type KeysIn<'p> = dyn Fn(&TrackInfo<'_>, TimeRange, Rect) -> Vec<(LineKey, Rect)> + 'p;
+
+/// What a marquee can take, from the model, and what is selected now.
+struct Swept<'p> {
+    clips: &'p dyn Fn(TrackId, TimeRange) -> Vec<(ClipId, TimeRange)>,
+    selection: &'p [ClipId],
+    keys: &'p KeysIn<'p>,
+    selected_keys: &'p [LineKey],
+}
+
 impl Laid<'_, '_> {
     /// The running marquee `report` over these rows: the selection it sweeps, when that differs from `selection`, and
     /// the rect it shows until its release. Its fixed corner stays on the content it began over while the pane scrolls
@@ -2172,8 +2221,7 @@ impl Laid<'_, '_> {
         axis: &TimeAxis,
         lane_left: f32,
         anchor: &mut Option<MarqueeAnchor>,
-        clips: &dyn Fn(TrackId, TimeRange) -> Vec<(ClipId, TimeRange)>,
-        selection: &[ClipId],
+        sources: &Swept<'_>,
     ) -> (Option<TimelineEdit>, Option<Rect>) {
         let Laid { panes, sizes, pane_rects, .. } = *self;
         let mut marquee = report.marquee.clone();
@@ -2233,6 +2281,7 @@ impl Laid<'_, '_> {
         let start = axis.tick_at(area.left(), lane_left);
         let swept = TimeRange::from_bounds(start, axis.tick_at(area.right(), lane_left).max(start + Tick(1)));
         let mut items = Vec::new();
+        let mut line_keys = Vec::new();
         for (side, _) in panes {
             let (Some(pane), Some(home)) = (pane_of(*side), home) else { continue };
             for (track, top, bottom) in rows(*side) {
@@ -2246,18 +2295,27 @@ impl Laid<'_, '_> {
                 if !taken {
                     continue;
                 }
-                for (id, range) in clips(self.tracks[track].id, swept) {
+                if report.keys.is_some() {
+                    let lane = Rect::from_min_max(Pos2::new(lane_left, top), Pos2::new(pane.right(), bottom));
+                    line_keys.extend((sources.keys)(&self.tracks[track], swept, lane));
+                    continue;
+                }
+                for (id, range) in (sources.clips)(self.tracks[track].id, swept) {
                     let (x0, x1) = (axis.x_of(range.start, lane_left), axis.x_of(range.end(), lane_left));
                     // The row is already picked by its height; the marquee's own test then only has the time to settle.
                     items.push((id, Rect::from_min_max(Pos2::new(x0, area.top()), Pos2::new(x1, area.bottom().max(area.top() + 1.0)))));
                 }
             }
         }
-        let keys = marquee.selection(items);
-        let select = (keys != selection).then(|| {
-            let change = if keys.is_empty() { SelectionChange::Clear } else { SelectionChange::Set(keys) };
-            TimelineEdit::Select { change, unlinked: report.unlinked }
-        });
+        let select = if let Some(before) = &report.keys {
+            let mut keys = MarqueeSelect::begin_as(marquee.origin(), marquee.mode(), before.clone());
+            keys.update(marquee.pos());
+            let keys = keys.selection(line_keys);
+            (keys != sources.selected_keys).then(|| TimelineEdit::SelectLineKeys(set_or_clear(keys)))
+        } else {
+            let clips = marquee.selection(items);
+            (clips != sources.selection).then(|| TimelineEdit::Select { change: set_or_clear(clips), unlinked: report.unlinked })
+        };
         if report.ended {
             *anchor = None;
         }

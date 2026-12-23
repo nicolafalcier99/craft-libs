@@ -102,7 +102,7 @@ pub use transport::{
     MediaControls, MediaControlsOutput, TransportBar, TransportBarOutput, TransportBarSettings, TransportButton, TransportLook, TransportWords,
 };
 pub use trim::{TrimButton, TrimMonitor, TrimMonitorOutput, TrimPicture, TrimSide, TrimWords};
-pub use value_line::{ValueLine, ValueLineEdit, ValueLineEvents, ValueLineLook, line_part_owner};
+pub use value_line::{LineKey, ValueLine, ValueLineEdit, ValueLineEvents, ValueLineLook, line_part_owner};
 pub use view::{Overlay, PressView, TimeAxis, TimelineLook, TimelineView, TimelineWords, WheelScroll, time_axis};
 pub use waveform::{WaveData, WaveformStrip, WaveformStripOutput, WaveformWords};
 

@@ -102,6 +102,8 @@ pub enum DialSize {
     /// A header action's square: `size.icon.md` with `space.pad.control` round it (28 at the compact sizes), as
     /// FilmCraft's Clip Mixer drew its pan knobs.
     Small,
+    /// `size.icon.md` with a hairline of room: a knob in a row of icon buttons, no taller than their icons.
+    Inline,
 }
 
 /// The style of an angle dial.
@@ -341,6 +343,7 @@ impl Component for AngleDial<'_> {
         let standard = cx.tokens.size.control.md;
         let side = match cx.env::<DialSize>() {
             DialSize::Small => cx.tokens.size.icon.md + 2.0 * cx.tokens.space.pad.control,
+            DialSize::Inline => cx.tokens.size.icon.md + 2.0 * cx.tokens.stroke.thin,
             _ => standard * SIDE_IN_CONTROLS,
         };
         let disabled = colors.state.disabled_fill;
@@ -373,7 +376,7 @@ impl Component for AngleDial<'_> {
             needle_width,
             arc,
             hub_fill: muted,
-            needle_inset: control.gap,
+            needle_inset: if cx.env::<DialSize>() == DialSize::Inline { cx.tokens.stroke.thick } else { control.gap },
             hub,
             dead_zone: standard * DEAD_ZONE_IN_CONTROLS,
             travel: cx.tokens.size.length.track,

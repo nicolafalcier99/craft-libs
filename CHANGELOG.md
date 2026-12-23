@@ -4,6 +4,16 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
+### craft-timeline: selecting and moving several keys of the clips' value lines
+
+- `TimelineEdit::SelectLineKeys`: a click on a key of a clip's or a track's value line selects it, a click with Shift or
+  Cmd/Ctrl adds it or takes it out, and a drag of a key that is not selected selects it first. The Pen tool's drag over
+  a lane, also from a clip, is a box that selects the keys of the clips' lines it covers.
+- The host keeps the selection: `TimelineModel::selected_line_keys` and `ValueKey::selected` give it back to the panel,
+  which draws those keys in the accent colour with a larger edge. `ValueLineInfo::moves_selected` says that the host
+  moves the selected keys together, so the drag of one is not stopped by its neighbours.
+- Changed: with the Pen tool a drag from empty lane space no longer selects clips.
+
 ### craft-scraft-format: a basic folder track kind
 
 - `TrackKind::BasicFolder`: a folder that groups tracks with no audio path (no bus, fader, inserts, sends or meter).

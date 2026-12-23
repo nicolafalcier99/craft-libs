@@ -7,14 +7,15 @@ use std::sync::Arc;
 use craft_behavior::hit::LINE_REACH;
 use craft_behavior::{
     CursorIcon, EditEvent, GestureId, Granularity, HitLevel, HitPriority, HitShape, Intent, Mixed, PartKey, PartRef, PointerButton, PressCancel,
-    PressPhase, PressStart, Sense,
+    PressPhase, PressStart, SelectionChange, Sense,
 };
 use craft_keymap::Mods;
 use craft_ui::contract::{Access, Component, ContentPainter, Cx, Focus as _, Name, PaintUi, PartsCx, Pointer as _, Remember as _, Role, Styled as _};
 use craft_ui::primitives::{PaintShape, StrokeWidth, TextRun};
 use craft_ui::runtime::access::{Numeric, part_key};
+use craft_ui::runtime::commands::FireSource;
 use craft_ui::runtime::edit::next_gesture_id;
-use craft_ui::style::{ScrollBarKind, Stateful, States, StyleColor, StyleCx, TypeRole};
+use craft_ui::style::{Flags, ScrollBarKind, Stateful, States, StyleColor, StyleCx, TypeRole};
 use egui::{Pos2, Rect, Vec2, pos2, vec2};
 
 use super::clips::{LineOwner, context_menu};
@@ -62,6 +63,23 @@ pub enum ValueLineEdit {
     },
 }
 
+/// A key of a value line: whose line it is on and the time it stands at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LineKey {
+    /// What the line belongs to.
+    pub line: LineOwner,
+    /// The key's time.
+    pub at: Tick,
+}
+
+impl LineKey {
+    /// The key at `at` of the line of `line`.
+    pub const fn new(line: LineOwner, at: Tick) -> Self {
+        LineKey { line, at }
+    }
+}
+
 /// What a [`ValueLine`] reports in a pass.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
@@ -74,6 +92,9 @@ pub struct ValueLineEvents {
     /// host applies it as a click on what lies under the line at that origin, so the line's rank does not swallow a
     /// click on the clip body.
     pub passed: Option<(craft_keymap::Mods, Pos2)>,
+    /// A press on a key picked it: a click takes it alone, a click with Shift, Cmd or Ctrl adds it to the selected keys
+    /// or takes it out, and a drag of a key that is not selected takes it alone before it moves.
+    pub select: Option<SelectionChange<LineKey>>,
 }
 
 /// A band under this share of the control height is too short to edit a level on: the line is not drawn and takes no
@@ -98,6 +119,9 @@ const AXIS_SLOP: f32 = 4.0;
 /// the wobble of a hand does not turn it.
 const TURN_SLOP: f32 = 14.0;
 
+/// How far the edge of a selected key's glyph goes past the glyph on each side, as a share of its width.
+const SELECTED_EDGE: f32 = 0.25;
+
 /// The line ranks over the clip body (`Body, 2`) and under clip edges and keys, so an edge or a key at the same point
 /// wins the press.
 const LINE_PRIORITY: HitPriority = HitPriority::new(HitLevel::Body, 3);
@@ -111,7 +135,7 @@ pub struct ValueLineLook {
     line: StyleColor,
     /// The shadow under the line, so it reads over any clip colour.
     shadow: StyleColor,
-    /// A key; hovered or pressed in the accent.
+    /// A key; hovered, pressed or selected in the accent.
     key: Stateful<StyleColor>,
     /// A track's line, its keys at rest and its name over the lane's end: apart from the clips' white lines, as
     /// production drew a track's automation lane in gold.
@@ -141,9 +165,9 @@ impl ValueLineLook {
         ValueLineLook {
             line: rest,
             shadow: cx.color(tokens.color.surface.canvas),
-            key: Stateful::new(rest).off(States::new(rest, hot, hot, rest)),
+            key: Stateful::new(rest).off(States::new(rest, hot, hot, rest)).on(States::new(hot, hot, hot, hot)),
             track,
-            track_key: Stateful::new(track).off(States::new(track, hot, hot, track)),
+            track_key: Stateful::new(track).off(States::new(track, hot, hot, track)).on(States::new(hot, hot, hot, hot)),
             pad: tokens.space.gap.tight,
             bar: cx.scroll_bar_of(ScrollBarKind::Floating).thickness,
             glyph: tokens.size.icon.sm,
@@ -369,6 +393,8 @@ fn tiny_volume_paths_keep_endpoints_and_turns() {
 /// - With Shift held a key drag moves the key in time only or in value only: the axis the pointer goes along from the
 ///   press, and the other one as soon as it swipes across, the first coordinate going back to where the key was
 ///   ([`ValueLineInfo::shift_locks_axis`] turns this off for a line).
+/// - A press on a key picks it ([`ValueLineEvents::select`]); the host keeps the selection, marks its keys
+///   ([`ValueKey::selected`]) and may move them together ([`ValueLineInfo::moves_selected`]).
 pub struct ValueLine<'a> {
     owner: LineOwner,
     info: ValueLineInfo<'a>,
@@ -514,6 +540,15 @@ impl<'a> ValueLine<'a> {
         axis.view.points_per_second * f64::from(cover) >= f64::from(look.glyph)
     }
 
+    /// The keys a box can pick and where their glyphs are, also those past the band's sides; none where the line shows
+    /// no keys, or is itself not shown.
+    pub(super) fn boxed_keys(&self, axis: &TimeAxis, look: &ValueLineLook) -> Vec<(LineKey, Rect)> {
+        if !self.shown(look) || !self.keys_fit(axis, look) {
+            return Vec::new();
+        }
+        self.info.keys.iter().map(|key| (LineKey::new(self.owner, key.at), self.key_rect(axis, look, key))).collect()
+    }
+
     /// Whether a key's glyph shows in the band.
     fn key_shown(&self, rect: Rect) -> bool {
         rect.center().x >= self.band.left() - rect.width() / 2.0 && rect.center().x <= self.band.right() + rect.width() / 2.0
@@ -579,12 +614,16 @@ impl<'a> ValueLine<'a> {
             if !self.key_shown(rect) {
                 continue;
             }
-            cx.part(self.key_part(n), rect)
+            let part = cx
+                .part(self.key_part(n), rect)
                 .sense(Sense::CLICK | Sense::DRAG | Sense::CONTEXT_CLICK | Sense::TAKE_FOCUS)
                 .priority(KEY_PRIORITY)
                 .cursor(CursorIcon::Move)
                 .focusable()
                 .deletes();
+            if key.selected {
+                part.selected().flags(Flags::SELECTED);
+            }
         }
     }
 
@@ -633,13 +672,8 @@ impl<'a> ValueLine<'a> {
         }
     }
 
-    /// Turns the pass's presses on the line into the edit.
-    pub fn update<C: Component>(&mut self, axis: &TimeAxis, look: &ValueLineLook, adding: bool, cx: &mut Cx<'_, C>) -> ValueLineEvents {
-        let mut events = ValueLineEvents::default();
-        if !self.shown(look) {
-            return events;
-        }
-        let keys = self.sorted();
+    /// The pass's presses on the line's keyframes.
+    fn update_keys<C: Component>(&mut self, keys: &[ValueKey], axis: &TimeAxis, look: &ValueLineLook, cx: &mut Cx<'_, C>, events: &mut ValueLineEvents) {
         let label = || Arc::<str>::from(self.name());
         for (n, key) in keys.iter().enumerate().take(KEYS_PER_LINE as usize) {
             let part = self.key_part(n);
@@ -654,12 +688,25 @@ impl<'a> ValueLine<'a> {
                     events.edit = Some(EditEvent::set(Mixed::Same(before), ValueLineEdit::DeleteKey { at: key.at }, label(), None));
                 }
             }
+            let this = LineKey::new(self.owner, key.at);
+            if matches!(cx.part_activated(part), Some(FireSource::Key | FireSource::Access)) {
+                events.select = Some(SelectionChange::Set(vec![this]));
+            }
             let Some(press) = cx.part_if_declared(part).map(|result| result.press) else { continue };
             if press.phase.start().is_none_or(|start| start.button != PointerButton::Primary) || press_is_over(cx, press.phase) {
                 continue;
             }
+            match press.phase {
+                PressPhase::Release { click: true, .. } => {
+                    let toggles = press.mods.shift || press.mods.cmd || press.mods.ctrl;
+                    events.select = Some(if toggles { SelectionChange::Toggle(this) } else { SelectionChange::Set(vec![this]) });
+                }
+                PressPhase::DragStart { .. } if !key.selected => events.select = Some(SelectionChange::Set(vec![this])),
+                _ => {}
+            }
             if let PressPhase::DragStart { start, pos, .. } = press.phase {
-                let (lo, hi) = self.key_limits(&keys, n, self.rate(axis).frame_duration());
+                let (lo, hi) =
+                    if key.selected && self.info.moves_selected { (None, None) } else { self.key_limits(keys, n, self.rate(axis).frame_duration()) };
                 let grab = Grab::Key { n, from: key.at, offset: start.origin - self.key_center(axis, key), lo, hi };
                 let rest = ValueLineEdit::MoveKey { from: key.at, to: key.at, position: key.position };
                 events.edit = Some(self.begin(cx, start, grab, rest, label()));
@@ -677,6 +724,17 @@ impl<'a> ValueLine<'a> {
                 events.edit = Some(edit);
             }
         }
+    }
+
+    /// Turns the pass's presses on the line into the edit.
+    pub fn update<C: Component>(&mut self, axis: &TimeAxis, look: &ValueLineLook, adding: bool, cx: &mut Cx<'_, C>) -> ValueLineEvents {
+        let mut events = ValueLineEvents::default();
+        if !self.shown(look) {
+            return events;
+        }
+        let keys = self.sorted();
+        let label = || Arc::<str>::from(self.name());
+        self.update_keys(&keys, axis, look, cx, &mut events);
         if let Some(press) = self.band_part(adding).and_then(|band| cx.part_if_declared(band)).map(|result| result.press)
             && let PressPhase::Release { start, click: true, .. } = press.phase
             && start.button == PointerButton::Primary
@@ -974,6 +1032,10 @@ impl<'a> ValueLine<'a> {
                 continue;
             }
             let color = cx.resolve_part(self.key_part(n), key_look);
+            if key.selected {
+                // larger, with an edge in the line's own colour: told from the others by more than its colour
+                draw.icon(rect.expand(rect.width() * SELECTED_EDGE), &keyframe_icon(KeyframeInterpolation::Linear).color(line));
+            }
             draw.icon(rect, &keyframe_icon(KeyframeInterpolation::Linear).color(color));
         }
     }
