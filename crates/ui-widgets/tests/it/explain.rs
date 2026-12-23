@@ -170,7 +170,8 @@ fn near_the_bottom_edge_the_box_takes_the_side_the_grown_one_fits_from_the_start
         ui.add_space(300.0 - 24.0 - 34.0);
         seen.set(Button::new("Cut").tooltip("Razor (R)").automation_key("split").show(ui).rect);
     });
-    set_explainer(fixture.ctx(), Some(Explainer::new(5.0, |_| Some(SPLIT.to_owned()))));
+    // long enough to wrap onto more lines than fit below the button
+    set_explainer(fixture.ctx(), Some(Explainer::new(5.0, |_| Some([SPLIT; 4].join(" ")))));
     fixture.window(egui::vec2(400.0, 300.0)).settle();
     let button = shown_at.get();
     hover(&mut fixture, button.center());

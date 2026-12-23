@@ -631,7 +631,10 @@ fn show_tip(call: TipCall<'_>) {
         Place::anchored(Anchor::Rect(rect), side, Align::Start)
     };
     let tooltip = Overlay::tooltip().place(place);
-    let layer = Layer { id: tip_id, owner, overlay: &tooltip, anchor, env, exiting: !show, fade: presence.t, size: None, region: None };
+    // A grown card is placed by the size it takes in this pass: by the name card's size, the one the layer had, it would
+    // stand over its subject near the window's edge until something repainted.
+    let size = grown.then(|| card_size(ctx, env, full()));
+    let layer = Layer { id: tip_id, owner, overlay: &tooltip, anchor, env, exiting: !show, fade: presence.t, size, region: None };
     let mut rich = rich;
     overlay::host(ctx, &layer, &mut |ui| match rich.take() {
         Some(content) => content(ui),
@@ -652,16 +655,24 @@ fn show_tip(call: TipCall<'_>) {
     });
 }
 
-/// The side of `anchor` a card of `text` takes, as the overlay's placement would choose it for a card that size:
-/// below, or above when the room below is too short and the room above is larger.
-fn side_for(ctx: &egui::Context, env: &Env, anchor: Rect, text: &str) -> Side {
+/// The size the card of `text` takes.
+fn card_size(ctx: &egui::Context, env: &Env, text: &str) -> Vec2 {
     let style = crate::style::resolve_style(&StyleCx::of_env(ctx, env), TipTextStyleKey, ctx, <TipText<'static> as Component>::style);
     let room = overlay::layer_room(ctx);
     let ink = egui::Color32::PLACEHOLDER;
     let text_env = TextEnv { tokens: &env.tokens, direction: env.direction, ink, fonts: crate::fonts::stack_facts(ctx) };
     let run = TextRun::new(text).wrap(Wrap::Wrap);
     let air = style.air(TextRun::new("x").layout(ctx, &text_env, f32::INFINITY).size().y);
-    let height = style.card_size(room.width(), |width| run.layout(ctx, &text_env, width).size() + Vec2::new(0.0, air)).y;
+    // the tooltip's layer offers no more than its cap, so the card wraps at that width
+    let width = Overlay::tooltip().capped_size(room.size(), env.tokens.space.inset.screen).x.min(room.width());
+    style.card_size(width, |width| run.layout(ctx, &text_env, width).size() + Vec2::new(0.0, air))
+}
+
+/// The side of `anchor` a card of `text` takes, as the overlay's placement would choose it for a card that size:
+/// below, or above when the room below is too short and the room above is larger.
+fn side_for(ctx: &egui::Context, env: &Env, anchor: Rect, text: &str) -> Side {
+    let room = overlay::layer_room(ctx);
+    let height = card_size(ctx, env, text).y;
     let (below, above) = (room.bottom() - anchor.bottom(), anchor.top() - room.top());
     let gap = env.tokens.space.inset.screen;
     if below < height + gap && above > below { Side::Above } else { Side::Below }
