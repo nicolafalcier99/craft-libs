@@ -10,7 +10,10 @@ All crates share the workspace version. See [the versioning policy](docs/version
   whole and the rows' scroll bar can stand past the lanes.
 - Changed: `KeyGroup::limits` no longer pulls a key that is already outside its row's bounds into them: it stays, or moves
   toward them.
-- Changed: `TimelineRuler::scrub_limits` holds the ruler's keys (arrows, Home, End) as it holds a scrub.
+- Changed: Shift with an arrow moves the selected keys the rest of the way when their bounds leave less than a frame; it did
+  nothing there.
+- Changed: `TimelineRuler::scrub_limits` holds the ruler's keys as it holds a scrub: Home and End go to its ends and an arrow
+  stops there. From a playhead outside the limits an arrow steps toward them or stays.
 
 ### craft-timeline: selecting and moving several keys of the clips' value lines
 
