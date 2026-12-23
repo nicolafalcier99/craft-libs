@@ -891,10 +891,12 @@ pub fn attach(response: &egui::Response, tooltip: &Tooltip) {
 /// Shows `tip` at the pointer for a surface whose tips have no part of their own (a canvas tool's hover tip): the same
 /// delay, grace, look and hiding as a component's tooltip, placed at the pointer whatever the tip's `at` says.
 ///
-/// `owner` is the component whose memory keeps the timer. `at` is where the pointer rests in `ui`'s layer, `None` once
-/// it left; `pressed` is a press or drag that hides the tip. With no tip, a tip shown hides.
+/// `owner` is whose memory keeps the timer: a component, or an id of the surface's own. `at` is where the pointer rests in
+/// `ui`'s layer, `None` once it left; `pressed` is a press or drag that hides the tip. With no tip, a tip shown hides.
 pub fn at_pointer(ui: &Ui, owner: egui::Id, tip: Option<&Tooltip>, at: Option<egui::Pos2>, pressed: bool) {
     let ctx = ui.ctx();
+    // An id that is no component is registered by nothing else, and the end hook would drop its box in every pass.
+    memory::register_owner(ctx, owner);
     let env = Env::of(ui);
     let spec = tip.map(Tooltip::spec);
     let text = || spec.map(|spec| spec_text(ctx, &env.view(), spec, true));

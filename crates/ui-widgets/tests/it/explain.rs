@@ -5,6 +5,7 @@ use craft_ui::bars::{BarItem, BarItems};
 use craft_ui::buttons::{Button, SplitButton};
 use craft_ui::choice::Segmented;
 use craft_ui::contract::explain::{Explained, Explainer, set_explainer};
+use craft_ui::contract::tooltip::at_pointer;
 use craft_ui::contract::{Bind, ColumnSpec, Entry, Props as _, Show as _, ShowCollection as _, ShowContainer as _, ToggleColumn, Trigger};
 use craft_ui::contract::{MemoProps, MemoView};
 use craft_ui::list::{List, ListRow, ToggleCell, ToggleState};
@@ -974,6 +975,39 @@ fn the_overflow_button_of_a_strip_of_items_is_explained_by_its_own_key() {
     hover(&mut fixture, more);
     wait(&mut fixture, 5.5);
     assert!(shown(&fixture, "tools.more works").is_some());
+}
+
+/// A tip at the pointer of a surface that is no component, with focus rings on screen: once its box has faded in, the
+/// pointer's rest on it asks for no further frame, and the keyboard's button is explained again when the surface is gone.
+#[trial]
+fn a_tip_at_the_pointer_of_a_plain_surface_rests_without_repainting() {
+    let there = Rc::new(Cell::new(true));
+    let state = there.clone();
+    let surface = Rect::from_min_size(Pos2::new(300.0, 300.0), egui::vec2(200.0, 100.0));
+    let mut fixture = Fixture::new(move |ui| {
+        let _ = Button::new("Cut").automation_key("split").show(ui);
+        if state.get() {
+            let at = ui.input(|input| input.pointer.latest_pos()).filter(|at| surface.contains(*at));
+            at_pointer(ui, egui::Id::unique("a plain surface"), Some(&"clip.mov".into()), at, false);
+        }
+    });
+    set_explainer(fixture.ctx(), Some(Explainer::new(5.0, by_state)));
+    fixture.settle();
+    fixture.key(Key::Tab, Modifiers::NONE).idle(2);
+    hover(&mut fixture, surface.center());
+    wait(&mut fixture, 1.0);
+    fixture.idle(20);
+    assert!(shown(&fixture, "clip.mov").is_some(), "the premise: the tip shows");
+    for pass in 0..4 {
+        fixture.idle(1);
+        assert!(!fixture.next_frame_asked(), "pass {pass} at rest asks for the next one");
+    }
+    wait(&mut fixture, 6.0);
+    assert!(shown(&fixture, "split works").is_none(), "the keyboard's button makes way for the tip under the pointer");
+    there.set(false);
+    fixture.idle(3);
+    wait(&mut fixture, 5.5);
+    assert!(shown(&fixture, "split works").is_some(), "the surface holds no box any more");
 }
 
 /// A setting that went wrong neither shows a box at once nor asks for a frame at no time at all.
