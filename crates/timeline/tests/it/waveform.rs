@@ -1,11 +1,17 @@
 //! Waveform reduction, the direction of a drag and the In/Out shade.
 
 use super::panel::{FRAME_POINTS_PER_SECOND, MARK_IN_FRAME, MARK_OUT_FRAME, SLACK, fills_from};
-use craft_behavior::EditEvent;
-use craft_timeline::ui::{RulerLook, TimelineRuler, TimelineView, WaveData, WaveformStrip};
+use craft_behavior::{EditEvent, Selection};
+use craft_theme::{Contrast, Mode, ThemeId};
+use craft_timeline::ui::{
+    GraphEditor, GraphInks, GraphRange, RulerLook, TimelineLook, TimelineOverview, TimelineRuler, TimelineView, WaveData, WaveformStrip,
+    overview_runs,
+};
 use craft_timeline::{FrameRate, Tick, TimeFormat, TimeView};
 use craft_ui::contract::{Bind, Show as _, ShowContainer as _};
 use craft_ui::runtime::drag::{self, DragPreview};
+use craft_ui::runtime::env::Env;
+use craft_ui::style::rgba_color;
 use craft_ui::testing::{Fixture, trial};
 use egui::{Rect, Shape, vec2};
 use std::cell::{Cell, RefCell};
@@ -176,4 +182,76 @@ fn a_strip_shades_the_span_a_monitor_ruler_marks() {
         (shade.left() - band.left()).abs() < SLACK && (shade.right() - band.right()).abs() < SLACK,
         "the strip's shade {shade:?} and the ruler's band {band:?} share both edges"
     );
+}
+
+/// Every colour a shape strokes or fills with.
+fn inks(shape: &Shape, out: &mut Vec<egui::Color32>) {
+    match shape {
+        Shape::Vec(shapes) => shapes.iter().for_each(|shape| inks(shape, out)),
+        Shape::Rect(rect) => out.extend([rect.fill, rect.stroke.color]),
+        Shape::LineSegment { stroke, .. } => out.push(stroke.color),
+        Shape::Path(path) => {
+            out.push(path.fill);
+            if let egui::epaint::ColorMode::Solid(color) = path.stroke.color {
+                out.push(color);
+            }
+        }
+        Shape::Mesh(mesh) => out.extend(mesh.vertices.iter().map(|vertex| vertex.color)),
+        _ => {}
+    }
+}
+
+type Show = Box<dyn FnMut(&mut egui::Ui)>;
+
+/// Charcoal pins `line.playhead` apart from `line.focus`, which is equal to it in the other themes: the time lines of
+/// a video editor's overview, waveform strip and property graph take the playhead's colour.
+#[trial]
+fn charcoals_time_lines_take_the_playheads_colour_and_not_the_focus_lines() {
+    let at = Tick::from_seconds_f64(5.0);
+    let total = Tick::from_seconds_f64(10.0);
+    let views: [(&str, Show); 3] = [
+        (
+            "overview",
+            Box::new(move |ui: &mut egui::Ui| {
+                let mut view = TimeView::new(Tick::ZERO, 50.0);
+                let runs = overview_runs(&[], total, ui.available_width());
+                TimelineOverview::new("Overview", &runs, Bind::bound(&mut view), total).playhead(at).show(ui);
+            }),
+        ),
+        (
+            "waveform strip",
+            Box::new(move |ui: &mut egui::Ui| {
+                let (mut view, mut playhead) = (TimeView::new(Tick::ZERO, 50.0), at);
+                TimelineView::new("Time", Bind::bound(&mut view), TimeFormat::timecode(FrameRate::FPS_30), total).strip().show(ui, |ui, _| {
+                    WaveformStrip::new("Waveform", WaveData::buckets(&[], 1.0, Tick::ZERO)).playhead(Bind::bound(&mut playhead)).show(ui);
+                });
+            }),
+        ),
+        (
+            "graph",
+            Box::new(move |ui: &mut egui::Ui| {
+                let (mut view, mut range) = (TimeView::new(Tick::ZERO, 50.0), GraphRange::default());
+                let selection = Selection::default();
+                let area = Rect::from_min_size(ui.max_rect().min, vec2(500.0, 100.0));
+                TimelineView::new("Time", Bind::bound(&mut view), TimeFormat::timecode(FrameRate::FPS_30), total).show(ui, |ui, _| {
+                    GraphEditor::new("Graph", Bind::bound(&mut range), &[], &selection).playhead(at).show_at(ui, area);
+                });
+            }),
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, show) in views {
+        let mut fixture = Fixture::new(show);
+        fixture.theme_id(ThemeId::parse("craft.charcoal").expect("a theme id")).theme(Mode::Dark, Contrast::Standard);
+        fixture.root_value(TimelineLook::Video).root_value(GraphInks::Video).room(vec2(600.0, 160.0)).settle();
+        let color = Env::of_root(fixture.ctx()).tokens.color;
+        let (playhead, focus) = (rgba_color(color.line.playhead), rgba_color(color.line.focus));
+        assert_ne!(playhead, focus, "premise: Charcoal's playhead is not its focus line");
+        let mut painted = Vec::new();
+        fixture.frame_shapes().iter().for_each(|shape| inks(shape, &mut painted));
+        if !painted.contains(&playhead) || painted.contains(&focus) {
+            wrong.push(name);
+        }
+    }
+    assert!(wrong.is_empty(), "the time line is not in line.playhead alone: {wrong:?}");
 }

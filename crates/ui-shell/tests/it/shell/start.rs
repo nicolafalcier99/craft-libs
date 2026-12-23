@@ -1,7 +1,7 @@
 //! `StartScreen`: which part of the page takes a double click, what a recent file's menu offers, where host sections
 //! sit, and how a pinned folder lists its files.
 
-use craft_theme::{AppSizes, SizeValue};
+use craft_theme::{AppSizes, Contrast, Mode, SizeValue, ThemeId};
 use craft_ui::buttons::Button;
 use craft_ui::contract::{Bind, Role, Show as _};
 use craft_ui::display::Text;
@@ -12,6 +12,7 @@ use craft_ui::shell::{
     FolderListing, PINNED_FILES_SHOWN, PinnedFile, PinnedFolder, RecentFile, RecentList, RecentRemove, RecentRows, RecentSort, RecentView,
     ShellWords, StartAction, StartLayout, StartLink, StartPlace, StartScreen, Template,
 };
+use craft_ui::style::rgba_color;
 use craft_ui::testing::pointer::{moved, secondary};
 use craft_ui::testing::{Fixture, Target, trial};
 use egui::{Key, Modifiers};
@@ -1094,6 +1095,35 @@ fn the_home_rail_shows_its_links_as_rows_with_a_bar_on_the_selected_one() {
     for label in ["Learn", "Website", "Discord", "GitHub"] {
         assert!(!on(label), "{label} is not selected and has no bar: {bars:?}");
     }
+}
+
+/// The selected Home row's bar is a selection, not a drop place: it stays in the accent fill where a theme pins
+/// `line.drop` to a colour of its own (Charcoal).
+#[trial]
+fn the_selected_home_rows_bar_keeps_the_accent_where_drop_lines_have_their_own_colour() {
+    use egui::{Color32, Shape, vec2};
+
+    let (mut fixture, _) = home_screen(true);
+    fixture.theme_id(ThemeId::parse("craft.charcoal").expect("a theme id")).theme(Mode::Dark, Contrast::Standard);
+    fixture.room(vec2(1100.0, 700.0)).settle();
+    let color = Env::of_root(fixture.ctx()).tokens.color;
+    let (accent, drop): (Color32, Color32) = (rgba_color(color.accent.solid), rgba_color(color.line.drop));
+    assert_ne!(accent, drop, "premise: Charcoal's drop line is not its accent fill");
+    let new = fixture.by_label("New…").expect("New").rect;
+    let home = fixture.by_label("Home").expect("Home").rect;
+    let bar: Vec<_> = fixture
+        .frame_shapes()
+        .into_iter()
+        .filter_map(|shape| match shape {
+            Shape::LineSegment { points, stroke }
+                if (points[0].x - points[1].x).abs() < 0.5 && (points[0].x - new.left()).abs() <= 2.0 && home.y_range().contains(points[0].y) =>
+            {
+                Some(stroke.color)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(bar, [accent], "the bar is in accent.solid, not line.drop {drop:?}");
 }
 
 /// A desktop Recent tile gives its picture and filename room while keeping the whole card clickable.
