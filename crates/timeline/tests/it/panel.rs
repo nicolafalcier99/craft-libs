@@ -18,6 +18,7 @@ use craft_timeline::{
 };
 use craft_timeline::{FrameRate, Tick, TimeFormat, TimeView, TrackId, TrackInfo, TrackKind, TrackPane, TrimKind};
 use craft_ui::buttons::{Button, IconButton, SwitchTones, ToggleButton};
+use craft_ui::contract::explain::{Explainer, set_explainer};
 use craft_ui::contract::{DragPreview, OsFiles, Props as _, Role, Show as _};
 use craft_ui::primitives::IconSpec;
 use craft_ui::runtime::env::with_env;
@@ -1155,6 +1156,50 @@ fn a_double_click_on_the_detail_line_toggles_the_tracks_height() {
     panel.fixture.settle();
     assert!(panel.edits().iter().any(|edit| matches!(edit, TimelineEdit::TrackHeight { .. })), "{:?}", panel.edits());
     assert_eq!(panel.switches(), 0, "the detail line toggles no switch");
+}
+
+/// A switch's cell stands the row's height, but a press on the detail line or on a height edge is not the switch's, so
+/// neither is the explanation there. The edge of an audio track reaches into the next row.
+#[trial]
+fn only_where_a_press_reaches_a_track_switch_is_the_switch_explained() {
+    const A2: TrackId = TrackId(41);
+    let tracks = [(V2, TrackKind::Video, "V2"), (V1, TrackKind::Video, "V1"), (A1, TrackKind::Audio, "A1"), (A2, TrackKind::Audio, "A2")];
+    let mut panel = panel_with(named(&tracks), None);
+    set_explainer(panel.fixture.ctx(), Some(Explainer::new(5.0, |control| Some(format!("about {}", control.key?)))));
+    panel.fixture.root_value(HeaderLayout::LabelTarget);
+    panel.set(|sequence| {
+        sequence.height = Some(60.0);
+        sequence.detail = Some("Video 1");
+    });
+    panel.fixture.settle();
+    let (v2, a1, a2) = (panel.row("V2"), panel.row("A1"), panel.row("A2"));
+    let output = panel.in_row("Toggle Track Output", v2).center();
+    let (mute, next) = (panel.in_row("Mute Track", a1).center(), panel.in_row("Mute Track", a2).center());
+    let places = [
+        ("the upper line", Pos2::new(output.x, output.y - 8.0), Some(".output")),
+        ("the detail line", Pos2::new(output.x, output.y + 8.0), None),
+        ("the bottom edge of a video track", Pos2::new(output.x, v2.bottom() - 1.0), None),
+        ("the upper line of an audio track", Pos2::new(mute.x, mute.y - 8.0), Some(".mute")),
+        ("the bottom edge of an audio track", Pos2::new(mute.x, a1.bottom() - 1.0), None),
+        ("that edge in the next row", Pos2::new(next.x, a2.top() + 1.0), None),
+        ("the upper line of the next row", Pos2::new(next.x, next.y - 8.0), Some(".mute")),
+    ];
+    let mut wrong = Vec::new();
+    for (place, at, switch) in places {
+        // from outside, so that no click before keeps the box hidden
+        panel.fixture.frame(vec![moved(Pos2::ZERO)]).idle(1);
+        panel.fixture.frame(vec![moved(at)]).idle(1);
+        panel.fixture.advance(5.5).idle(3);
+        let about: Vec<String> = panel.fixture.texts().iter().filter(|run| run.text.contains("about ")).map(|run| run.text.clone()).collect();
+        let explained = about.iter().find(|text| [".output", ".mute"].iter().any(|part| text.ends_with(part)));
+        if explained.is_some() != switch.is_some() || explained.is_some_and(|text| !text.ends_with(switch.unwrap_or_default())) {
+            wrong.push((place, about));
+        }
+        panel.clear();
+        panel.fixture.click_at(at).settle();
+        assert_eq!(panel.switches(), usize::from(switch.is_some()), "the premise, {place}: what a click there does");
+    }
+    assert!(wrong.is_empty(), "explained otherwise than a press there acts: {wrong:?}");
 }
 
 /// A hovering drop that previews a transition's span reports the span as a node keyed under the timeline's key and

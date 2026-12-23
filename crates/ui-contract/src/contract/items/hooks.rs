@@ -608,6 +608,11 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         let under = self.row_under_pointer(&ctx, id);
         let hover_at = under.filter(|_| outcome.hover.any());
         let over_at = under.filter(|_| outcome.contains);
+        // A press flips a switch only where the collection itself takes it: not on a part of a row that lies over the
+        // cell, be it one of the row beside it, nor on a component in the row. (A greyed-out collection keeps its shape,
+        // so its switches still explain themselves.)
+        let takes_press = outcome.hover.find(|hit| hit.sense.takes_press()).is_some_and(|hit| hit.owner == id && hit.part.is_none());
+        let cells_at = over_at.filter(|_| takes_press);
         self.hovered = None;
         let menu_open = self.drags.menu.is_some() && crate::contract::overlay::container_open::opened_from(&ctx, cx.core.id);
         // A double click on a column's edge fits the column to its widest cell among the rows built here, in view.
@@ -801,7 +806,7 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 // A member has no node of its own: it reports as a sub-node of the collection's.
                 let row_node = if C::MEMBERS { super::members::shown_item_node(&ctx, id, &key) } else { item_id };
                 shown_rows.push(ShownRow::new(key.clone(), row_node, leaf, shown_cells.clone()).with_hover(state.hovered));
-                if over_at == Some(at) {
+                if cells_at == Some(at) {
                     let row_key = item.common(Internal::new()).automation_key.clone();
                     let cells = (shown_cells.as_slice(), cx.core.resolved.enabled);
                     self.leave_cell_keys(&ctx, (id, item_id, row_key.as_deref()), (at, &key), cells, cx.core.press, &cx.core.env);

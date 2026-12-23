@@ -7,15 +7,22 @@ use craft_ui::choice::Segmented;
 use craft_ui::contract::explain::{Explained, Explainer, set_explainer};
 use craft_ui::contract::tooltip::at_pointer;
 use craft_ui::contract::{Bind, ColumnSpec, Entry, Props as _, Show as _, ShowCollection as _, ShowContainer as _, ToggleColumn, Trigger};
+use craft_ui::contract::{Common, Component, Container, ContainerProps, Cx, Mount, Overlay, Role};
 use craft_ui::contract::{MemoProps, MemoView};
 use craft_ui::list::{List, ListRow, ToggleCell, ToggleState};
 use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::runtime::commands::{CommandState, EditCommands};
+use craft_ui::runtime::env::Direction;
+use craft_ui::runtime::windows::WindowSpec;
+use craft_ui::style::StyleCx;
 use craft_ui::tabs::{StripEnd, Tab, TabStrip};
+use craft_ui::testing::input::key_press;
 use craft_ui::testing::{Fixture, measuring_run, pointer, trial};
 use craft_ui::text::TextField;
 use craft_ui::tile_grid::{ThumbnailSlider, TileZoom};
-use egui::{Key, Modifiers, Pos2, Rect};
+use craft_ui_test_kit::contract::PlainStyle;
+use craft_ui_test_kit::windows::{Out, Windows};
+use egui::{Event, Key, Modifiers, Pos2, Rect, ViewportId};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -205,52 +212,59 @@ fn near_the_bottom_edge_the_box_takes_the_side_the_grown_one_fits_from_the_start
     assert!((big.max.y - small.max.y).abs() < 1.5, "it grows away from the button: {small:?} then {big:?}");
 }
 
-/// Near the end edge the explanation wraps into the room its button leaves it; a button with too little room shows its
-/// name from the start where the grown box will stand.
-#[trial]
-fn near_the_right_edge_the_box_grows_without_moving_sideways() {
-    for left in [500.0, 690.0, 850.0, 940.0] {
-        let shown_at = Rc::new(Cell::new(Rect::NOTHING));
-        let seen = shown_at.clone();
-        let mut fixture = Fixture::new(move |ui| {
-            let at = Rect::from_min_size(Pos2::new(left, 40.0), egui::vec2(50.0, 24.0));
-            ui.scope_builder(egui::UiBuilder::new().max_rect(at), |ui| {
-                seen.set(Button::new("Cut").tooltip("Razor (R)").automation_key("split").show(ui).rect);
-            });
+/// The boxes of a button whose left edge is at `left` in a window 1000 points wide: the name's, and the grown one if the
+/// app explains the button.
+fn boxes_at(left: f32, direction: Direction, explained: bool) -> (Rect, Option<Rect>) {
+    let shown_at = Rc::new(Cell::new(Rect::NOTHING));
+    let seen = shown_at.clone();
+    let mut fixture = Fixture::new(move |ui| {
+        let at = Rect::from_min_size(Pos2::new(left, 40.0), egui::vec2(50.0, 24.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(at), |ui| {
+            seen.set(Button::new("Cut").tooltip("Razor (R)").automation_key("split").show(ui).rect);
         });
-        set_explainer(fixture.ctx(), Some(Explainer::new(5.0, |_| Some([SPLIT; 3].join(" ")))));
-        fixture.window(egui::vec2(1000.0, 600.0)).settle();
-        hover(&mut fixture, shown_at.get().center());
-        wait(&mut fixture, 1.0);
-        let (_, small) = shown(&fixture, "Razor").expect("the name");
-        fixture.advance(5.0).idle(1);
-        let (_, big) = shown(&fixture, SPLIT).expect("the explanation");
-        assert!((big.min - small.min).length() < 1.5, "button at {left}: the box stays: {small:?} then {big:?}");
-        assert!(big.max.x <= 1000.0 && big.width() < 400.0, "button at {left}: inside the window, a readable width: {big:?}");
+    });
+    set_explainer(fixture.ctx(), explained.then(|| Explainer::new(5.0, |_| Some([SPLIT; 3].join(" ")))));
+    fixture.direction(direction).window(egui::vec2(1000.0, 600.0)).settle();
+    hover(&mut fixture, shown_at.get().center());
+    wait(&mut fixture, 1.0);
+    let (_, small) = shown(&fixture, "Razor").expect("the name");
+    fixture.advance(5.0).idle(1);
+    (small, shown(&fixture, SPLIT).map(|(_, big)| big))
+}
+
+/// Whether two boxes stand in the same place, but for the rounding to whole pixels.
+fn same_place(a: Rect, b: Rect) -> bool {
+    (a.min - b.min).length() < 1.5 && (a.max - b.max).length() < 1.5
+}
+
+/// The name's box stands where it does in an app without explanations. The grown one starts where it starts, or, with too
+/// little room to the window's right edge, ends where it ends.
+#[trial]
+fn near_the_right_edge_the_names_box_stays_and_the_grown_one_shares_an_edge_with_it() {
+    for (left, starts) in [(500.0, true), (690.0, true), (850.0, false), (940.0, false)] {
+        let (plain, _) = boxes_at(left, Direction::Ltr, false);
+        let (small, big) = boxes_at(left, Direction::Ltr, true);
+        let big = big.expect("the explanation");
+        assert!(same_place(small, plain), "button at {left}: the name where it always was: {plain:?}, now {small:?}");
+        assert!((big.min.y - small.min.y).abs() < 1.5, "button at {left}: the same height: {small:?} then {big:?}");
+        let moved = if starts { big.min.x - small.min.x } else { big.max.x - small.max.x };
+        assert!(moved.abs() < 1.5, "button at {left}: one edge stays: {small:?} then {big:?}");
+        assert!(big.min.x >= 0.0 && big.max.x <= 1000.0 && big.width() < 400.0, "button at {left}: inside, a readable width: {big:?}");
     }
 }
 
-/// Read right to left, the box keeps its right edge near the left edge of the window.
+/// Read right to left, the same with the two edges changed over, near the left edge of the window.
 #[trial]
-fn near_the_left_edge_a_right_to_left_box_grows_without_moving_sideways() {
-    for left in [10.0, 150.0, 300.0] {
-        let shown_at = Rc::new(Cell::new(Rect::NOTHING));
-        let seen = shown_at.clone();
-        let mut fixture = Fixture::new(move |ui| {
-            let at = Rect::from_min_size(Pos2::new(left, 40.0), egui::vec2(50.0, 24.0));
-            ui.scope_builder(egui::UiBuilder::new().max_rect(at), |ui| {
-                seen.set(Button::new("Cut").tooltip("Razor (R)").automation_key("split").show(ui).rect);
-            });
-        });
-        set_explainer(fixture.ctx(), Some(Explainer::new(5.0, |_| Some([SPLIT; 3].join(" ")))));
-        fixture.direction(craft_ui::runtime::env::Direction::Rtl).window(egui::vec2(1000.0, 600.0)).settle();
-        hover(&mut fixture, shown_at.get().center());
-        wait(&mut fixture, 1.0);
-        let (_, small) = shown(&fixture, "Razor").expect("the name");
-        fixture.advance(5.0).idle(1);
-        let (_, big) = shown(&fixture, SPLIT).expect("the explanation");
-        assert!((big.right_top() - small.right_top()).length() < 1.5, "button at {left}: the box stays: {small:?} then {big:?}");
-        assert!(big.min.x >= 0.0, "button at {left}: inside the window: {big:?}");
+fn near_the_left_edge_a_right_to_left_names_box_stays_and_the_grown_one_shares_an_edge_with_it() {
+    for (left, starts) in [(10.0, false), (100.0, false), (300.0, true)] {
+        let (plain, _) = boxes_at(left, Direction::Rtl, false);
+        let (small, big) = boxes_at(left, Direction::Rtl, true);
+        let big = big.expect("the explanation");
+        assert!(same_place(small, plain), "button at {left}: the name where it always was: {plain:?}, now {small:?}");
+        assert!((big.min.y - small.min.y).abs() < 1.5, "button at {left}: the same height: {small:?} then {big:?}");
+        let moved = if starts { big.max.x - small.max.x } else { big.min.x - small.min.x };
+        assert!(moved.abs() < 1.5, "button at {left}: one edge stays: {small:?} then {big:?}");
+        assert!(big.min.x >= 0.0 && big.max.x <= 1000.0, "button at {left}: inside the window: {big:?}");
     }
 }
 
@@ -351,6 +365,24 @@ fn a_toggle_cell_of_a_row_is_explained_by_its_own_key() {
     hover(&mut fixture, at[2]);
     wait(&mut fixture, 5.5);
     assert!(shown(&fixture, OFF).is_some(), "a locked cell says what it needs");
+}
+
+/// A press in a greyed-out list does nothing; its switches say what they need all the same.
+#[trial]
+fn a_toggle_cell_of_a_greyed_out_list_is_explained() {
+    let mut fixture = Fixture::new(|ui| {
+        let columns = vec![ColumnSpec::toggle(LOCK, "", ToggleColumn::default()), ColumnSpec::new(NAME, "", ColumnWidth::fill(1.0))];
+        let _ = List::new("Tracks").columns(columns).enabled(false).show_items(ui, &Rows, &mut |at, icx| {
+            let lock = ToggleCell::check(LOCK, ToggleState::Off, "Lock {row}");
+            ListRow::new(format!("Track {at}")).cells(icx.cells()).toggle(lock).automation_key(format!("row.{at}"))
+        });
+    });
+    set_explainer(fixture.ctx(), Some(Explainer::new(5.0, by_state)));
+    fixture.settle();
+    let at = fixture.by_label("Lock Track 0").expect("the lock cell").center();
+    hover(&mut fixture, at);
+    wait(&mut fixture, 5.5);
+    assert!(shown(&fixture, "row.0.lock needs a clip").is_some());
 }
 
 #[trial]
@@ -1031,6 +1063,73 @@ fn a_tip_at_the_pointer_of_a_plain_surface_rests_without_repainting() {
     fixture.idle(3);
     wait(&mut fixture, 5.5);
     assert!(shown(&fixture, "split works").is_some(), "the surface holds no box any more");
+}
+
+/// A panel in a window of its own.
+#[derive(Component)]
+#[component(container)]
+struct Floating {
+    #[common]
+    common: Common,
+    #[container]
+    props: ContainerProps,
+}
+
+impl Component for Floating {
+    const ROLE: Role = Role::GROUP;
+    type Style = PlainStyle;
+    type Output = egui::Response;
+
+    fn style(_: &StyleCx<'_>, _: FloatingStyleKey) -> PlainStyle {
+        PlainStyle::min(egui::vec2(200.0, 100.0))
+    }
+
+    fn finish(self, cx: Cx<'_, Self>) -> egui::Response {
+        cx.response.clone()
+    }
+}
+
+impl Container for Floating {}
+
+/// A window that closes with the pointer on one of its buttons runs no further pass that would let go of that button's
+/// box. Opened again with the pointer elsewhere, its buttons are named and explained to the keyboard as before.
+#[trial]
+fn a_window_closed_under_the_pointer_and_opened_again_still_explains_the_keyboards_button() {
+    // Closed with the box of the button under the pointer grown, or with only its wait begun.
+    for rest in [1.5, 0.2] {
+        let windows = Windows::new();
+        set_explainer(&windows.ctx, Some(Explainer::new(1.0, by_state)));
+        let join = Cell::new(Rect::NOTHING);
+        // One frame, with the window open or not and `events` in it.
+        let frame = |open: bool, events: Vec<Event>| {
+            windows.frame(vec![], events, |ui| {
+                if open {
+                    let mount = Mount::viewport_with(Overlay::floating(), WindowSpec::tool());
+                    let floating = Floating { common: Common::new(), props: ContainerProps::new().mount(mount) };
+                    let _ = floating.label("palette").show(ui, |ui, _| {
+                        let _ = Button::new("Cut").tooltip("Razor (R)").automation_key("split").show(ui);
+                        ui.add_space(100.0);
+                        join.set(Button::new("Glue").tooltip("Join (J)").automation_key("join").show(ui).rect);
+                    });
+                }
+            })
+        };
+        let run = |open: bool, seconds: f64| (0..(seconds * 60.0) as usize).fold(frame(open, vec![]), |_, _| frame(open, vec![]));
+        let shows = |out: &Out, needle: &str| {
+            out.texts.iter().filter(|(window, _)| *window != ViewportId::ROOT).any(|(_, texts)| texts.iter().any(|run| run.text.contains(needle)))
+        };
+        run(true, 0.2);
+        frame(true, vec![pointer::moved(join.get().center())]);
+        let out = run(true, rest);
+        assert_eq!(shows(&out, "join works"), rest > 1.0, "the premise, a rest of {rest} s");
+        run(false, 1.0);
+        run(true, 0.2);
+        frame(true, vec![key_press(Key::Tab, Modifiers::NONE)]);
+        let out = run(true, 0.8);
+        assert!(shows(&out, "Razor (R)"), "the name of the keyboard's button, after a rest of {rest} s");
+        let out = run(true, 0.7);
+        assert!(shows(&out, "split works"), "its explanation, after a rest of {rest} s");
+    }
 }
 
 /// A setting that went wrong neither shows a box at once nor asks for a frame at no time at all.

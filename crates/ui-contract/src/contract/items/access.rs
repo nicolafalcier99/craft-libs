@@ -68,7 +68,7 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
 
     /// Leaves the keys of the toggle cells of the row `item`, the one under the pointer, for the row's tooltip: the
     /// app's explanation of a switch is looked up by the key [`report_toggle_cells`](Self::report_toggle_cells) gives
-    /// its node.
+    /// its node. Called only while a press at the pointer would go to the cells, not to something over them.
     pub(super) fn leave_cell_keys(
         &self,
         ctx: &Context,
