@@ -1243,6 +1243,7 @@ impl Panes<'_, '_> {
         pane: &[TrackInfo<'_>],
         indices: &[usize],
         scroll: Option<&mut ScrollPos>,
+        split: bool,
     ) -> CollectionResponse<TrackId, TrackEvent> {
         let label = match side {
             Side::Caption => "Captions",
@@ -1317,8 +1318,8 @@ impl Panes<'_, '_> {
                 .clip_word(if track.kind == TrackKind::Caption { "caption" } else { "clip" })
                 .edges_inside(track.kind == TrackKind::Caption);
             let row = TrackRow::new(track, icx.cells().to_vec(), lane, side == Side::Upper, side == Side::Upper && at == 0);
-            // V1, the last video row, stands against the divider.
-            let row = if side == Side::Upper && at + 1 == pane.len() { row.beside_divider() } else { row };
+            // V1, the last video row, stands against the divider, which is shown only between two panes with tracks.
+            let row = if side == Side::Upper && at + 1 == pane.len() { row.beside_divider(split) } else { row };
             match track_key(self.key, track) {
                 Some(key) => row.automation_key(key),
                 None => row,
@@ -1877,7 +1878,7 @@ impl<M: TimelineModel> Timeline<'_, M> {
                 // room under the captions with it in (FilmCraft `timeline.rs:326`): the video pane gets half of it all.
                 let mut show_pane = |ui: &mut Ui, side: Side, indices: &[usize], mix: bool| {
                     let pane: Vec<TrackInfo<'_>> = indices.iter().map(|&i| tracks[i].clone()).collect();
-                    let out = shared.show(ui, side, &pane, indices, scrolls[pane_index(side)].as_mut());
+                    let out = shared.show(ui, side, &pane, indices, scrolls[pane_index(side)].as_mut(), both);
                     pane_rects.push((side, out.response.rect));
                     // A state query, not this pass's input: a second pass in a frame reads the same press.
                     let press = pointer_state::held_press_in(ui.ctx(), out.response.id);

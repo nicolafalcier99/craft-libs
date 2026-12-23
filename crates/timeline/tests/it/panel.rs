@@ -1160,6 +1160,13 @@ fn a_small_v1s_transition_bar_stands_clear_of_the_pane_divider() {
             })
             .filter(|bar| row.rect.y_range().contains(bar.center().y))
             .unwrap_or_else(|| panic!("V1's bar is painted at {height}"));
+        // The dark edge stands below the bar too, still on the row; asked off the cut, where the clip's dark line stands.
+        let under = Pos2::new(bar.left() + bar.width() * 0.75, bar.center().y);
+        let edged = panel.fixture.frame_shapes().iter().any(|shape| {
+            matches!(shape, egui::Shape::Rect(face) if face.fill == egui::Color32::BLACK && face.rect.contains(under)
+                && face.rect.bottom() > bar.bottom() && face.rect.bottom() <= row.rect.bottom())
+        });
+        assert!(edged, "the bar {bar:?} has its dark edge along the bottom at {height}");
         // Past the cut, on the clip's side of the bar.
         let at = Pos2::new(bar.left() + bar.width() * 0.75, bar.center().y);
         panel.fixture.frame(vec![moved(at)]);
@@ -1178,6 +1185,57 @@ fn a_small_v1s_transition_bar_stands_clear_of_the_pane_divider() {
         let edits = panel.edits();
         assert!(edits.iter().any(|edit| matches!(edit, TimelineEdit::Transition(_))), "a drag of the bar at {height}: {edits:?}");
         assert!(!edits.iter().any(|edit| matches!(edit, TimelineEdit::Divider(_))), "the divider takes nothing at {height}: {edits:?}");
+    }
+}
+
+/// With video tracks only no pane divider is shown, so V1's small transition bar stands on the row's bottom as every
+/// other row's does, and takes a press there.
+#[trial]
+fn without_a_pane_divider_a_small_v1s_transition_bar_stands_on_the_rows_bottom() {
+    for height in [24.0, 36.0] {
+        let mut panel = panel_with(named(&[(V2, TrackKind::Video, "V2"), (V1, TrackKind::Video, "V1")]), None);
+        panel.fixture.root_value(craft_timeline::ui::TimelineLook::Video);
+        panel.set(|sequence| {
+            sequence.height = Some(height);
+            sequence.compact_below = 37.0;
+            let over = span(CLIP_START_SECONDS - 1.0, CLIP_START_SECONDS + 1.0);
+            sequence.transitions = vec![craft_timeline::ui::TransitionInfo::new(1, over, secs(CLIP_START_SECONDS))];
+        });
+        panel.fixture.settle();
+        let row = panel.shown_row(V1);
+        let width = 2.0 * PANEL_POINTS_PER_SECOND as f32;
+        let bar = panel
+            .fixture
+            .frame_shapes()
+            .iter()
+            .find_map(|shape| match shape {
+                egui::Shape::Rect(face) if face.fill == egui::Color32::WHITE && (face.rect.width() - width).abs() < 1.0 => Some(face.rect),
+                _ => None,
+            })
+            .filter(|bar| row.rect.y_range().contains(bar.center().y))
+            .unwrap_or_else(|| panic!("V1's bar is painted at {height}"));
+        assert!(row.rect.bottom() - bar.bottom() < 1.5, "the bar {bar:?} stands on the bottom of {:?}", row.rect);
+        panel.clear();
+        panel.fixture.click_at(Pos2::new(bar.left() + bar.width() * 0.75, row.rect.bottom() - 1.5));
+        panel.fixture.settle();
+        let edits = panel.edits();
+        assert!(edits.iter().any(|edit| matches!(edit, TimelineEdit::SelectTransitions(_))), "a click in the lowest point at {height}: {edits:?}");
+    }
+}
+
+/// A small row marks no through edit: it shows its clips' fill and name alone.
+#[trial]
+fn a_small_row_marks_no_through_edit() {
+    let mut panel = panel();
+    for (height, marked) in [(37.0, true), (36.0, false), (24.0, false)] {
+        panel.set(|sequence| {
+            sequence.height = Some(height);
+            sequence.compact_below = 37.0;
+            sequence.clips = vec![(ClipId(1), V1, span(2.0, 6.0)), (ClipId(3), V1, span(6.0, 10.0))];
+            sequence.through_edits = vec![ClipId(3)];
+        });
+        panel.fixture.settle();
+        assert_eq!(!panel.fixture.tree().find_key("timeline.throughEdit.3").is_empty(), marked, "at height {height}");
     }
 }
 

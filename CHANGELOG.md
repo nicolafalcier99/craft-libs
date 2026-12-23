@@ -9,12 +9,12 @@ All crates share the workspace version. See [the versioning policy](docs/version
 - `Timeline::compact_below` / `ClipLane::compact_below`: on a row lower than the limit a clip shows its fill and its
   name, centred in its height, and a line down its start that stands out between neighbours of one fill (a clip 8
   points wide or narrower keeps the hairline). Value lines, their keys and the hidden-key boxes are neither painted
-  nor worked, and `ClipFace::compact` tells the host to paint no picture, wave or mark there. Caption rows keep their
-  look. `0.0`, the default, makes no row small.
+  nor worked, no through edit is marked, and `ClipFace::compact` tells the host to paint no picture, wave or mark
+  there. Caption rows keep their look. `0.0`, the default, makes no row small.
 - A transition on a small row is a bar along the bottom of the clips over its own width, higher under the pointer
   and with a post at each end while selected; it takes presses in the row's lowest 10 points alone. In the last
-  video row, next to the pane divider, the bar and those presses end above the divider's hit bar. The host's
-  `transition_content` painter is not asked on such a row.
+  video row, while the pane divider is shown next to it, the bar and those presses end above the divider's hit bar.
+  The host's `transition_content` painter is not asked on such a row.
 
 ### craft-timeline: a clip's corners count the keys its trim hides
 

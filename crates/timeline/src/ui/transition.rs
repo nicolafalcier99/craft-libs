@@ -241,6 +241,8 @@ pub struct TransitionSpans<'a> {
     grid: Option<FrameRate>,
     /// Whether the row is small: see [`Self::small`].
     small: bool,
+    /// How far under a small row's strip its dark edge may be painted.
+    under: f32,
 }
 
 const A: PartKey = PartKey::new("a");
@@ -343,7 +345,17 @@ fn dragged(
 impl<'a> TransitionSpans<'a> {
     /// The spans of `transitions`.
     pub fn new(transitions: &'a [TransitionInfo]) -> Self {
-        Self { transitions, snap: None, lane: false, roll_enabled: true, face: TransitionFace::Crossed, content: None, grid: None, small: false }
+        Self {
+            transitions,
+            snap: None,
+            lane: false,
+            roll_enabled: true,
+            face: TransitionFace::Crossed,
+            content: None,
+            grid: None,
+            small: false,
+            under: 0.0,
+        }
     }
 
     /// The grid the drags land on, in place of the view's frames: an audio track's samples while its audio is edited
@@ -366,9 +378,10 @@ impl<'a> TransitionSpans<'a> {
     }
 
     /// The spans of a small row ([`ClipLane::compact_below`](super::ClipLane::compact_below)): each is painted as a
-    /// bar along the bottom of its `row`, which is then the strip that takes its presses.
-    pub(super) fn small(mut self, small: bool) -> Self {
-        self.small = small;
+    /// bar along the bottom of its `row`, which is then the strip that takes its presses. The bar's dark edge may reach
+    /// `under` points below the row.
+    pub(super) fn small(mut self, small: bool, under: f32) -> Self {
+        (self.small, self.under) = (small, under);
         self
     }
 
@@ -392,8 +405,9 @@ impl<'a> TransitionSpans<'a> {
         let posts =
             picked.then(|| [span.left(), span.right() - POST.x].map(|x| Rect::from_min_size(pos2(x, row.bottom() - POST.y), POST).intersect(row)));
         let shapes: Vec<Rect> = std::iter::once(bar).chain(posts.into_iter().flatten()).filter(Rect::is_positive).collect();
+        let edged = row.with_max_y(row.bottom() + self.under);
         for rect in &shapes {
-            draw.fill(&PaintShape::Rect(rect.expand(BAR_EDGE).intersect(row), CornerRadius::ZERO), black);
+            draw.fill(&PaintShape::Rect(rect.expand(BAR_EDGE).intersect(edged), CornerRadius::ZERO), black);
         }
         for rect in shapes {
             draw.fill(&PaintShape::Rect(rect, CornerRadius::ZERO), ink);

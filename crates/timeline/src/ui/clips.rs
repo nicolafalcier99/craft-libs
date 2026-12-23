@@ -931,9 +931,9 @@ pub struct ClipLane<'a> {
     /// A row lower than this many points is small: each clip shows its fill and its name, centred in the clip's
     /// height, and a line down its start that stands out between neighbours of one fill (a clip 8 points wide or
     /// narrower keeps the hairline). Value lines, their keys and the hidden-key boxes are neither painted nor worked
-    /// there. A transition is a bar along the bottom of the clips that takes presses in the row's lowest 10 points, and
-    /// [`transition_content`](Self::transition_content) is not asked there. In a panel's last video row, next to the
-    /// pane divider, the bar and the foot of those points stand above the divider's hit bar. Caption rows keep their
+    /// there, and no through edit is marked. A transition is a bar along the bottom of the clips that takes presses in the row's lowest 10 points, and
+    /// [`transition_content`](Self::transition_content) is not asked there. In a panel's last video row, while the
+    /// pane divider is shown next to it, the bar and the foot of those points stand above the divider's hit bar. Caption rows keep their
     /// look. `0.0`, the default, makes no row small.
     #[prop(quantity = "points")]
     compact_below: f32,
@@ -950,7 +950,7 @@ pub struct ClipLane<'a> {
     #[prop]
     transition_content: Option<TransitionContent<'a>>,
     /// The clips whose start is a through edit: each is marked at its start, and with a panel key is a node keyed
-    /// `<key>.throughEdit.<id>`.
+    /// `<key>.throughEdit.<id>`. A small row ([`compact_below`](Self::compact_below)) marks none.
     #[prop]
     through_edits: &'a [ClipId],
     /// The panel's automation key: each clip's node is keyed `<key>.clip.<id>`, not under its track row's key.
@@ -975,8 +975,8 @@ pub struct ClipLane<'a> {
     events: ClipLaneEvents,
     /// The lane on its own's gesture event of the pass.
     edit: Option<EditEvent<ClipEdit>>,
-    /// How far up from the lane's bottom the pane divider's hit bar reaches, in the row next to it: a small row's
-    /// transition bar and its presses end there.
+    /// How far up from the lane's bottom the pane divider's hit bar reaches, in the row next to it while the divider is
+    /// shown: a small row's transition bar and its presses end there.
     pub(super) under_divider: f32,
 }
 
@@ -1170,7 +1170,7 @@ impl<'a> ClipLane<'a> {
     /// The transition spans of a lane `height` high, with the lane's snap targets.
     fn spans(&self, height: f32) -> TransitionSpans<'a> {
         let spans = TransitionSpans::new(self.transitions).snap(self.snap).grid(self.grid).content(self.transition_content.clone());
-        spans.small(self.compact(height))
+        spans.small(self.compact(height), self.under_divider)
     }
 
     /// The transition occupies the lower part of a clip row, leaving the name and edge-grab band above it.
@@ -1920,8 +1920,11 @@ impl<'a> ClipLane<'a> {
     }
 
     /// The mark of each listed through edit whose cut is in view: the clip whose start the cut is, and the bounds of
-    /// the bow-tie centred on the cut, half way down the clip.
+    /// the bow-tie centred on the cut, half way down the clip. A small row has none.
     fn through_marks(&self, geometry: &Lane<'_>, look: &ClipLook) -> Vec<(ClipId, Rect)> {
+        if geometry.compact {
+            return Vec::new();
+        }
         self.through_edits
             .iter()
             .filter_map(|&id| {

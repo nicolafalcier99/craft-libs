@@ -906,6 +906,8 @@ pub struct TrackRow<'r> {
     above_divider: bool,
     /// The row next to the divider (V1): its bottom edge sits above the divider's hit bar.
     beside_divider: bool,
+    /// Whether that divider is shown: the video and audio panes both have tracks.
+    divider_shown: bool,
     top_edge: bool,
     /// The name cell holds two lines of the name's role this pass, so the detail line shows under the name; `parts`
     /// works it out before `access` and `paint` read it.
@@ -924,6 +926,7 @@ impl<'r> TrackRow<'r> {
             lane,
             above_divider,
             beside_divider: false,
+            divider_shown: false,
             top_edge,
             two_lines: false,
             event: TrackEvent::default(),
@@ -933,10 +936,11 @@ impl<'r> TrackRow<'r> {
     }
 
     /// The row next to the divider between the panes. Its bottom edge sits in the row just above the divider's hit
-    /// bar, so the divider and the edge each keep a full target.
+    /// bar, so the divider and the edge each keep a full target. While the divider is `shown`, a small row's transition
+    /// bar stands above its hit bar too.
     #[must_use]
-    pub(crate) fn beside_divider(mut self) -> Self {
-        self.beside_divider = true;
+    pub(crate) fn beside_divider(mut self, shown: bool) -> Self {
+        (self.beside_divider, self.divider_shown) = (true, shown);
         self
     }
 
@@ -1145,7 +1149,7 @@ impl Component for TrackRow<'_> {
         }
         if let (Some(lane), Some(axis)) = (self.cell(&LANE), time_axis(&cx.env)) {
             let look = cx.style.clip.clone();
-            self.lane.under_divider = if self.beside_divider { cx.style.divider_reach } else { 0.0 };
+            self.lane.under_divider = if self.divider_shown { cx.style.divider_reach } else { 0.0 };
             self.lane.lane_parts(lane, &axis, &look, cx);
         }
     }
