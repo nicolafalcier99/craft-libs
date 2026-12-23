@@ -38,3 +38,21 @@ fn an_app_with_its_own_appearance_shows_only_the_rows_it_keeps() {
         assert!(kept.by_label(label).is_some(), "the kept page keeps {label}");
     }
 }
+
+// The star of a theme chip has a key of its own under the chip's, so an app's explanation of the chip ("use this theme")
+// does not stand in for the star's.
+#[trial]
+fn the_star_of_a_theme_chip_is_keyed_under_its_chip() {
+    let favorites = vec![builtins()[0].id.clone()];
+    let mut draft = SelectionChange::default();
+    let mut fixture = Fixture::new(move |ui| {
+        let client = SuiteClient::memory().view();
+        AppearancePage::new(&client, Bind::bound(&mut draft)).favorites(&favorites).keys("settings").show(ui);
+    });
+    fixture.settle();
+    let star = fixture.by_label(&format!("Remove from Favorites: {}", builtins()[0].name)).expect("the star").node;
+    let tree = fixture.tree();
+    let key = tree.key_of(star).expect("the star's key");
+    let chip = key.strip_suffix(".favorite").expect("a part of its chip");
+    assert!(chip.starts_with("settings.theme.") && !tree.find_key(chip).is_empty(), "the chip is keyed too: {chip}");
+}

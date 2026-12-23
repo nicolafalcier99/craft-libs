@@ -223,7 +223,9 @@ impl Component for ThemeChip<'_> {
         }
         if self.star.is_some() {
             let action = if self.favorite { &words.remove_favorite } else { &words.add_favorite };
-            access.node(STAR, Role::BUTTON).name = Name::Text(format!("{}: {}", action.as_str(), cx.resolved.label));
+            let node = access.node(STAR, Role::BUTTON);
+            node.name = Name::Text(format!("{}: {}", action.as_str(), cx.resolved.label));
+            node.automation_key("favorite");
         }
     }
 

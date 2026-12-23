@@ -108,7 +108,7 @@ pub struct AppearancePage<'a> {
     system_dark: bool,
     /// Names the page's controls for automation and explanations under `key`: the lists `<key>.mode`, `<key>.size`,
     /// `<key>.textSize`, `<key>.contrast` and `<key>.motion`, and each theme's chip `<key>.theme.light.<id>` or
-    /// `<key>.theme.dark.<id>`.
+    /// `<key>.theme.dark.<id>`, with the chip's star `<chip>.favorite`.
     #[prop(into)]
     keys: Option<std::sync::Arc<str>>,
 }
