@@ -459,15 +459,6 @@ impl<'a> ValueLine<'a> {
         if self.shown(look) { [self.info.hidden_before, self.info.hidden_after] } else { [0, 0] }
     }
 
-    /// Where the glyphs of the keys the line shows stand, a selected one's larger edge with them.
-    pub(super) fn key_glyphs(&self, axis: &TimeAxis, look: &ValueLineLook) -> impl Iterator<Item = Rect> {
-        let shown = self.shown(look) && self.keys_fit(axis, look);
-        self.info.keys.iter().filter(move |_| shown).map(move |key| {
-            let glyph = self.key_rect(axis, look, key);
-            if key.selected { glyph.expand(glyph.width() * SELECTED_EDGE) } else { glyph }
-        })
-    }
-
     fn y_of(&self, position: f32) -> f32 {
         self.band.bottom() - position.clamp(0.0, 1.0) * self.band.height()
     }

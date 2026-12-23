@@ -62,19 +62,6 @@ pub(super) fn marks(width: f32, height: f32, band: f32, hidden: [u32; 2]) -> [Op
     [of(true), of(false)].into_iter().find(|marks| marks.iter().flatten().map(|mark| mark.width).sum::<f32>() <= width).unwrap_or([None, None])
 }
 
-/// `marks` on a row where the line's keys stand in the boxes' room (`covers`: whether a shown key lies under a rect):
-/// a box over a key gives way to the black strip, and to nothing where the strip would lie over one too.
-pub(super) fn spare(mut marks: [Option<Mark>; 2], clip: Rect, band: f32, covers: impl Fn(Rect) -> bool) -> [Option<Mark>; 2] {
-    for (slot, at_end) in marks.iter_mut().zip([false, true]) {
-        let Some(mark) = *slot else { continue };
-        if covers(boxed(clip, at_end, mark, band)) {
-            let strip = Mark { width: STRIP, numbered: false, ..mark };
-            *slot = (!covers(boxed(clip, at_end, strip, band))).then_some(strip);
-        }
-    }
-    marks
-}
-
 /// `band` without what the boxes of `clip` take from its two ends.
 pub(super) fn clear(band: Rect, clip: Rect, marks: [Option<Mark>; 2]) -> Rect {
     let [start, end] = marks;

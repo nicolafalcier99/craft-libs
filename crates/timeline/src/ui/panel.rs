@@ -341,6 +341,9 @@ pub struct Timeline<'a, M: TimelineModel> {
     /// With the Selection tool, a clip too narrow for edge handles is picked up whole ([`ClipLane::move_short_clips`]).
     #[prop]
     move_short_clips: bool,
+    /// The row height under which a track's clips show only their fill and name ([`ClipLane::compact_below`]).
+    #[prop]
+    compact_below: f32,
     follow: FollowMode,
     playing: bool,
     /// The headers' whole width the user dragged to ([`TimelineEdit::HeaderWidth`]), kept by the app.
@@ -436,6 +439,7 @@ impl<'a, M: TimelineModel> Timeline<'a, M> {
             no_modifier_trims: false,
             gesture_keys: GestureKeys::default(),
             move_short_clips: false,
+            compact_below: 0.0,
             follow: FollowMode::Page,
             playing: false,
             header_width: None,
@@ -1201,6 +1205,7 @@ struct Panes<'p, 'a> {
     no_modifier_trims: bool,
     gesture_keys: GestureKeys,
     move_short_clips: bool,
+    compact_below: f32,
     content: Option<&'p ClipContent<'a>>,
     transition_content: Option<&'p TransitionContent<'a>>,
     /// The clips of each of the model's tracks, by its place in the model's tracks.
@@ -1283,6 +1288,7 @@ impl Panes<'_, '_> {
                 .no_modifier_trims(self.no_modifier_trims)
                 .gesture_keys(self.gesture_keys)
                 .move_short_clips(self.move_short_clips)
+                .compact_below(self.compact_below)
                 .snap(self.targets)
                 .locked(track.locked.unwrap_or(false))
                 .selection(self.selection)
@@ -1648,6 +1654,7 @@ impl<M: TimelineModel> Timeline<'_, M> {
             no_modifier_trims,
             gesture_keys,
             move_short_clips,
+            compact_below,
             follow,
             playing,
             header_width,
@@ -1781,6 +1788,7 @@ impl<M: TimelineModel> Timeline<'_, M> {
                     no_modifier_trims,
                     gesture_keys,
                     move_short_clips,
+                    compact_below,
                     content: content.as_ref(),
                     transition_content: transition_content.as_ref(),
                     clips: &clips,
@@ -2022,7 +2030,9 @@ impl<M: TimelineModel> Timeline<'_, M> {
                         // the keys of the lines worked in the lane of a track: none on a locked track, nor where the
                         // track's own line hides its clips'
                         let held_keys = |track: &TrackInfo<'_>, range: TimeRange, lane: Rect| {
-                            if track.locked == Some(true) || model.track_line(track.id).is_some() {
+                            // a small row shows no line, so a box picks none of its keys
+                            let small = track.kind != TrackKind::Caption && lane.height() < compact_below;
+                            if small || track.locked == Some(true) || model.track_line(track.id).is_some() {
                                 return Vec::new();
                             }
                             let lines = model.clips(track.id, range).into_iter().filter_map(|clip| Some((clip.id, model.clip_line(clip.id)?)));

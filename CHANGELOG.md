@@ -4,12 +4,18 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
+### craft-timeline: small rows show a clip's colour and name
+
+- `Timeline::compact_below` / `ClipLane::compact_below`: on a row lower than the limit a clip shows its fill and its
+  name, centred in its height, with a line between neighbours that stands out on one fill. Value lines, their keys and
+  the hidden-key boxes are neither painted nor worked, and `ClipFace::compact` tells the host to paint no picture,
+  wave or mark there. Caption rows keep their look. `0.0`, the default, makes no row small.
+
 ### craft-timeline: a clip's corners count the keys its trim hides
 
 - A clip with keys hidden before its start or past its end shows a black box in that top corner, as high as the name
   band: the keyframe diamond, the count (`+9` above nine) and a chevron pointing out. The name moves clear of it. A
-  narrow clip has a thin strip in its place, a narrower one nothing. On a row too low for a name band of its own a box
-  gives way to a shown key it would cover. The box takes no press, and the clip's accessible description says both
+  narrow clip has a thin strip in its place, a narrower one nothing. The box takes no press, and the clip's accessible description says both
   counts.
 - Additive: `ValueLineInfo::hidden_keys` (and its `hidden_before` / `hidden_after`) for a clip that shows a line;
   `TimelineModel::clip_hidden_keys` and `ClipLane::hidden_keys` for one that shows none; `ClipFace::clear_band`, the
