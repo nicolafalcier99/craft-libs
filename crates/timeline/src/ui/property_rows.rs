@@ -531,12 +531,12 @@ impl<'a> PropertyRows<'a> {
     }
 }
 
-/// Whether the `count` rows of `shown` run past their room, so the collection shows its scroll bar.
+/// Whether the `count` rows of `shown` run past their room, so the collection shows its scroll bar. The built rows are
+/// not in screen order: one kept while it is scrolled out, as the pressed row is, comes after those in view.
 fn rows_overflow(shown: &CollectionResponse<RowKey, RowEvent>, count: usize) -> bool {
     let room = shown.response.rect;
-    let above = shown.shown.first().is_some_and(|row| row.rect.top() < room.top() - EDGE_ROUNDING);
-    let below = shown.shown.last().is_some_and(|row| row.rect.bottom() > room.bottom() + EDGE_ROUNDING);
-    shown.shown.len() < count || above || below
+    let past = |row: Rect| row.top() < room.top() - EDGE_ROUNDING || row.bottom() > room.bottom() + EDGE_ROUNDING;
+    shown.shown.len() < count || shown.shown.iter().any(|row| past(row.rect))
 }
 
 /// The lanes' outputs of one pass, merged: the first `Some` of each field, since at most one lane holds a press.

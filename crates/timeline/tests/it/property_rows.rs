@@ -858,6 +858,46 @@ fn the_scroll_bar_takes_the_presses_in_the_margin_where_it_shows() {
     }
 }
 
+/// Rows one row taller than their room, scrolled to the end with the pressed row just above it: every row is built, the
+/// pressed one last, and the bar still shows and takes its presses beside the lanes.
+#[trial]
+fn the_scroll_bar_keeps_its_presses_when_only_the_pressed_row_is_out_of_view() {
+    let count = 10;
+    let specs = (1..=count).map(|row| spec(row, "Scale", &[(100 + row, 4.0)])).collect();
+    let (mut fixture, seen) = rows_beside_margins(specs, &[], Tick::ZERO, POINTS_PER_SECOND);
+    let row = |seen: &Seen, key: u64| seen.rows.iter().find(|(at, _, _)| *at == RowKey::new(key)).expect("a built row").1;
+    let (top, foot, tall) = (row(&seen.borrow(), 1).top(), row(&seen.borrow(), count).bottom(), row(&seen.borrow(), 1).height());
+    fixture.room(vec2(ROOM.x, foot - tall));
+    fixture.settle();
+    let name = name_of(&fixture);
+    fixture.click(&name);
+    assert_eq!(seen.borrow().events, vec![(RowKey::new(1), RowEvent::Pressed)], "premise: the first row was pressed");
+    let turn = egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::Vec2::Y * -400.0,
+        phase: egui::TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+        source: egui::MouseWheelSource::Wheel,
+    };
+    fixture.frame(vec![pointer::moved(name.center())]);
+    fixture.frame(vec![turn]);
+    fixture.settle();
+    {
+        let seen = seen.borrow();
+        let order: Vec<RowKey> = seen.rows.iter().map(|(key, _, _)| *key).collect();
+        assert_eq!(order, (2..=count).chain([1]).map(RowKey::new).collect::<Vec<_>>(), "premise: the pressed row is built last");
+        assert!((row(&seen, 2).top() - top).abs() < 0.5, "premise: it is the only one out of view: {:?}", row(&seen, 2));
+    }
+
+    seen.borrow_mut().selection = Selection::new(vec![KeyframeId::new(105)], None, None);
+    let cell = seen.borrow().cell(5, &LANE);
+    fixture.drag_at(pos2(cell.right() - 3.0, cell.center().y), vec2(0.0, -80.0));
+    fixture.settle();
+    let seen = seen.borrow();
+    assert!((row(&seen, 1).top() - top).abs() < 0.5, "the thumb scrolled the rows back: {:?}", row(&seen, 1));
+    assert_eq!(seen.selected(), vec![105], "and swept no keys");
+}
+
 /// Edit Audio Between Frames: rows whose keys the host edits on audio samples give the rows that grid. A drag of
 /// their keys moves them by a delta that lands the grabbed key on a sample between two frames, where the pointer
 /// went, not on the nearest frame. Without the grid the same drag lands on a frame.
