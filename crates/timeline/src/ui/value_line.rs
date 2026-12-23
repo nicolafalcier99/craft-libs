@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use craft_behavior::hit::LINE_REACH;
 use craft_behavior::{
-    CursorIcon, EditEvent, GestureId, Granularity, HitLevel, HitPriority, HitShape, Intent, Mixed, PartKey, PartRef, PointerButton, PressCancel,
-    PressPhase, PressStart, SelectionChange, Sense,
+    Cursor, CursorBadge, CursorIcon, EditEvent, GestureId, Granularity, HitLevel, HitPriority, HitShape, Intent, Mixed, PartKey, PartRef,
+    PointerButton, PressCancel, PressPhase, PressStart, SelectionChange, Sense,
 };
 use craft_keymap::Mods;
 use craft_ui::contract::{Access, Component, ContentPainter, Cx, Focus as _, Name, PaintUi, PartsCx, Pointer as _, Remember as _, Role, Styled as _};
@@ -18,7 +18,7 @@ use craft_ui::runtime::edit::next_gesture_id;
 use craft_ui::style::{Flags, ScrollBarKind, Stateful, States, StyleColor, StyleCx, TypeRole};
 use egui::{Pos2, Rect, Vec2, pos2, vec2};
 
-use super::clips::{LineOwner, context_menu};
+use super::clips::{LineOwner, context_menu, pen_pointer};
 use super::keyframes::{KeyframeInterpolation, keyframe_icon};
 use super::view::TimeAxis;
 use crate::model::{ClipId, TrackId, ValueKey, ValueLineInfo};
@@ -593,12 +593,13 @@ impl<'a> ValueLine<'a> {
             cx.part(band, self.band)
                 .sense(Sense::CLICK)
                 .priority(LINE_PRIORITY)
-                .cursor(CursorIcon::Crosshair)
+                .cursor(pen_pointer(Some(CursorBadge::Add)))
                 .pointer_only("the host's keyframe commands add a key without the pointer");
         }
         let points = self.screen_points(axis);
         if !points.is_empty() {
-            let cursor = if adding || self.option_held { CursorIcon::Crosshair } else { CursorIcon::ResizeVertical };
+            // Where a click adds a key, the pen with a plus, also for the Selection tool with Option held.
+            let cursor = if adding || self.option_held { pen_pointer(Some(CursorBadge::Add)) } else { Cursor::System(CursorIcon::ResizeVertical) };
             // No context click: a secondary click on the line reaches the clip body under it.
             cx.part(self.line_part(), HitShape::polyline(points, false))
                 .sense(Sense::CLICK | Sense::DRAG)
