@@ -2426,6 +2426,7 @@ pub(crate) mod guard {
         ("runtime::egui::injected::Injected", "injected input: read"),
         ("runtime::egui::fixture::WindowFocus", "fixture window focus: read"),
         ("contract::tooltip::Grace", "tooltip grace: read"),
+        ("contract::tooltip::HeldTips", "tooltips the pointer holds: read, by a replay that compares them; held and let go by real runs only"),
         ("runtime::egui::widgets::noted::Noted", "noted widgets: read"),
         ("runtime::egui::painted::Elisions", "elisions: written where text paints, which a measuring run does not"),
         ("Stamped<std::collections::hash::set::HashSet<egui::id::Id>>", "per-pass id sets: read"),

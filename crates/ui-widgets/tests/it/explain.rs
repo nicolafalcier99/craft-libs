@@ -12,7 +12,7 @@ use craft_ui::list::{List, ListRow, ToggleCell, ToggleState};
 use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::runtime::commands::{CommandState, EditCommands};
 use craft_ui::tabs::{StripEnd, Tab, TabStrip};
-use craft_ui::testing::{Fixture, pointer, trial};
+use craft_ui::testing::{Fixture, measuring_run, pointer, trial};
 use craft_ui::text::TextField;
 use craft_ui::tile_grid::{ThumbnailSlider, TileZoom};
 use egui::{Key, Modifiers, Pos2, Rect};
@@ -975,6 +975,29 @@ fn the_overflow_button_of_a_strip_of_items_is_explained_by_its_own_key() {
     hover(&mut fixture, more);
     wait(&mut fixture, 5.5);
     assert!(shown(&fixture, "tools.more works").is_some());
+}
+
+/// A container that measures a view with the keyboard's button in it decides in the measuring run whether the view
+/// replays, and compares the boxes the pointer holds: a read, which the guard of measuring runs lets through.
+#[trial]
+fn a_view_with_the_keyboards_button_replays_in_a_measuring_run() {
+    let measure = Rc::new(Cell::new(false));
+    let measures = measure.clone();
+    let mut fixture = Fixture::new(move |ui| {
+        MemoView::new("split", Split {}, split_view).show(ui);
+        if measures.get() {
+            let ctx = ui.ctx().clone();
+            measuring_run(&ctx, || MemoView::new("split", Split {}, split_view).show(ui));
+        }
+    });
+    set_explainer(fixture.ctx(), Some(Explainer::new(5.0, by_state)));
+    fixture.settle();
+    fixture.key(Key::Tab, Modifiers::NONE).idle(2);
+    wait(&mut fixture, 5.5);
+    fixture.settle();
+    measure.set(true);
+    fixture.idle(2);
+    assert!(shown(&fixture, "split works").is_some(), "the keyboard's button stays explained");
 }
 
 /// A tip at the pointer of a surface that is no component, with focus rings on screen: once its box has faded in, the
