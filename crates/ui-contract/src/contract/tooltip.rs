@@ -16,7 +16,7 @@
 //! paint cut shows that text whole as the tooltip of its part, on a rest or with the keyboard on the part, when neither
 //! the part nor the component has a tooltip: a select narrower than its picked entry.
 //!
-//! An app's explanation of a control ([`explain`](super::explain)) joins the same box after its own, longer rest,
+//! An app's explanation of a control ([`super::explain`]) joins the same box after its own, longer rest,
 //! counted from the pointer's or the keyboard's arrival: the grace that shows a neighbour's name at once never brings
 //! an explanation early. A press hides it until the pointer leaves what it explains. Where only the keyboard is on it,
 //! each key starts the wait again: typing in a field is not a rest. The box takes the side the grown card fits on from
