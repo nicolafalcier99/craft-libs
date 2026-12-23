@@ -287,23 +287,28 @@ fn a_group_drag_moves_every_row_snaps_to_another_rows_key_and_not_beyond_the_cla
 }
 
 /// A key that already lies outside its row's range (a trim left it there) is not pulled in by a drag: it stays, or
-/// moves back toward the range.
+/// moves back toward the range. One before the range does not push the keys dragged with it either.
 #[trial]
 fn a_key_outside_its_rows_range_stays_or_moves_in() {
-    let outside = || {
-        let mut row = spec(1, "Scale", &[(11, 6.0)]);
-        row.bounds = Some((0.0, 4.0));
-        vec![row]
+    let dragged = |keys: &[(u64, f64)], grabbed: usize, by: f32| {
+        let mut row = spec(1, "Scale", keys);
+        row.bounds = Some((2.0, 8.0));
+        let selected: Vec<u64> = keys.iter().map(|(id, _)| *id).collect();
+        let (mut fixture, seen) = rows_in(vec![row], &selected, 0.0);
+        let from = seen.borrow().key_at(1, keys[grabbed].1);
+        fixture.drag_at(from, vec2(by, 0.0));
+        committed(&seen)
     };
-    let (mut further, seen) = rows_in(outside(), &[11], 0.0);
-    let from = seen.borrow().key_at(1, 6.0);
-    further.drag_at(from, vec2(50.0, 0.0));
-    assert_eq!(committed(&seen), Tick::ZERO, "never further out");
+    let (after, before) = ([(11, 10.0)], [(11, 1.0)]);
+    assert_eq!(dragged(&after, 0, 50.0), Tick::ZERO, "past the end: never further out");
+    assert_eq!(dragged(&after, 0, -50.0), -seconds(1.0), "past the end: toward the range by as far as the pointer went");
+    assert_eq!(dragged(&before, 0, -25.0), Tick::ZERO, "before the start: never further out");
+    assert_eq!(dragged(&before, 0, 25.0), seconds(0.5), "before the start: toward the range by as far as the pointer went");
 
-    let (mut back, seen) = rows_in(outside(), &[11], 0.0);
-    let from = seen.borrow().key_at(1, 6.0);
-    back.drag_at(from, vec2(-50.0, 0.0));
-    assert_eq!(committed(&seen), -seconds(1.0), "toward the range by as far as the pointer went");
+    let group = [(11, 1.0), (12, 5.0)];
+    assert_eq!(dragged(&group, 1, -50.0), Tick::ZERO, "the key before the start holds the group from going further out");
+    assert_eq!(dragged(&group, 1, 25.0), seconds(0.5), "and does not push it in");
+    assert_eq!(dragged(&group, 1, 200.0), seconds(3.0), "the key inside still stops at the end");
 }
 
 /// Edit Audio Between Frames: rows whose keys the host edits on audio samples give the rows that grid. A drag of

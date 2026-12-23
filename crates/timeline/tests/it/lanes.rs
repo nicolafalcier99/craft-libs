@@ -11,7 +11,7 @@ use craft_timeline::ui::{
 use craft_timeline::{FrameRate, Tick, TimeFormat, TimeRange, TimeView, format_time};
 use craft_ui::contract::{Bind, Role, Show as _, ShowContainer as _};
 use craft_ui::testing::{Fixture, Target, trial};
-use egui::{Modifiers, Rect, vec2};
+use egui::{Key, Modifiers, Rect, vec2};
 
 const ROOM: egui::Vec2 = vec2(600.0, 60.0);
 const POINTS_PER_SECOND: f64 = 50.0;
@@ -142,6 +142,29 @@ fn dragging_keys_snaps_to_frames_and_with_shift_to_the_playhead() {
     fixture.hold(Modifiers::SHIFT);
     fixture.drag(&key, vec2(38.0, 0.0));
     assert_eq!(seen.borrow().deltas.last().copied(), Some(frames(18)), "12 points away: only the frame grid");
+}
+
+/// Shift with an arrow moves the selected key a frame, or as far as its range leaves less than one; at the range's end,
+/// or past it, the arrow outward does nothing.
+#[trial]
+fn a_nudge_goes_as_far_as_the_range_leaves() {
+    let frame = FrameRate::FPS_24.tick_of(1);
+    let half = Tick(frame.0 / 2);
+    // The nudges of the key at 3 s, in a range that ends at `end`.
+    let nudged = |end: Tick, key: Key| {
+        let (mut fixture, seen) = lane_in(Some(TimeRange::from_bounds(Tick::ZERO, end)), Some(Tick::ZERO));
+        let at = key_at(&fixture, 3.0);
+        fixture.click(&at);
+        assert_eq!(seen.borrow().selection.items, vec![KeyframeId::new(2)], "premise: the click selects the key");
+        fixture.key(key, Modifiers::SHIFT);
+        seen.borrow().deltas.clone()
+    };
+    let at = seconds(3.0);
+    assert_eq!(nudged(at + frame + frame, Key::ArrowRight), vec![frame], "a whole frame where there is room");
+    assert_eq!(nudged(at + half, Key::ArrowRight), vec![half], "the rest of the way where there is less");
+    assert_eq!(nudged(at, Key::ArrowRight), Vec::new(), "at the end: no step");
+    assert_eq!(nudged(at - seconds(1.0), Key::ArrowRight), Vec::new(), "past the end: not further out");
+    assert_eq!(nudged(at - seconds(1.0), Key::ArrowLeft), vec![-frame], "past the end: a frame back toward it");
 }
 
 /// A click selects and reports a key, while a drag moves it without reporting a click.

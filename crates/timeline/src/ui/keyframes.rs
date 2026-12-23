@@ -208,14 +208,15 @@ struct Seen {
 ///   the marquee and reports the selection it covers; a lane in a [`KeyGroup`] only reports the marquee
 ///   ([`KeyframeLaneOutput::marquee`]), which the group's owner resolves over all its lanes and draws.
 /// - Dragging a selected key moves every selected key by the same delta, snapped to frames (or the group's
-///   [`grid`](KeyGroup::grid)) and kept inside the group's bounds; with Shift it snaps to the group's playhead and the other keys within the
-///   snap reach. The delta is the lane's value: one gesture from press to release, Esc cancels. The lane draws the
-///   selected keys moved by the delta, so the app applies the delta at the commit and keeps passing the keys as they
-///   were.
+///   [`grid`](KeyGroup::grid)) and kept inside the group's bounds, except that a key already outside them stays where it
+///   is or moves toward them ([`KeyGroup::limits`]); with Shift it snaps to the group's playhead and the other keys
+///   within the snap reach. The delta is the lane's value: one gesture from press to release, Esc cancels. The lane
+///   draws the selected keys moved by the delta, so the app applies the delta at the commit and keeps passing the keys
+///   as they were.
 /// - A double-click and a secondary click on a key are reported (After Effects opens the keyframe's dialog and menu,
 ///   `timeline.rs:4083`, `:4101`).
 /// - Keyboard: one Tab stop when it has keys; Left and Right select the previous and next key, Shift+Left/Right nudge
-///   the selected keys one frame (a `Set` of the delta), Delete and Backspace report
+///   the selected keys one frame, or as far as the bounds leave (a `Set` of the delta), Delete and Backspace report
 ///   [`KeyframeLaneOutput::delete`].
 /// - AccessKit: a list box named by the lane's label, one option per key named by its time as timecode.
 #[derive(craft_ui::contract::Component, craft_ui::contract::Props)]
@@ -227,7 +228,8 @@ pub struct KeyframeLane<'a> {
     /// The playhead time; Shift-dragged keys snap to it. A lane in a [`group`](Self::group) snaps to the group's.
     #[prop]
     playhead: Tick,
-    /// Keys stay inside this range while dragged (the clip). A lane in a [`group`](Self::group) keeps to the group's.
+    /// Keys stay inside this range while dragged (the clip); a key already outside it stays where it is or moves toward
+    /// it. A lane in a [`group`](Self::group) keeps to the group's.
     #[prop]
     bounds: Option<TimeRange>,
     /// The group whose selected keys move and snap together.
@@ -611,8 +613,8 @@ fn restore(base: Vec<KeyframeId>, current: &Selection<KeyframeId>) -> Option<Sel
 }
 
 impl KeyframeLane<'_> {
-    /// Left and Right select the previous and next key, Shift+Left and Right nudge the selected keys a frame, Delete
-    /// asks to delete them.
+    /// Left and Right select the previous and next key, Shift+Left and Right nudge the selected keys a frame or as
+    /// far as their bounds leave, Delete asks to delete them.
     fn run_keys(&self, cx: &mut Cx<'_, Self>, axis: &TimeAxis, sorted: &[&KeyframeMark], group: &KeyGroup<'_>, out: &mut Report) {
         if let Some((direction, mods)) = cx.intents().take_nudge()
             && direction.x != 0.0
@@ -621,8 +623,8 @@ impl KeyframeLane<'_> {
             if mods.shift {
                 let selected: Vec<KeyframeId> = sorted.iter().filter(|key| self.selection.contains(&key.id)).map(|key| key.id).collect();
                 let (low, high) = group.limits();
-                let step = Tick(axis.frame().0 * toward);
-                if !selected.is_empty() && (low.0..=high.0).contains(&step.0) {
+                let step = Tick((axis.frame().0 * toward).clamp(low.0, high.0));
+                if !selected.is_empty() && step != Tick::ZERO {
                     out.delta = Some(EditEvent::set(Mixed::Same(Tick::ZERO), step, Arc::from(cx.resolved.label.to_owned()), None));
                 }
             } else {
@@ -645,7 +647,7 @@ pub struct KeyframeLaneOutput {
     /// The lane's response.
     pub response: Response,
     /// The delta the dragged keys move by (the selected keys, all by the same delta): one gesture from the drag's
-    /// start to its release, or a `Set` of one frame from the keyboard.
+    /// start to its release, or a `Set` of one frame, or what the bounds leave of it, from the keyboard.
     pub delta: Option<EditEvent<Tick>>,
     /// A click, marquee or key changed the selection.
     pub select: Option<SelectionChange<KeyframeId>>,
@@ -688,7 +690,8 @@ impl<'a> KeyGroup<'a> {
     }
 
     /// The grid the group's dragged keys land on, in place of the axis's frames: the audio samples of keys a host edits
-    /// between frames. `None`, the default, keeps the frames. A keyboard nudge still moves the keys by one frame.
+    /// between frames. `None`, the default, keeps the frames. A keyboard nudge still moves the keys by one frame, or as
+    /// far as their bounds leave.
     #[must_use]
     pub fn grid(mut self, grid: Option<FrameRate>) -> Self {
         self.grid = grid;
