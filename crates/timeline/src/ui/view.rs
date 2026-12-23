@@ -6,7 +6,7 @@
 
 use super::ruler::{SHIFT_STEP_FRAMES, STEP_FRAMES};
 use crate::clock::{Follow, FollowMode};
-use crate::time::{Tick, TimeRange, TimeView, VIEW_EXTENT_PAST_END};
+use crate::time::{TICKS_PER_SECOND, Tick, TimeRange, TimeView, VIEW_EXTENT_PAST_END};
 use crate::timecode::TimeFormat;
 use craft_behavior::scroll::ScrollSpan;
 use craft_behavior::{Axis, EditEvent, Granularity, Intent, Metrics, Mixed, MoveMods, NavMove, PartKey, Sense, Wheel};
@@ -22,7 +22,7 @@ use craft_ui::runtime::env::{AppValues, EnvValue, EnvView, Label};
 use craft_ui::runtime::focus::KeyUse;
 use craft_ui::runtime::motion::{Animate as _, spec};
 use craft_ui::style::{ComponentStyle, ScrollBarKind, ScrollBarLook, StyleColor, StyleCx, UiTokens};
-use egui::{CornerRadius, Pos2, Rect, Response, Vec2};
+use egui::{CornerRadius, Pos2, Rangef, Rect, Response, Vec2};
 use std::cell::{Cell, RefCell};
 use std::ops::Deref;
 use std::sync::Arc;
@@ -171,6 +171,56 @@ pub fn time_axis(env: &EnvView<'_>) -> Option<TimeAxis> {
     env.get::<InTimeline>().0
 }
 
+/// How far past an end of a range a key's time may lie by rounding alone: a host that keeps a clip's keys in the clip's
+/// own time gets the time of one on the last frame back some ticks off. A microsecond is less than an audio sample.
+const TIME_ROUNDING: Tick = Tick(TICKS_PER_SECOND / 1_000_000);
+
+/// Whether a key at `time` lies before `first` or after `last` by more than [`TIME_ROUNDING`].
+pub(super) fn outside(time: Tick, first: Option<Tick>, last: Tick) -> bool {
+    first.is_some_and(|first| first - time > TIME_ROUNDING) || time - last > TIME_ROUNDING
+}
+
+/// Where a lane with room beside its time shows that time, and how far the time goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct LaneTime {
+    /// Where the lane shows its time, screen x.
+    pub(super) span: Rangef,
+    /// The earliest time the host's view shows, when the host says it.
+    pub(super) start: Option<Tick>,
+    /// The latest time the host's view shows.
+    pub(super) end: Tick,
+}
+
+impl LaneTime {
+    /// Whether no view of the host reaches `time`, by more than rounding.
+    pub(super) fn out_of_reach(&self, time: Tick) -> bool {
+        outside(time, self.start, self.end)
+    }
+
+    /// Whether `time` lies past the end of the host's time that the lane shows: a key there is not just scrolled out.
+    pub(super) fn past_its_end(&self, time: Tick, axis: &TimeAxis) -> bool {
+        self.past_shown(time, (self.start, self.end), axis)
+    }
+
+    /// Whether `time` lies before `first` or after `last` while the lane shows that one.
+    pub(super) fn past_shown(&self, time: Tick, (first, last): (Option<Tick>, Tick), axis: &TimeAxis) -> bool {
+        let shows = |end: Tick| self.span.expand(EDGE_ROUNDING).contains(axis.x_of(end, self.span.min));
+        first.is_some_and(|first| time < first && shows(first)) || time > last && shows(last)
+    }
+}
+
+/// The env value that carries how the lanes beside a host's lane cell show their time, when the cell runs on past it over
+/// the lanes' margins; `None` elsewhere.
+#[derive(Clone, Copy, Debug, PartialEq, craft_ui::contract::MemoProps)]
+#[memo_props(every_pass = "the span the rows lay out each pass")]
+pub(super) struct LaneSpan(pub(super) Option<LaneTime>);
+
+impl EnvValue for LaneSpan {
+    fn root() -> Self {
+        LaneSpan(None)
+    }
+}
+
 /// The factor one wheel reading zooms by in Alt+wheel (FilmCraft `interact.rs`, Premiere): `1 + dy * 0.01` within half
 /// to double.
 pub(crate) fn wheel_zoom_factor(dy: f32) -> f64 {
@@ -189,6 +239,8 @@ const FIT_MARGIN_SHARE: f32 = 0.02;
 /// The room the fit leaves under [`TimelineLook::Video`]: the fit fills 94% of the room, as FilmCraft's does
 /// (`crates/ui-egui/src/panels/timeline.rs` `* 0.94`), so empty time shows past the last clip.
 const VIDEO_FIT_MARGIN_SHARE: f32 = 0.06;
+/// How far past the time area's edge, in points, rounding may put a time that stands exactly on it.
+pub(super) const EDGE_ROUNDING: f32 = 0.5;
 /// How many edge reaches (`size.hit.target`) a second the time area auto-scrolls by while a gesture runs at its edge.
 const AUTO_SCROLL_REACHES_PER_SECOND: f32 = 10.0;
 
@@ -426,6 +478,13 @@ pub struct TimelineView<'a> {
     /// whole width.
     #[prop(quantity = "points")]
     header_extent: f32,
+    /// Room the time area leaves free at its end edge, on the lanes' own surface: a key on the last time is drawn whole
+    /// there and the rows' scroll bar stands in it. The time area ends before it, for what shows in view, the playhead's
+    /// line and the edge scroll alike. None by default.
+    #[prop(quantity = "points")]
+    trailing_extent: f32,
+    /// The part of `header_extent` next to the time area that is the lanes' own surface, not the headers'.
+    pub(super) leading_room: f32,
     follow: FollowMode,
     playing: bool,
     playhead: Tick,
@@ -533,6 +592,8 @@ impl<'a> TimelineView<'a> {
             format,
             end,
             header_extent: 0.0,
+            trailing_extent: 0.0,
+            leading_room: 0.0,
             follow: FollowMode::Page,
             playing: false,
             playhead: Tick::ZERO,
@@ -686,15 +747,15 @@ impl<'a> TimelineView<'a> {
 
     /// The time area while a gesture a descendant holds (a lane drag, a marquee, a ruler scrub) runs near one of its
     /// ends: moves `next` toward that end by `size.hit.target × 10` points a second, the reach and rate of the
-    /// collections' own edge scroll. The press must have started in the time area, off the bar (a header drag or a
-    /// bar drag does not scroll), and have moved past the slop. The step is the pass's elapsed time, which a frame's
-    /// later passes read as zero, so a rerun pass moves nothing.
-    fn auto_scroll(&mut self, cx: &Cx<'_, Self>, next: &mut TimeView, area: Rect, bar: Option<Rect>) {
+    /// collections' own edge scroll. The press must have started in `lanes`, the time area with the room beside it, off
+    /// the bar (a header drag or a bar drag does not scroll), and have moved past the slop. The step is the pass's
+    /// elapsed time, which a frame's later passes read as zero, so a rerun pass moves nothing.
+    fn auto_scroll(&mut self, cx: &Cx<'_, Self>, next: &mut TimeView, (lanes, area): (Rect, Rect), bar: Option<Rect>) {
         let frame = craft_ui::runtime::pointer::frame(&cx.ctx);
         let Some(pos) = frame.pos else { return };
         let Some(held) = craft_ui::runtime::pointer::held_press_in(&cx.ctx, cx.id) else { return };
         let on_bar = bar.is_some_and(|bar| bar.contains(held.origin));
-        if !area.contains(held.origin) || on_bar || pos.distance(held.origin) <= frame.slop {
+        if !lanes.contains(held.origin) || on_bar || pos.distance(held.origin) <= frame.slop {
             return;
         }
         // The timeline scrolls for the clip moves and marquees it controls itself.
@@ -728,7 +789,14 @@ impl<'a> TimelineView<'a> {
 
     /// The width of the time area in a view `rect` wide.
     fn width(&self, rect: Rect) -> f32 {
-        (rect.width() - self.inset()).max(0.0)
+        (rect.width() - self.inset() - self.trailing_extent.max(0.0)).max(0.0)
+    }
+
+    /// The lanes' surface in `rect`, from the end of the headers to the end edge: the time area and the room beside it.
+    fn lanes_area(&self, rect: Rect, flow: craft_behavior::Flow) -> Rect {
+        let start = (self.inset() - self.leading_room.max(0.0)).max(0.0);
+        let span = flow.span(start, (rect.width() - start).max(0.0));
+        Rect::from_x_y_ranges(span.left()..=span.right(), rect.y_range())
     }
 
     /// The width of the headers, left of the time area, along the start edge.
@@ -936,8 +1004,8 @@ impl Component for TimelineView<'_> {
         Some(self.view.reborrow())
     }
 
-    /// The bar, from the end of the headers to the end edge: in its own row under the panes (`footer_parts`) under
-    /// [`TimelineLook::Video`], else over the bottom edge of the view.
+    /// The bar, under the time area: in its own row under the panes (`footer_parts`) under [`TimelineLook::Video`], else
+    /// over the bottom edge of the view.
     fn parts(&mut self, rect: Rect, cx: &mut PartsCx<'_, Self>) {
         if self.props.arena {
             cx.part(MOVE_CAPTURE, Rect::from_min_size(rect.min, egui::Vec2::ZERO)).pointer_only("clip moves are controlled by the timeline");
@@ -975,8 +1043,7 @@ impl Component for TimelineView<'_> {
         }
         if self.press_view == PressView::Held {
             // A press held in the time area, off the bar, keeps the view it showed at the press until it ends.
-            let span = cx.flow.span(self.inset(), width);
-            let area = Rect::from_x_y_ranges(span.left()..=span.right(), cx.rect.y_range());
+            let area = self.lanes_area(cx.rect, cx.flow);
             let bar = self.shows_bar().then(|| self.bar_track(Self::bar_row(cx.rect, cx.style), cx.flow));
             let held = craft_ui::runtime::pointer::held_press_in(&cx.ctx, cx.id)
                 .is_some_and(|held| area.contains(held.origin) && !bar.is_some_and(|bar| bar.contains(held.origin)));
@@ -998,12 +1065,13 @@ impl Component for TimelineView<'_> {
         // one of them changes it.
         let before_user = next;
         let span = cx.flow.span(self.inset(), width);
+        let lanes = self.lanes_area(cx.rect, cx.flow);
         let left = span.left();
         if let Some(wheel) = cx.take_wheel() {
             // The wheel's own point: over a child (the ruler) the view itself has no hover.
             let pointer = wheel.at.unwrap_or_else(|| cx.rect.center());
-            let at = next.time_at(pointer.x.max(left), left);
-            let over_headers = self.hands_header_wheel && self.inset() > 0.0 && !(span.left()..span.right()).contains(&pointer.x);
+            let at = next.time_at(pointer.x.min(span.right()).max(left), left);
+            let over_headers = self.hands_header_wheel && self.inset() > 0.0 && !(lanes.left()..lanes.right()).contains(&pointer.x);
             let pinched = (f64::from(wheel.zoom) - 1.0).abs() > PINCH_EPSILON;
             if over_headers && wheel.mods.alt && !pinched && wheel.scroll.y != 0.0 {
                 self.header_wheel = Some((pointer, wheel.scroll.y));
@@ -1033,7 +1101,7 @@ impl Component for TimelineView<'_> {
         // its start, and scrolls on as an unfitted strip does.
         let shows_whole = fitted && self.fit_origin.is_some() && next.time_at(area.right(), area.left()) >= self.end;
         if !shows_whole {
-            self.auto_scroll(cx, &mut next, area, bar);
+            self.auto_scroll(cx, &mut next, (lanes, area), bar);
         }
         if self.fit_asked {
             self.set_fitted(cx, true);
@@ -1068,11 +1136,10 @@ impl Component for TimelineView<'_> {
         values.set(InTimeline(Some(self.axis(cx))));
     }
 
-    /// The time area under the panes, from the end of the headers to the end edge, and the bar in its row under them.
+    /// The lanes' surface under the panes, from the end of the headers to the end edge, and the bar in its row under them.
     fn paint(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {
         if matches!(self.chrome(), Chrome::Full | Chrome::Lanes) {
-            let span = cx.flow.span(self.inset(), self.width(cx.rect));
-            let area = Rect::from_min_max(Pos2::new(span.left(), cx.rect.top()), Pos2::new(span.right(), cx.rect.bottom()));
+            let area = self.lanes_area(cx.rect, cx.flow);
             ui.draw().fill(&PaintShape::Rect(area, CornerRadius::ZERO), cx.style.well);
         }
         self.paint_bar(ui, cx);
@@ -1085,12 +1152,15 @@ impl Component for TimelineView<'_> {
         let Some((panes, left)) = overlay.panes.get() else { return };
         let axis = self.axis(cx);
         let style = cx.style;
+        // The lines stay on the time area, off the room at its end.
+        let last = cx.flow.span(self.inset(), self.width(cx.rect)).right() + EDGE_ROUNDING;
+        let right = panes.right().min(last);
         {
             let draw = ui.draw();
             for (at, color) in [(overlay.snap.get(), style.snap), (Some(self.playhead), style.playhead)] {
                 let Some(at) = at else { continue };
                 let x = axis.x_of(at, left);
-                if x >= left && x <= panes.right() {
+                if x >= left && x <= right {
                     draw.stroke(&PaintShape::Path(vec![Pos2::new(x, panes.top()), Pos2::new(x, panes.bottom())]), StrokeWidth::Thin, color);
                 }
             }
@@ -1103,7 +1173,7 @@ impl Component for TimelineView<'_> {
             }
             // The snap line ends in a triangle at each edge of the panes, pointing in, so it reads as a snap and not as
             // a second playhead.
-            if let Some(x) = overlay.snap.get().map(|at| axis.x_of(at, left)).filter(|x| style.snap_ends && *x >= left && *x <= panes.right()) {
+            if let Some(x) = overlay.snap.get().map(|at| axis.x_of(at, left)).filter(|x| style.snap_ends && *x >= left && *x <= right) {
                 let half = style.snap_end / 2.0;
                 for (edge, inward) in [(panes.top(), half), (panes.bottom(), -half)] {
                     let end = vec![Pos2::new(x - half, edge), Pos2::new(x + half, edge), Pos2::new(x, edge + inward)];
@@ -1245,10 +1315,9 @@ impl TimelineView<'_> {
         Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - style.look.thickness), rect.max)
     }
 
-    /// The bar's rect in its `row`: from the end of the headers to the end edge.
+    /// The bar's rect in its `row`: under the time area.
     fn bar_track(&self, row: Rect, flow: craft_behavior::Flow) -> Rect {
-        let inset = self.inset();
-        let span = flow.span(inset, (row.width() - inset).max(0.0));
+        let span = flow.span(self.inset(), self.width(row));
         Rect::from_min_max(Pos2::new(span.left(), row.top()), Pos2::new(span.right(), row.bottom()))
     }
 }

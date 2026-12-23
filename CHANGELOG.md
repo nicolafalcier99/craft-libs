@@ -27,6 +27,28 @@ All crates share the workspace version. See [the versioning policy](docs/version
 - `craft-ui-contract`: the `razor` icon is a new drawing, a blade; `razor_cut` is the blade beside an upright cut line.
   With `DrawingCursorLook::Monochrome` their pointers are white in a black edge, as the hand is.
 
+### craft-timeline: keys on a lane's edges, and a ruler's keys inside its span
+
+- `PropertyRows::lane_margins` leaves room at the lanes' left and right edges, so a key at either end of the view is drawn
+  whole and the rows' scroll bar can stand past the lanes. With margins a key shows only while its middle is on the lane.
+  One outside its row's bounds, or past the times the host's view reaches, also shows up to half its size past the lane's
+  edge, while the view shows the bound or the end it lies past, under the other keys. The margins take the empty lane's
+  clicks and marquees, off the scroll bar.
+- `PropertyRows::start` says the earliest time the host's view reaches, as `end` says the latest.
+- With those margins the host's `Cell::DetailLane` runs on over them, off the scroll bar. An inline `GraphEditor` there keeps
+  its plot, its node and its response's rect to the lanes' time, draws the keys on the plot's ends whole, and takes the
+  clicks and boxes of its empty plot in the margins too. It shows a key past the times the host's view reaches as a lane
+  does, and a selected key's handles also while the key itself is scrolled out by no more than its hit area. A box takes
+  only the keys an inline graph shows.
+- `TimelineView::trailing_extent` leaves room at the time area's end edge: what counts as in view, the playhead's line and
+  the edge scroll stop before it. A strip over rows with margins leaves the same.
+- Changed: `KeyGroup::limits` no longer pulls a key that is already outside its row's bounds into them: it stays, or moves
+  toward them.
+- Changed: Shift with an arrow moves the selected keys the rest of the way when their bounds leave less than a frame; it did
+  nothing there.
+- Changed: `TimelineRuler::scrub_limits` holds the ruler's keys as it holds a scrub: Home and End go to its ends and an arrow
+  stops there. From a playhead outside the limits an arrow steps toward them or stays.
+
 ### craft-timeline: selecting and moving several keys of the clips' value lines
 
 - `TimelineEdit::SelectLineKeys`: a click on a key of a clip's or a track's value line selects it, a click with Shift or

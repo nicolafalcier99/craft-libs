@@ -429,9 +429,11 @@ pub struct TimelineRuler<'a> {
     /// How the ruler looks.
     #[prop]
     look: RulerLook,
-    /// The earliest and latest times a scrub proposes for the playhead, both included: a host that keeps its playhead
-    /// inside a span (a monitor's clip, which stops on its last frame) gets no time it would change, so a scrub that
-    /// reaches past an end stops there and still follows the pointer back. `None` proposes any time.
+    /// The earliest and latest times a scrub or the ruler's keys propose for the playhead, both included: a host that
+    /// keeps its playhead inside a span (a monitor's clip, which stops on its last frame) gets no time it would change,
+    /// so a scrub that reaches past an end stops there and still follows the pointer back. From a playhead that already
+    /// stands outside the span an arrow key steps toward it or stays, a step at a time; Home and End go to its ends.
+    /// `None` proposes any time.
     #[prop]
     scrub_limits: Option<(Tick, Tick)>,
     work: Option<DragEvent<TimeRange>>,
@@ -1050,7 +1052,8 @@ impl Component for TimelineRuler<'_> {
             let rtl = cx.env.direction().is_rtl();
             while let Some((mv, mods)) = cx.intents().take_move() {
                 let frames = if mods.extend { SHIFT_STEP_FRAMES } else { STEP_FRAMES };
-                let from = rate.frame_at(cx.value().copied().unwrap_or(Tick::ZERO));
+                let current = cx.value().copied().unwrap_or(Tick::ZERO);
+                let from = rate.frame_at(current);
                 let to = match mv {
                     NavMove::Back | NavMove::Forward => {
                         let later = (mv == NavMove::Forward) != rtl;
@@ -1061,7 +1064,13 @@ impl Component for TimelineRuler<'_> {
                     _ => None,
                 };
                 if let Some(to) = to {
-                    cx.set(to.max(Tick::ZERO));
+                    let to = to.max(Tick::ZERO);
+                    // The keys stay in the span a scrub stays in. An arrow pressed outside it goes no further out, and
+                    // comes back a step at a time.
+                    cx.set(self.scrub_limits.map_or(to, |(lo, hi)| {
+                        let hi = hi.max(lo);
+                        if matches!(mv, NavMove::Start | NavMove::End) { to.clamp(lo, hi) } else { to.clamp(lo.min(current), hi.max(current)) }
+                    }));
                 }
             }
         }

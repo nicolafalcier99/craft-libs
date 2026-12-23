@@ -5,10 +5,15 @@ use std::rc::Rc;
 
 use craft_behavior::{ColumnKey, EditEvent, Selection, SelectionModel};
 use craft_timeline::ui::property_rows::{LANE, LIST};
-use craft_timeline::ui::{Cell, KeyframeId, KeyframeInterpolation, KeyframeMark, PropertyRowInfo, PropertyRows, RowEvent, RowKey, RowKind};
-use craft_timeline::{FrameRate, Tick, TimeFormat, TimeRange, TimeView};
-use craft_ui::contract::{Bind, CollectionEvent, Props as _, Role, Show as _, ShowContainer as _};
+use craft_timeline::ui::{
+    Cell, GraphCurve, GraphEditor, GraphKey, GraphLayout, GraphRange, KeyframeId, KeyframeInterpolation, KeyframeMark, PropertyRowInfo, PropertyRows,
+    RowEvent, RowKey, RowKind,
+};
+use craft_timeline::{FrameRate, Tick, TimeFormat, TimeRange, TimeView, format_time};
+use craft_ui::contract::{Bind, CollectionEvent, Outcome as _, Props as _, Role, Show as _, ShowContainer as _};
+use craft_ui::layout_components::Stack;
 use craft_ui::menu::{Menu, MenuItem};
+use craft_ui::runtime::env::Direction;
 use craft_ui::testing::{Fixture, Target, pointer, trial};
 use craft_ui::text::NumberField;
 use egui::{Key, Modifiers, Pos2, Rect, pos2, vec2};
@@ -25,7 +30,8 @@ fn format() -> TimeFormat {
     TimeFormat::timecode(FrameRate::FPS_24)
 }
 
-/// One row of a fixture: its key, name, keys as (id, seconds), the range its keys may move in and whether it is on.
+/// One row of a fixture: its key, name, keys as (id, seconds), the range its keys may move in and whether it is on. A
+/// detail row with keys shows them on an inline graph, each with handles [`LIMB`] seconds long.
 struct Spec {
     key: u64,
     label: &'static str,
@@ -38,6 +44,9 @@ struct Spec {
 fn spec(key: u64, label: &'static str, keys: &[(u64, f64)]) -> Spec {
     Spec { key, label, keys: keys.to_vec(), bounds: None, enabled: true, detail: false }
 }
+
+/// How long the handles of a graph's keys are, in seconds.
+const LIMB: f64 = 0.5;
 
 /// What a fixture's rows reported.
 type SeenRow = (RowKey, Rect, Vec<(ColumnKey, Rect)>);
@@ -55,6 +64,21 @@ struct Seen {
     view: TimeView,
     /// The grid the rows' key drags land on in place of the frames.
     grid: Option<FrameRate>,
+    /// The room the lanes leave at their left and right edges ([`PropertyRows::lane_margins`]).
+    margins: (f32, f32),
+    /// The earliest time the host's view shows ([`PropertyRows::start`]).
+    start: Option<Tick>,
+    /// Whether the graphs' curves run level.
+    level: bool,
+    /// Whether the lanes keep the view they are given, as a host holds them under a press.
+    still: bool,
+    playhead: Tick,
+    /// The view the next pass starts from, in place of the one the rows left.
+    jump: Option<TimeView>,
+    /// The rect of the last inline graph's response.
+    graph: Rect,
+    /// Whether a handle of a graph was dragged.
+    limb_moved: bool,
 }
 
 impl Seen {
@@ -70,6 +94,14 @@ impl Seen {
             opener: Vec::new(),
             view: TimeView::new(Tick::ZERO, POINTS_PER_SECOND),
             grid: None,
+            margins: (0.0, 0.0),
+            start: None,
+            level: false,
+            still: false,
+            playhead: Tick::ZERO,
+            jump: None,
+            graph: Rect::NOTHING,
+            limb_moved: false,
         }
     }
 
@@ -80,8 +112,18 @@ impl Seen {
 
     /// Where the key at `at` seconds of `row` sits.
     fn key_at(&self, row: u64, at: f64) -> Pos2 {
-        let lane = self.cell(row, &LANE);
-        pos2(lane.left() + (at * POINTS_PER_SECOND) as f32, lane.center().y)
+        let lane = self.lane(row);
+        pos2(self.view.x_of(seconds(at), lane.left()), lane.center().y)
+    }
+
+    /// Where `row`'s lane shows its time: its cell less the margins.
+    fn lane(&self, row: u64) -> Rect {
+        let cell = self.cell(row, &LANE);
+        Rect::from_min_max(cell.min + vec2(self.margins.0, 0.0), cell.max - vec2(self.margins.1, 0.0))
+    }
+
+    fn pressed_a_row(&self) -> bool {
+        self.events.iter().any(|(_, event)| *event == RowEvent::Pressed)
     }
 
     fn selected(&self) -> Vec<u64> {
@@ -89,6 +131,19 @@ impl Seen {
         ids.sort_unstable();
         ids
     }
+}
+
+/// The curve of a detail row's graph: through its keys, from 0 at the first to 100 at the last, or `level` at 50.
+fn curve(spec: &Spec, level: bool) -> GraphCurve {
+    let last = spec.keys.len().saturating_sub(1).max(1) as f64;
+    let value = |n: usize| if level { 50.0 } else { 100.0 * n as f64 / last };
+    let points: Vec<(Tick, f64)> = spec.keys.iter().enumerate().map(|(n, (_, at))| (seconds(*at), value(n))).collect();
+    let key = |((id, at), (time, value)): (&(u64, f64), &(Tick, f64))| {
+        GraphKey::new(KeyframeId::new(*id), *time, *value, KeyframeInterpolation::Bezier)
+            .handles((seconds(at - LIMB), *value), (seconds(at + LIMB), *value))
+    };
+    let keys = spec.keys.iter().zip(&points).map(key).collect();
+    GraphCurve::new(1, spec.label, points, keys)
 }
 
 /// Property rows (or a detail row) over `specs`, with `selected` keys selected; a detail row's list cell is
@@ -104,6 +159,7 @@ fn rows_with(specs: Vec<Spec>, selected: &[u64], detail_height: f32, off: Rc<std
     let view = Rc::new(RefCell::new(TimeView::new(Tick::ZERO, POINTS_PER_SECOND)));
     let mut fixture = Fixture::new(move |ui| {
         let (mut seen, mut view) = (shown.borrow_mut(), view.borrow_mut());
+        *view = seen.jump.take().unwrap_or(*view);
         let marks: Vec<Vec<KeyframeMark>> = specs
             .iter()
             .map(|spec| {
@@ -124,18 +180,38 @@ fn rows_with(specs: Vec<Spec>, selected: &[u64], detail_height: f32, off: Rc<std
                 }
             })
             .collect();
+        let curves: Vec<Option<[GraphCurve; 1]>> =
+            specs.iter().map(|spec| (spec.detail && !spec.keys.is_empty()).then(|| [curve(spec, seen.level)])).collect();
+        let mut graphed = None;
         let selection = seen.selection.clone();
-        let grid = seen.grid;
-        let out = PropertyRows::new("Rows", &rows, &selection, Bind::bound(&mut seen.key_drag), Bind::bound(&mut *view), format(), seconds(10.0))
+        let (grid, (left, right), playhead) = (seen.grid, seen.margins, seen.playhead);
+        let shown_view = if seen.still { Bind::given(*view) } else { Bind::bound(&mut *view) };
+        let start = seen.start;
+        let out = PropertyRows::new("Rows", &rows, &selection, Bind::bound(&mut seen.key_drag), shown_view, format(), seconds(10.0))
+            .start(start)
             .list_width(LIST_WIDTH)
             .grid(grid)
-            .show(ui, |ui, _, cell| {
+            .lane_margins(left, right)
+            .playhead(playhead)
+            .show(ui, |ui, key, cell| {
                 if matches!(cell, Cell::DetailList) {
                     ui.allocate_space(vec2(10.0, detail_height));
                 }
+                let row = specs.iter().position(|spec| RowKey::new(spec.key) == key);
+                if let (Cell::DetailLane, Some(curves)) = (cell, row.and_then(|row| curves[row].as_ref())) {
+                    // in a body of its own, as a host stacks the graph over its grip
+                    Stack::new().fill_width().show(ui, |ui, _| {
+                        let graph = GraphEditor::new("Graph", Bind::given(GraphRange::default()), curves, &selection);
+                        graphed = Some(graph.layout(GraphLayout::Inline).show(ui));
+                    });
+                }
             });
-        if let Some(change) = out.keys.select.clone() {
+        if let Some(change) = out.keys.select.clone().or(graphed.as_ref().and_then(|graph| graph.selection.clone())) {
             seen.selection.apply(change);
+        }
+        if let Some(graph) = &graphed {
+            seen.graph = graph.response().rect;
+            seen.limb_moved |= graph.handle_moved.is_some();
         }
         seen.gesture.extend(out.keys.delta.clone());
         if let Some(&delta) = out.keys.delta.as_ref().and_then(EditEvent::value) {
@@ -160,25 +236,28 @@ fn rows_with(specs: Vec<Spec>, selected: &[u64], detail_height: f32, off: Rc<std
     (fixture, seen)
 }
 
+/// A turn of the wheel with Alt held at `over`, and the frames its zoom eases in.
+fn zoom_over(fixture: &mut Fixture, over: Pos2) {
+    let turn = egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::Vec2::Y * 100.0,
+        phase: egui::TouchPhase::Move,
+        modifiers: Modifiers::ALT,
+        source: egui::MouseWheelSource::Wheel,
+    };
+    fixture.frame(vec![pointer::moved(over)]);
+    fixture.hold(Modifiers::ALT).frame(vec![turn]).hold(Modifiers::NONE);
+    for _ in 0..30 {
+        fixture.advance(1.0 / 60.0).frame(Vec::new());
+    }
+}
+
 /// Alt with the wheel zooms the rows' time also with the pointer over the list of names: only the full timeline panel
 /// takes that wheel for its track heights, and rows have nothing else to do with it.
 #[trial]
 fn alt_with_the_wheel_over_the_list_of_names_zooms_the_rows_time() {
     let (mut fixture, seen) = rows_in(vec![spec(1, "Position", &[(11, 1.0)]), spec(2, "Scale", &[(21, 2.0)])], &[], 0.0);
-    let turn = |fixture: &mut Fixture, over: Pos2| {
-        let turn = egui::Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Point,
-            delta: egui::Vec2::Y * 100.0,
-            phase: egui::TouchPhase::Move,
-            modifiers: Modifiers::ALT,
-            source: egui::MouseWheelSource::Wheel,
-        };
-        fixture.frame(vec![pointer::moved(over)]);
-        fixture.hold(Modifiers::ALT).frame(vec![turn]).hold(Modifiers::NONE);
-        for _ in 0..30 {
-            fixture.advance(1.0 / 60.0).frame(Vec::new());
-        }
-    };
+    let turn = zoom_over;
     let before = seen.borrow().view.points_per_second;
     let over_lane = seen.borrow().cell(1, &LANE).center();
     turn(&mut fixture, over_lane);
@@ -284,6 +363,586 @@ fn a_group_drag_moves_every_row_snaps_to_another_rows_key_and_not_beyond_the_cla
     let clamped = committed(&seen_clamped);
     assert!(clamped <= seconds(1.0), "a snap to 5 s would need 3 s: the range holds the delta to one: {clamped:?}");
     drop((fixture, fixture_snap, fixture_far, fixture_clamped));
+}
+
+/// A key that already lies outside its row's range (a trim left it there) is not pulled in by a drag: it stays, or
+/// moves back toward the range. One before the range does not push the keys dragged with it either.
+#[trial]
+fn a_key_outside_its_rows_range_stays_or_moves_in() {
+    let dragged = |keys: &[(u64, f64)], grabbed: usize, by: f32| {
+        let mut row = spec(1, "Scale", keys);
+        row.bounds = Some((2.0, 8.0));
+        let selected: Vec<u64> = keys.iter().map(|(id, _)| *id).collect();
+        let (mut fixture, seen) = rows_in(vec![row], &selected, 0.0);
+        let from = seen.borrow().key_at(1, keys[grabbed].1);
+        fixture.drag_at(from, vec2(by, 0.0));
+        committed(&seen)
+    };
+    let (after, before) = ([(11, 10.0)], [(11, 1.0)]);
+    assert_eq!(dragged(&after, 0, 50.0), Tick::ZERO, "past the end: never further out");
+    assert_eq!(dragged(&after, 0, -50.0), -seconds(1.0), "past the end: toward the range by as far as the pointer went");
+    assert_eq!(dragged(&before, 0, -25.0), Tick::ZERO, "before the start: never further out");
+    assert_eq!(dragged(&before, 0, 25.0), seconds(0.5), "before the start: toward the range by as far as the pointer went");
+
+    let group = [(11, 1.0), (12, 5.0)];
+    assert_eq!(dragged(&group, 1, -50.0), Tick::ZERO, "the key before the start holds the group from going further out");
+    assert_eq!(dragged(&group, 1, 25.0), seconds(0.5), "and does not push it in");
+    assert_eq!(dragged(&group, 1, 200.0), seconds(3.0), "the key inside still stops at the end");
+}
+
+/// The room the margin trials leave at the lanes' left and right edges: unlike each other, each wider than half a key,
+/// the right one with the scroll bar's room as well.
+const MARGINS: (f32, f32) = (14.0, 30.0);
+/// A zoom at which the lanes show a little over a second.
+const CLOSE: f64 = 500.0;
+
+/// `rows_in` with [`MARGINS`] beside the lanes, showing the time from `start` at `points_per_second`.
+fn rows_beside_margins(specs: Vec<Spec>, selected: &[u64], start: Tick, points_per_second: f64) -> (Fixture, Rc<RefCell<Seen>>) {
+    let (mut fixture, seen) = rows_in(specs, selected, 0.0);
+    seen.borrow_mut().margins = MARGINS;
+    show_from(&mut fixture, &seen, start, points_per_second);
+    (fixture, seen)
+}
+
+/// `rows_beside_margins` in a right-to-left interface, where the scroll bar and its wider margin stand at the left.
+fn mirrored_rows_beside_margins(specs: Vec<Spec>, selected: &[u64]) -> (Fixture, Rc<RefCell<Seen>>) {
+    let (mut fixture, seen) = rows_in(specs, selected, 0.0);
+    seen.borrow_mut().margins = (MARGINS.1, MARGINS.0);
+    fixture.direction(Direction::Rtl).settle();
+    assert!(seen.borrow().cell(1, &LANE).right() <= seen.borrow().cell(1, &LIST).left() + 0.5, "premise: the lanes stand left of the list");
+    (fixture, seen)
+}
+
+/// Shows the time from `start` at `points_per_second`.
+fn show_from(fixture: &mut Fixture, seen: &Rc<RefCell<Seen>>, start: Tick, points_per_second: f64) {
+    seen.borrow_mut().jump = Some(TimeView::new(start, points_per_second));
+    fixture.frame(Vec::new());
+    for _ in 0..30 {
+        fixture.advance(1.0 / 60.0).frame(Vec::new());
+    }
+    assert_eq!(seen.borrow().view, TimeView::new(start, points_per_second), "premise: the rows keep the view they are given");
+}
+
+/// The time `points` past the right edge of `row`'s lane.
+fn time_past_the_edge(seen: &Seen, points: f32) -> f64 {
+    let lane = seen.lane(1);
+    seen.view.time_at(lane.right() + points, lane.left()).seconds()
+}
+
+/// Lanes with margins start and end inside their cell by those margins, and Alt with the wheel zooms about the key
+/// under the pointer, so the rows and what the host lines up over them agree on where a time stands.
+#[trial]
+fn lane_margins_inset_the_lanes_and_the_time_the_wheel_zooms_about() {
+    for mirrored in [false, true] {
+        let specs = vec![spec(1, "Scale", &[(11, 0.0), (12, 6.0)])];
+        let (mut fixture, seen) =
+            if mirrored { mirrored_rows_beside_margins(specs, &[]) } else { rows_beside_margins(specs, &[], Tick::ZERO, POINTS_PER_SECOND) };
+        let (cell, margins, first, at) = {
+            let seen = seen.borrow();
+            (seen.cell(1, &LANE), seen.margins, seen.key_at(1, 0.0), seen.key_at(1, 6.0))
+        };
+        let lane = fixture.by_role(Role::LIST_BOX).into_iter().next().expect("the lane").rect;
+        assert!((lane.left() - cell.left() - margins.0).abs() < 0.5, "the lane starts the left margin inside its cell: {lane:?} in {cell:?}");
+        assert!((cell.right() - lane.right() - margins.1).abs() < 0.5, "and ends the right one before its end: {lane:?} in {cell:?}");
+
+        // The key on the first time takes a press on its outer half, which stands in the margin.
+        fixture.click_at(first - vec2(6.0, 0.0));
+        assert_eq!(seen.borrow().selected(), vec![11], "the first key is whole");
+
+        zoom_over(&mut fixture, at);
+        let seen = seen.borrow();
+        assert!(seen.view.points_per_second > POINTS_PER_SECOND, "premise: the wheel zoomed: {:?}", seen.view);
+        assert!((seen.key_at(1, 6.0).x - at.x).abs() < 0.5, "the key under the pointer stays there: {at:?} then {:?}", seen.key_at(1, 6.0));
+    }
+}
+
+/// The playhead stands in view only over the lanes: a jump to a time that would show in the margin scrolls it in, and
+/// its line never runs down the margin, where the scroll bar stands.
+#[trial]
+fn the_playhead_never_stands_in_the_lanes_margin() {
+    let (mut fixture, seen) = rows_beside_margins(vec![spec(1, "Scale", &[(11, 0.0)])], &[], Tick::ZERO, CLOSE);
+    let past = time_past_the_edge(&seen.borrow(), 15.0);
+    seen.borrow_mut().playhead = seconds(past);
+    fixture.settle();
+    {
+        let seen = seen.borrow();
+        let (at, lane) = (seen.key_at(1, past), seen.lane(1));
+        assert!(at.x >= lane.left() && at.x <= lane.right(), "the jump scrolled the playhead into the lane: {at:?} in {lane:?}");
+    }
+
+    let line_at = |fixture: &mut Fixture, x: f32| {
+        fixture.frame(Vec::new());
+        fixture.shape_bounds().iter().any(|shape| (shape.center().x - x).abs() < 1.0 && shape.width() < 4.0 && shape.height() > ROOM.y / 2.0)
+    };
+    let at = seen.borrow().key_at(1, past);
+    assert!(line_at(&mut fixture, at.x), "premise: the playhead's line shows in the lane");
+    // The view moves under a playhead that stays: nothing reveals it.
+    show_from(&mut fixture, &seen, Tick::ZERO, CLOSE);
+    let at = seen.borrow().key_at(1, past);
+    assert!(at.x > seen.borrow().lane(1).right(), "premise: its time lies in the margin: {at:?}");
+    assert!(!line_at(&mut fixture, at.x), "no line runs down the margin");
+}
+
+/// A drag held at the lanes' right edge scrolls the time on, also one that began in the margin.
+#[trial]
+fn a_drag_at_the_lanes_edge_scrolls_the_time_from_the_edge_not_the_margins_end() {
+    for from_margin in [false, true] {
+        let (mut fixture, seen) = rows_beside_margins(vec![spec(1, "Scale", &[(11, 0.0)])], &[], Tick::ZERO, CLOSE);
+        let lane = seen.borrow().lane(1);
+        let edge = lane.right_center() - vec2(1.0, 0.0);
+        let from = if from_margin { lane.right_center() + vec2(MARGINS.1 / 2.0, 0.0) } else { lane.center() };
+        fixture.drag_hold_at(from, edge - from);
+        for _ in 0..10 {
+            fixture.advance(1.0 / 60.0).frame(Vec::new());
+        }
+        assert!(seen.borrow().view.start > Tick::ZERO, "the time scrolled on under the held drag, begun in the margin: {from_margin}");
+        fixture.release_at(edge);
+    }
+}
+
+/// In a zoomed view a key just past the lanes' end does not show in the margin, so it takes no press there and no
+/// marquee; one exactly on the edge is whole and takes a press on both of its sides.
+#[trial]
+fn a_key_past_the_lanes_edge_stays_out_of_the_margin() {
+    const PAST: f32 = 4.0;
+    let (mut fixture, seen) = rows_beside_margins(vec![spec(1, "Scale", &[(11, 3.0)])], &[], Tick::ZERO, CLOSE);
+    let width = seen.borrow().lane(1).width();
+    let start_for = |points: f32| seconds(3.0) - Tick::from_seconds_f64(f64::from(width + points) / CLOSE);
+    show_from(&mut fixture, &seen, start_for(PAST), CLOSE);
+    let at = seen.borrow().key_at(1, 3.0);
+    assert!((at.x - seen.borrow().lane(1).right() - PAST).abs() < 0.5, "premise: the key's time lies in the margin");
+    fixture.click_at(at);
+    assert!(seen.borrow().selected().is_empty(), "a press there takes no key");
+    let marquee = vec2(-60.0, 6.0);
+    fixture.drag_at(at + vec2(8.0, -3.0), marquee);
+    assert!(seen.borrow().selected().is_empty(), "nor does a marquee over it");
+
+    show_from(&mut fixture, &seen, start_for(0.0), CLOSE);
+    let at = seen.borrow().key_at(1, 3.0);
+    for side in [-6.0, 6.0] {
+        seen.borrow_mut().selection = Selection::default();
+        fixture.click_at(at + vec2(side, 0.0));
+        assert_eq!(seen.borrow().selected(), vec![11], "the key on the edge is whole: {side} points from its middle");
+    }
+}
+
+/// The margins belong to the lanes: a click there lets go of the selected keys as one on the empty lane does, presses no
+/// row, and a marquee begun there takes the key at the edge from its outer side.
+#[trial]
+fn the_lanes_margins_take_the_clicks_and_marquees_of_the_empty_lane() {
+    let (mut fixture, seen) = rows_beside_margins(vec![spec(1, "Scale", &[(11, 0.0), (12, 4.0)])], &[12], Tick::ZERO, POINTS_PER_SECOND);
+    let cell = seen.borrow().cell(1, &LANE);
+    for x in [cell.left() + 2.0, cell.right() - 2.0] {
+        seen.borrow_mut().selection = Selection::new(vec![KeyframeId::new(12)], None, None);
+        fixture.click_at(pos2(x, cell.center().y));
+        assert!(seen.borrow().selected().is_empty(), "a click at {x} in {cell:?} lets go of the keys");
+    }
+    assert!(!seen.borrow().pressed_a_row(), "and presses no row: {:?}", seen.borrow().events);
+
+    fixture.drag_at(cell.left_top() + vec2(2.0, 2.0), vec2(20.0, cell.height() - 4.0));
+    assert_eq!(seen.borrow().selected(), vec![11], "a marquee from the outer side of the first key takes it");
+}
+
+/// Beside an open graph the margins are the graph's empty plot: a click there lets go of the selected keys and presses
+/// no row, and a box begun there takes the key at the edge.
+#[trial]
+fn the_margins_beside_a_graph_take_the_clicks_and_boxes_of_its_empty_plot() {
+    let mut graph = spec(1, "Scale", &[(11, 0.0), (12, 4.0)]);
+    graph.detail = true;
+    let (mut fixture, seen) = rows_beside_margins(vec![graph], &[12], Tick::ZERO, POINTS_PER_SECOND);
+    let cell = seen.borrow().cell(1, &LANE);
+    for x in [cell.left() + 2.0, cell.right() - 2.0] {
+        seen.borrow_mut().selection = Selection::new(vec![KeyframeId::new(12)], None, None);
+        fixture.click_at(pos2(x, cell.center().y));
+        assert!(seen.borrow().selected().is_empty(), "a click at {x} in {cell:?} lets go of the keys");
+    }
+    assert!(!seen.borrow().pressed_a_row(), "and presses no row: {:?}", seen.borrow().events);
+
+    fixture.drag_at(cell.left_top() + vec2(2.0, 2.0), vec2(20.0, cell.height() - 4.0));
+    assert_eq!(seen.borrow().selected(), vec![11], "a box from the outer side of the first key takes it");
+}
+
+/// The keys of an inline graph on the first and last time of the view are drawn whole and take a press on both halves,
+/// while the graph's plot, its response and its node keep to the lanes' time.
+#[trial]
+fn a_graphs_keys_on_the_lanes_edges_are_whole() {
+    let mut graph = spec(1, "Scale", &[(11, 0.0), (12, 10.0)]);
+    graph.detail = true;
+    let (mut fixture, seen) = rows_beside_margins(vec![graph], &[], Tick::ZERO, POINTS_PER_SECOND);
+    let lane = seen.borrow().lane(1);
+    show_from(&mut fixture, &seen, Tick::ZERO, f64::from(lane.width()) / 10.0);
+    let plot = seen.borrow().graph;
+    assert!((plot.left() - lane.left()).abs() < 0.5 && (plot.right() - lane.right()).abs() < 0.5, "the plot is the lane: {plot:?} in {lane:?}");
+    let node = fixture.by_label("Graph").expect("the graph").rect;
+    assert!((node.left() - lane.left()).abs() < 0.5 && (node.right() - lane.right()).abs() < 0.5, "and so is its node: {node:?} in {lane:?}");
+
+    for (id, at, edge) in [(11, 0.0, lane.left()), (12, 10.0, lane.right())] {
+        let key = fixture.by_label(&format!("Scale {}", format_time(seconds(at), &format()))).expect("the key").center();
+        assert!((key.x - edge).abs() < 0.5, "premise: the key stands on the edge");
+        fixture.frame(vec![pointer::moved(lane.center())]);
+        let dot = |shape: &&Rect| (shape.center() - key).length() < 0.5 && shape.width() > 3.0 && shape.width() < 12.0;
+        let drawn = fixture.shape_bounds().iter().find(dot).copied();
+        assert!(drawn.is_some_and(|dot| (dot.width() - dot.height()).abs() < 0.5), "the dot at {key:?} is drawn whole: {drawn:?}");
+        for side in [-2.5, 2.5] {
+            seen.borrow_mut().selection = Selection::default();
+            fixture.click_at(key + vec2(side, 0.0));
+            assert_eq!(seen.borrow().selected(), vec![id], "the key at {at} s takes a press {side} points from its middle");
+        }
+    }
+}
+
+/// A zoomed graph draws its curve on the lanes' time alone, and a key past their edge does not show in the margin. The
+/// limb of a key in view may run into it, but never takes a press on the scroll bar.
+#[trial]
+fn a_zoomed_graph_stays_off_the_margin_and_the_scroll_bar() {
+    let mut specs: Vec<Spec> = (1..=40).map(|row| spec(row, "Opacity", &[])).collect();
+    specs[0] = spec(1, "Scale", &[(11, 1.0), (12, 3.0), (13, 5.0)]);
+    specs[0].detail = true;
+    let (mut fixture, seen) = rows_beside_margins(specs, &[], Tick::ZERO, CLOSE);
+    let (cell, lane) = (seen.borrow().cell(1, &LANE), seen.borrow().lane(1));
+    let start_for = |at: f64, points: f32| seconds(at) - Tick::from_seconds_f64(f64::from(lane.width() + points) / CLOSE);
+
+    show_from(&mut fixture, &seen, start_for(3.0, 3.0), CLOSE);
+    // Its keys lie past both ends of the view, so the curve runs across it on a slope.
+    let sloped = |shape: &&Rect| {
+        let within = shape.top() > lane.top() + 1.0 && shape.bottom() < lane.bottom() - 1.0;
+        within && shape.width() > lane.width() / 2.0 && shape.height() > 3.0
+    };
+    let curve: Vec<Rect> = fixture.shape_bounds().iter().filter(sloped).copied().collect();
+    assert!(!curve.is_empty(), "premise: the curve shows");
+    let inside = |shape: &Rect| shape.left() > lane.left() - 1.0 && shape.right() < lane.right() + 1.0;
+    assert!(curve.iter().all(inside), "the curve stays on the lane's time: {curve:?} {lane:?}");
+    let past = lane.right() + 3.0;
+    let marks = fixture.shape_bounds().iter().filter(|shape| lane.y_range().contains(shape.center().y) && shape.width() < 12.0);
+    let marks: Vec<Rect> = marks.filter(|shape| shape.right() > lane.right() + 1.0 && shape.left() < past + 4.0).copied().collect();
+    assert!(marks.is_empty(), "no part of the key past the edge shows: {marks:?}");
+    // the view keeps still, or the box's drag at the edge scrolls the key in
+    seen.borrow_mut().still = true;
+    fixture.drag_at(pos2(lane.right() + 12.0, lane.top() + 2.0), vec2(-30.0, lane.height() - 4.0));
+    seen.borrow_mut().still = false;
+    assert!(seen.borrow().selected().is_empty(), "nor does a box from the margin over its place take it");
+
+    // The end of the first key's limb lies under the scroll bar.
+    let bar = cell.right() - 3.0;
+    show_from(&mut fixture, &seen, start_for(1.0 + LIMB, bar - lane.right()), CLOSE);
+    seen.borrow_mut().selection = Selection::new(vec![KeyframeId::new(11)], None, None);
+    fixture.settle();
+    let limb = fixture.by_label(&format!("Scale {} outgoing handle", format_time(seconds(1.0), &format()))).expect("the limb").center();
+    assert!((limb.x - bar).abs() < 1.0, "premise: the limb ends under the bar: {limb:?}");
+    let dot = |shape: &&Rect| (shape.center() - limb).length() < 4.0 && shape.width() < 12.0;
+    let over: Vec<Rect> = fixture.shape_bounds().iter().filter(dot).filter(|shape| shape.right() > cell.right() - 5.0).copied().collect();
+    assert!(over.is_empty(), "the limb is not drawn over the bar: {over:?}");
+    fixture.drag_at(limb, vec2(0.0, 40.0));
+    assert!(!seen.borrow().limb_moved, "the bar takes the press");
+}
+
+/// A box over a graph takes the keys that show and no other: not one just past the plot's edge, which the graph hides.
+#[trial]
+fn a_box_over_a_graph_takes_only_the_keys_that_show() {
+    let mut graph = spec(1, "Scale", &[(11, 2.95), (12, 3.0), (13, 5.0)]);
+    graph.detail = true;
+    let (mut fixture, seen) = rows_beside_margins(vec![graph], &[], Tick::ZERO, CLOSE);
+    let lane = seen.borrow().lane(1);
+    show_from(&mut fixture, &seen, seconds(3.0) - Tick::from_seconds_f64(f64::from(lane.width() + 4.0) / CLOSE), CLOSE);
+    seen.borrow_mut().still = true;
+    fixture.drag_at(pos2(lane.right() + 12.0, lane.top() + 2.0), vec2(-60.0, lane.height() - 4.0));
+    assert_eq!(seen.borrow().selected(), vec![11], "the key on the plot, not the one past its edge");
+}
+
+/// A key that a trim left just past the end of its row's range shows in the margin once the view reaches that end, so it
+/// can be clicked and dragged in. A key inside the range wins the press where the two overlap, one scrolled out of a
+/// zoomed view stays hidden, and none takes a press on the scroll bar.
+#[trial]
+fn a_key_a_trim_left_just_past_the_lanes_end_can_be_dragged_in() {
+    const PAST: f64 = 5.0;
+    let (first, last) = (2.0, 8.0);
+    let row_with = |outer: f64| {
+        let mut row = spec(1, "Scale", &[(11, first - outer), (12, first), (13, last), (14, last + outer)]);
+        row.bounds = Some((first, last));
+        row
+    };
+    let width = rows_beside_margins(vec![row_with(0.05)], &[], Tick::ZERO, POINTS_PER_SECOND).1.borrow().lane(1).width();
+    let fitted = f64::from(width) / (last - first);
+    let outer = PAST / fitted;
+    for (id, inner, at, out) in [(11, 12, first - outer, -1.0_f32), (14, 13, last + outer, 1.0)] {
+        let (mut fixture, seen) = rows_beside_margins(vec![row_with(outer)], &[], seconds(first), fitted);
+        let key = seen.borrow().key_at(1, at);
+        fixture.click_at(key);
+        assert_eq!(seen.borrow().selected(), vec![inner], "where the two overlap the key inside the range takes the press");
+        let grab = key + vec2(out * 6.0, 0.0);
+        fixture.click_at(grab);
+        assert_eq!(seen.borrow().selected(), vec![id], "the key past the end takes a press");
+        fixture.drag_at(grab, vec2(out * -50.0, 0.0));
+        let moved = seconds(at) + committed(&seen);
+        assert!(moved > seconds(first) && moved < seconds(last), "and is dragged in: {moved:?}");
+        let top = seen.borrow().cell(1, &LANE).top() + 1.0;
+        // the held drag scrolled the view at the lanes' edge
+        show_from(&mut fixture, &seen, seconds(first), fitted);
+        fixture.drag_at(pos2(grab.x, top), vec2(out * -40.0, 12.0));
+        assert_eq!(seen.borrow().selected(), vec![id.min(inner), id.max(inner)], "a marquee from its outer side takes both");
+    }
+
+    // Zoomed in, the range's end lies past the edge too: the key is only scrolled out.
+    let (mut fixture, seen) = rows_beside_margins(vec![row_with(2.0 / CLOSE)], &[], Tick::ZERO, CLOSE);
+    show_from(&mut fixture, &seen, seconds(last) - Tick::from_seconds_f64(f64::from(width + 2.0) / CLOSE), CLOSE);
+    let key = seen.borrow().key_at(1, last + 2.0 / CLOSE);
+    assert!((key.x - seen.borrow().lane(1).right() - 4.0).abs() < 0.5, "premise: the key's time lies in the margin");
+    fixture.click_at(key);
+    assert!(seen.borrow().selected().is_empty(), "a scrolled-out key takes no press");
+}
+
+/// On a stretched clip the time of a key on the first or the last frame comes back from the clip's own time a tick or so
+/// off: that is rounding, not a key left outside. Such a key keeps the press on its own middle beside a close neighbour.
+/// One left a whole frame outside gives way to that neighbour.
+#[trial]
+fn a_key_a_tick_past_its_range_keeps_the_press_on_its_middle() {
+    let (first, last) = (2.0, 8.0);
+    let (tick, frame) = (Tick(1).seconds(), format().rate.tick_of(1).seconds());
+    let row_with = |outer: f64, near: f64| {
+        let mut row = spec(1, "Scale", &[(11, first - outer), (12, first + near), (13, last - near), (14, last + outer)]);
+        row.bounds = Some((first, last));
+        row
+    };
+    let width = rows_beside_margins(vec![row_with(tick, 1.0)], &[], Tick::ZERO, POINTS_PER_SECOND).1.borrow().lane(1).width();
+    let zoom = f64::from(width) / (last - first);
+    let near = 3.0 / zoom;
+    for (outer, keeps) in [(tick, true), (frame, false)] {
+        for (id, inner, at) in [(11, 12, first - outer), (14, 13, last + outer)] {
+            let (mut fixture, seen) = rows_beside_margins(vec![row_with(outer, near)], &[], seconds(first), zoom);
+            assert!(seconds(at) < seconds(first) || seconds(at) > seconds(last), "premise: the key is past the range");
+            let key = seen.borrow().key_at(1, at);
+            fixture.click_at(key);
+            assert_eq!(seen.borrow().selected(), vec![if keeps { id } else { inner }], "a press on the middle of the key {outer} s outside");
+        }
+    }
+}
+
+/// The same on an inline graph, whose keys end with the time its host shows, here at 10 s.
+#[trial]
+fn a_graphs_key_a_tick_past_the_end_keeps_the_press_on_its_middle() {
+    let (tick, frame) = (Tick(1).seconds(), format().rate.tick_of(1).seconds());
+    let rows = |near: f64, outer: f64| {
+        let mut graph = spec(1, "Scale", &[(11, 1.0), (12, 10.0 - near), (13, 10.0 + outer)]);
+        graph.detail = true;
+        let (fixture, seen) = rows_beside_margins(vec![graph], &[], Tick::ZERO, POINTS_PER_SECOND);
+        seen.borrow_mut().level = true;
+        (fixture, seen)
+    };
+    let zoom = f64::from(rows(1.0, tick).1.borrow().lane(1).width()) / 10.0;
+    for (outer, takes) in [(tick, 13), (frame, 12)] {
+        let (mut fixture, seen) = rows(1.0 / zoom, outer);
+        show_from(&mut fixture, &seen, Tick::ZERO, zoom);
+        let dot = fixture.by_label(&format!("Scale {}", format_time(seconds(10.0 + outer), &format()))).expect("the outer key's dot").center();
+        fixture.click_at(dot);
+        assert_eq!(seen.borrow().selected(), vec![takes], "a press on the middle of the graph's key {outer} s past the end");
+    }
+}
+
+/// A graph's key that a trim left just past the end of the time its host shows: its dot shows in the margin and takes a
+/// press there, under a key on the end itself, and once selected its handles show and can be dragged. Of a key that is
+/// only scrolled out the handles alone do.
+#[trial]
+fn a_graphs_key_a_trim_left_just_past_the_end_keeps_its_dot_and_handles() {
+    const PAST: f32 = 4.0;
+    let rows = |keys: &[(u64, f64)], selected: &[u64]| {
+        let mut graph = spec(1, "Scale", keys);
+        graph.detail = true;
+        rows_beside_margins(vec![graph], selected, Tick::ZERO, POINTS_PER_SECOND)
+    };
+    let lane = rows(&[(11, 1.0)], &[]).1.borrow().lane(1);
+    let fitted = f64::from(lane.width()) / 10.0;
+    let outer = 10.0 + f64::from(PAST) / fitted;
+    let part = |fixture: &Fixture, at: f64, end: &str| fixture.by_label(&format!("Scale {}{end}", format_time(seconds(at), &format())));
+    let drawn = |fixture: &mut Fixture, at: Pos2| {
+        fixture.frame(vec![pointer::moved(lane.center())]);
+        fixture.shape_bounds().iter().any(|shape| (shape.center() - at).length() < 0.5 && shape.width() > 3.0 && shape.width() < 12.0)
+    };
+
+    let (mut fixture, seen) = rows(&[(11, 8.0), (12, outer)], &[12]);
+    show_from(&mut fixture, &seen, Tick::ZERO, fitted);
+    let dot = part(&fixture, outer, "").expect("the dot of the key past the end").center();
+    assert!((dot.x - lane.right() - PAST).abs() < 0.5, "premise: it stands in the margin: {dot:?}");
+    assert!(drawn(&mut fixture, dot), "the dot is drawn");
+    let limb = part(&fixture, outer, " incoming handle").expect("its handle").center();
+    assert!(lane.contains(limb) && drawn(&mut fixture, limb), "the handle that ends on the plot is drawn: {limb:?}");
+    fixture.drag_at(limb, vec2(-10.0, 0.0));
+    assert!(seen.borrow().limb_moved, "and can be dragged");
+    seen.borrow_mut().selection = Selection::default();
+    fixture.click_at(dot + vec2(2.0, 0.0));
+    assert_eq!(seen.borrow().selected(), vec![12], "the dot takes a press");
+    seen.borrow_mut().selection = Selection::default();
+    fixture.drag_at(pos2(lane.right() + 12.0, lane.top() + 2.0), vec2(-20.0, lane.height() - 4.0));
+    assert_eq!(seen.borrow().selected(), vec![12], "and a box over it takes it");
+
+    // Zoomed in on the key at 8 s, just past the edge.
+    show_from(&mut fixture, &seen, seconds(8.0) - Tick::from_seconds_f64(f64::from(lane.width() + PAST) / CLOSE), CLOSE);
+    seen.borrow_mut().selection = Selection::new(vec![KeyframeId::new(11)], None, None);
+    (seen.borrow_mut().limb_moved, seen.borrow_mut().still) = (false, true);
+    fixture.settle();
+    assert!(part(&fixture, 8.0, "").is_none(), "a key only scrolled out shows no dot");
+    let limb = part(&fixture, 8.0, " incoming handle").expect("the handle of the key scrolled out").center();
+    assert!(lane.contains(limb) && drawn(&mut fixture, limb), "its handle on the plot shows: {limb:?}");
+    fixture.drag_at(limb, vec2(-10.0, 0.0));
+    assert!(seen.borrow().limb_moved, "and can be dragged");
+
+    // Both at the same height, the one past the end over the outer half of the one on it.
+    let (mut fixture, seen) = rows(&[(11, 1.0), (12, 10.0), (13, outer)], &[]);
+    seen.borrow_mut().level = true;
+    show_from(&mut fixture, &seen, Tick::ZERO, fitted);
+    let end = part(&fixture, 10.0, "").expect("the key on the end").center();
+    fixture.click_at(end + vec2(2.5, 0.0));
+    assert_eq!(seen.borrow().selected(), vec![12], "where the two overlap the key on the end takes the press");
+}
+
+/// The rows of a clip whose sound starts before its picture and runs on after it: the host shows the picture's time, no
+/// view reaches further, and the sound's keys may stand past both ends. A key just past one shows in the margin, takes a
+/// press under the keys inside, stays drawn while it is dragged there and can be dragged back in.
+#[trial]
+fn a_key_the_hosts_view_cannot_reach_shows_beside_the_lanes_end() {
+    const PAST: f64 = 5.0;
+    let (first, last) = (2.0, 10.0);
+    let row_with = |outer: f64| {
+        let mut row = spec(1, "Volume", &[(11, first - outer), (12, first), (13, last), (14, last + outer)]);
+        row.bounds = Some((first - 1.0, last + 1.0));
+        row
+    };
+    let rows = |outer: f64| {
+        let (fixture, seen) = rows_in(vec![row_with(outer)], &[], 0.0);
+        (seen.borrow_mut().margins, seen.borrow_mut().start) = (MARGINS, Some(seconds(first)));
+        (fixture, seen)
+    };
+    let drawn = |fixture: &mut Fixture, at: Pos2| {
+        fixture.shape_bounds().iter().any(|shape| (shape.center() - at).length() < 1.0 && shape.width() > 3.0 && shape.width() < 20.0)
+    };
+    let (mut fixture, seen) = rows(0.1);
+    fixture.settle();
+    let width = f64::from(seen.borrow().lane(1).width());
+    let fitted = width / (last - first);
+    let outer = PAST / fitted;
+    for (id, inner, at, out) in [(11, 12, first - outer, -1.0_f32), (14, 13, last + outer, 1.0)] {
+        let (mut fixture, seen) = rows(outer);
+        show_from(&mut fixture, &seen, seconds(first), fitted);
+        seen.borrow_mut().still = true;
+        let key = seen.borrow().key_at(1, at);
+        assert!(drawn(&mut fixture, key), "the key past the end is drawn at {key:?}");
+        fixture.click_at(key);
+        assert_eq!(seen.borrow().selected(), vec![inner], "where the two overlap the key the view reaches takes the press");
+        let grab = key + vec2(out * 6.0, 0.0);
+        fixture.click_at(grab);
+        assert_eq!(seen.borrow().selected(), vec![id], "the key past the end takes a press");
+        let further = vec2(out * 2.0, 0.0);
+        fixture.drag_hold_at(grab, further * 2.0);
+        fixture.frame(vec![pointer::moved(grab + further)]).frame(Vec::new());
+        let moved = seen.borrow().deltas.last().copied().expect("the drag").seconds() * f64::from(out);
+        assert!(moved > 0.0, "premise: the range lets it go further out: {moved}");
+        let there = key + vec2(out * (moved * fitted) as f32, 0.0);
+        assert!(drawn(&mut fixture, there), "it is drawn while dragged there: {there:?}");
+        fixture.release_at(grab + further);
+        fixture.drag_at(grab, vec2(out * -50.0, 0.0));
+        let moved = seconds(at) + committed(&seen);
+        assert!(moved > seconds(first) && moved < seconds(last), "and is dragged in: {moved:?}");
+    }
+
+    // Zoomed in, with the first or the last time past the edge too, both keys are only scrolled out.
+    for (at, from) in [(first - 2.0 / CLOSE, first + 2.0 / CLOSE), (last + 2.0 / CLOSE, last - (width + 2.0) / CLOSE)] {
+        let (mut fixture, seen) = rows(2.0 / CLOSE);
+        show_from(&mut fixture, &seen, seconds(from), CLOSE);
+        let key = seen.borrow().key_at(1, at);
+        fixture.click_at(key);
+        assert!(seen.borrow().selected().is_empty(), "a scrolled-out key takes no press: {key:?}");
+    }
+}
+
+/// The room a host leaves for half a key and the scroll bar: a key past the range's end reaches under the bar, which
+/// keeps the press there.
+#[trial]
+fn a_key_past_the_end_takes_no_press_on_the_scroll_bar() {
+    let bar = 6.0;
+    let margins = (8.0, 8.0 + bar);
+    let rows = |outer: f64, last: f64| {
+        let mut specs: Vec<Spec> = (1..=40).map(|row| spec(row, "Scale", &[])).collect();
+        specs[0] = spec(1, "Scale", &[(11, 10.0 + outer)]);
+        specs[0].bounds = Some((0.0, last));
+        let (mut fixture, seen) = rows_in(specs, &[], 0.0);
+        seen.borrow_mut().margins = margins;
+        fixture.settle();
+        (fixture, seen)
+    };
+    let fitted = f64::from(rows(0.1, 10.0).1.borrow().lane(1).width()) / 10.0;
+    // past its row's range, and inside a range that runs on past the time the lanes can show
+    for last in [10.0, 12.0] {
+        let (mut fixture, seen) = rows(6.0 / fitted, last);
+        show_from(&mut fixture, &seen, Tick::ZERO, fitted);
+        let (cell, key) = (seen.borrow().cell(1, &LANE), seen.borrow().key_at(1, 10.0 + 6.0 / fitted));
+        assert!((key.x - seen.borrow().lane(1).right() - 6.0).abs() < 0.5, "premise: the key stands past the lane's end");
+        fixture.click_at(pos2(cell.right() - bar / 2.0, key.y));
+        assert!(seen.borrow().selected().is_empty(), "on the bar the key takes no press");
+        fixture.click_at(key);
+        assert_eq!(seen.borrow().selected(), vec![11], "beside it the key does, with a range to {last} s");
+    }
+}
+
+/// Rows longer than their room show the scroll bar in the right margin, and it takes the presses there: a drag of its
+/// thumb scrolls the rows and sweeps no marquee, while the rest of the margin stays the lanes'.
+#[trial]
+fn the_scroll_bar_takes_the_presses_in_the_margin_where_it_shows() {
+    for mirrored in [false, true] {
+        let specs = (1..=40).map(|row| spec(row, "Scale", &[(100 + row, 4.0)])).collect();
+        let (mut fixture, seen) =
+            if mirrored { mirrored_rows_beside_margins(specs, &[101]) } else { rows_beside_margins(specs, &[101], Tick::ZERO, POINTS_PER_SECOND) };
+        let (cell, lane) = (seen.borrow().cell(1, &LANE), seen.borrow().lane(1));
+        let (beside, bar) = if mirrored { (lane.left() - 10.0, cell.left() + 3.0) } else { (lane.right() + 10.0, cell.right() - 3.0) };
+        fixture.click_at(pos2(beside, cell.center().y));
+        assert!(seen.borrow().selected().is_empty(), "beside the bar the margin is the lane's");
+
+        seen.borrow_mut().selection = Selection::new(vec![KeyframeId::new(101)], None, None);
+        let top = seen.borrow().rows[0].1.top();
+        fixture.drag_at(pos2(bar, cell.center().y), vec2(0.0, 80.0));
+        fixture.settle();
+        let seen = seen.borrow();
+        assert!(seen.rows[0].0 != RowKey::new(1) || seen.rows[0].1.top() < top, "the thumb scrolled the rows: {:?}", seen.rows[0]);
+        assert_eq!(seen.selected(), vec![101], "and swept no keys");
+    }
+}
+
+/// Rows one row taller than their room, scrolled to the end with the pressed row just above it: every row is built, the
+/// pressed one last, and the bar still shows and takes its presses beside the lanes.
+#[trial]
+fn the_scroll_bar_keeps_its_presses_when_only_the_pressed_row_is_out_of_view() {
+    let count = 10;
+    let specs = (1..=count).map(|row| spec(row, "Scale", &[(100 + row, 4.0)])).collect();
+    let (mut fixture, seen) = rows_beside_margins(specs, &[], Tick::ZERO, POINTS_PER_SECOND);
+    let row = |seen: &Seen, key: u64| seen.rows.iter().find(|(at, _, _)| *at == RowKey::new(key)).expect("a built row").1;
+    let (top, foot, tall) = (row(&seen.borrow(), 1).top(), row(&seen.borrow(), count).bottom(), row(&seen.borrow(), 1).height());
+    fixture.room(vec2(ROOM.x, foot - tall));
+    fixture.settle();
+    let name = name_of(&fixture);
+    fixture.click(&name);
+    assert_eq!(seen.borrow().events, vec![(RowKey::new(1), RowEvent::Pressed)], "premise: the first row was pressed");
+    let turn = egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::Vec2::Y * -400.0,
+        phase: egui::TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+        source: egui::MouseWheelSource::Wheel,
+    };
+    fixture.frame(vec![pointer::moved(name.center())]);
+    fixture.frame(vec![turn]);
+    fixture.settle();
+    {
+        let seen = seen.borrow();
+        let order: Vec<RowKey> = seen.rows.iter().map(|(key, _, _)| *key).collect();
+        assert_eq!(order, (2..=count).chain([1]).map(RowKey::new).collect::<Vec<_>>(), "premise: the pressed row is built last");
+        assert!((row(&seen, 2).top() - top).abs() < 0.5, "premise: it is the only one out of view: {:?}", row(&seen, 2));
+    }
+
+    seen.borrow_mut().selection = Selection::new(vec![KeyframeId::new(105)], None, None);
+    let cell = seen.borrow().cell(5, &LANE);
+    fixture.drag_at(pos2(cell.right() - 3.0, cell.center().y), vec2(0.0, -80.0));
+    fixture.settle();
+    let seen = seen.borrow();
+    assert!((row(&seen, 1).top() - top).abs() < 0.5, "the thumb scrolled the rows back: {:?}", row(&seen, 1));
+    assert_eq!(seen.selected(), vec![105], "and swept no keys");
 }
 
 /// Edit Audio Between Frames: rows whose keys the host edits on audio samples give the rows that grid. A drag of

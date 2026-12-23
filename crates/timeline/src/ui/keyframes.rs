@@ -23,6 +23,7 @@ use craft_ui::style::{ComponentStyle, Ink, StyleColor, StyleCx};
 use egui::{CornerRadius, Pos2, Rect, Response, Vec2, pos2, vec2};
 
 use super::clips::context_menu;
+use super::view::{EDGE_ROUNDING, LaneTime, outside};
 use super::{TimeAxis, time_axis};
 use crate::time::{FrameRate, TICKS_PER_SECOND, Tick, TimeRange};
 use crate::timecode::format_time;
@@ -208,14 +209,15 @@ struct Seen {
 ///   the marquee and reports the selection it covers; a lane in a [`KeyGroup`] only reports the marquee
 ///   ([`KeyframeLaneOutput::marquee`]), which the group's owner resolves over all its lanes and draws.
 /// - Dragging a selected key moves every selected key by the same delta, snapped to frames (or the group's
-///   [`grid`](KeyGroup::grid)) and kept inside the group's bounds; with Shift it snaps to the group's playhead and the other keys within the
-///   snap reach. The delta is the lane's value: one gesture from press to release, Esc cancels. The lane draws the
-///   selected keys moved by the delta, so the app applies the delta at the commit and keeps passing the keys as they
-///   were.
+///   [`grid`](KeyGroup::grid)) and kept inside the group's bounds, except that a key already outside them stays where it
+///   is or moves toward them ([`KeyGroup::limits`]); with Shift it snaps to the group's playhead and the other keys
+///   within the snap reach. The delta is the lane's value: one gesture from press to release, Esc cancels. The lane
+///   draws the selected keys moved by the delta, so the app applies the delta at the commit and keeps passing the keys
+///   as they were.
 /// - A double-click and a secondary click on a key are reported (After Effects opens the keyframe's dialog and menu,
 ///   `timeline.rs:4083`, `:4101`).
 /// - Keyboard: one Tab stop when it has keys; Left and Right select the previous and next key, Shift+Left/Right nudge
-///   the selected keys one frame (a `Set` of the delta), Delete and Backspace report
+///   the selected keys one frame, or as far as the bounds leave (a `Set` of the delta), Delete and Backspace report
 ///   [`KeyframeLaneOutput::delete`].
 /// - AccessKit: a list box named by the lane's label, one option per key named by its time as timecode.
 #[derive(craft_ui::contract::Component, craft_ui::contract::Props)]
@@ -227,7 +229,8 @@ pub struct KeyframeLane<'a> {
     /// The playhead time; Shift-dragged keys snap to it. A lane in a [`group`](Self::group) snaps to the group's.
     #[prop]
     playhead: Tick,
-    /// Keys stay inside this range while dragged (the clip). A lane in a [`group`](Self::group) keeps to the group's.
+    /// Keys stay inside this range while dragged (the clip); a key already outside it stays where it is or moves toward
+    /// it. The drag of a lane in a [`group`](Self::group) keeps to the group's.
     #[prop]
     bounds: Option<TimeRange>,
     /// The group whose selected keys move and snap together.
@@ -237,6 +240,13 @@ pub struct KeyframeLane<'a> {
     /// `<row key>.keyframe.<tail>` beside the lane's `<row key>.lane`.
     #[prop(into)]
     parts_key: Option<Arc<str>>,
+    /// Where the lane shows its time, screen x inside its rect, when that is less than the rect. The rest is room beside
+    /// the time: it takes the empty lane's presses, and a key shows only while its middle stands in the span, so none
+    /// lies in the room but the outer half of one at the span's edge. A key outside the bounds, or past the times the
+    /// host's view shows (a linked sound's, that runs on after the picture), also shows up to half a key past the span's
+    /// edge, as far as the rect goes, while the span reaches the bound or the end it lies past. The lane's access node
+    /// covers the span.
+    pub(super) time_span: Option<LaneTime>,
     report: Report,
 }
 
@@ -270,10 +280,41 @@ impl<'a> KeyframeLane<'a> {
             bounds: None,
             group: None,
             parts_key: None,
+            time_span: None,
             report: Report::default(),
         }
         .label(label)
         .ltr_axis()
+    }
+
+    /// Where a lane in `rect` shows its time.
+    fn time_area(&self, rect: Rect) -> Rect {
+        self.time_span.map_or(rect, |time| Rect::from_x_y_ranges(time.span, rect.y_range()))
+    }
+
+    /// Where a key at `time` is drawn on a lane that shows its time in `area`; `None` where it does not show.
+    fn place(&self, time: Tick, axis: &TimeAxis, area: Rect, glyph: f32) -> Option<Rect> {
+        let at = Self::glyph_rect(time, axis, area, glyph);
+        let past = match self.time_span {
+            // without room beside the time a key shows until its whole hit area has left the lane
+            None => glyph,
+            Some(lane) if self.left_outside(time, axis, &lane) => glyph / 2.0,
+            Some(_) => EDGE_ROUNDING,
+        };
+        area.x_range().expand(past).contains(at.center().x).then_some(at)
+    }
+
+    /// Whether a key at `time` lies past a bound, or past an end of the host's time, that `lane` shows: it is not just
+    /// scrolled out.
+    fn left_outside(&self, time: Tick, axis: &TimeAxis, lane: &LaneTime) -> bool {
+        lane.past_its_end(time, axis) || self.bounds.is_some_and(|bounds| lane.past_shown(time, (Some(bounds.start), bounds.end()), axis))
+    }
+
+    /// Whether the key at `time` gives way to the others, under them in paint and in a press: with room beside the time,
+    /// one outside the bounds or out of the host's view's reach, by more than rounding.
+    fn gives_way(&self, time: Tick) -> bool {
+        self.time_span
+            .is_some_and(|lane| lane.out_of_reach(time) || self.bounds.is_some_and(|bounds| outside(time, Some(bounds.start), bounds.end())))
     }
 
     fn sorted(&self) -> Vec<&'a KeyframeMark> {
@@ -356,16 +397,18 @@ impl Component for KeyframeLane<'_> {
     fn parts(&mut self, rect: Rect, cx: &mut PartsCx<'_, Self>) {
         let Some(axis) = time_axis(&cx.env) else { return };
         let glyph = cx.style.glyph;
+        let area = self.time_area(rect);
         let keys = self.sorted();
         for key in keys {
-            let at = Self::glyph_rect(key.time, &axis, rect, glyph);
-            if !rect.expand(glyph / 2.0).intersects(at) {
-                continue;
+            let Some(mut at) = self.place(key.time, &axis, area, glyph) else { continue };
+            if self.time_span.is_some() {
+                // no press past the lane: the room ends where the rows' scroll bar begins
+                at = Rect::from_x_y_ranges(at.x_range().intersection(rect.x_range()), at.y_range());
             }
             let part = cx
                 .part(KEY.at(key.id.get()), at)
                 .sense(Sense::CLICK | Sense::DRAG | Sense::CONTEXT_CLICK | Sense::TAKE_FOCUS)
-                .priority(HitPriority::new(HitLevel::Handle, 0))
+                .priority(HitPriority::new(HitLevel::Handle, u8::from(!self.gives_way(key.time))))
                 .pointer_only("the lane's arrow keys select and move the keys");
             if self.selection.contains(&key.id) {
                 part.selected();
@@ -376,7 +419,7 @@ impl Component for KeyframeLane<'_> {
     fn update(&mut self, cx: &mut Cx<'_, Self>) {
         let Some(axis) = time_axis(&cx.env) else { return };
         let (glyph, reach) = (cx.style.glyph, cx.style.snap_reach);
-        let lane = cx.rect;
+        let lane = self.time_area(cx.rect);
         let sorted = self.sorted();
         let mut out = Report::default();
         let mut seen = Seen::default();
@@ -488,8 +531,7 @@ impl Component for KeyframeLane<'_> {
             } else {
                 Tick::ZERO
             };
-            let rect = Self::glyph_rect(key.time + delta, &axis, lane, glyph);
-            if lane.expand(glyph / 2.0).intersects(rect) {
+            if let Some(rect) = self.place(key.time + delta, &axis, lane, glyph) {
                 out.places.push((key.id, rect));
             }
         }
@@ -502,7 +544,7 @@ impl Component for KeyframeLane<'_> {
                 out.select = restore(marquee.selection(items), selection);
             }
             if !out.marquee_ended {
-                seen.marquee = Some(marquee.rect().intersect(lane));
+                seen.marquee = Some(marquee.rect().intersect(cx.rect));
             }
         }
         *cx.memory::<Seen>() = seen;
@@ -516,11 +558,13 @@ impl Component for KeyframeLane<'_> {
 
     fn paint(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {
         let Some(axis) = time_axis(&cx.env) else { return };
-        let (style, lane) = (cx.style, cx.rect);
+        let (style, lane) = (cx.style, self.time_area(cx.rect));
         let seen = cx.recall::<Seen>();
         let enabled = cx.resolved.enabled;
         let draw = ui.draw();
-        for key in self.sorted() {
+        let mut keys = self.sorted();
+        keys.sort_by_key(|key| !self.gives_way(key.time));
+        for key in keys {
             let on = self.selection.contains(&key.id);
             let delta = if seen.group.contains(&key.id) {
                 seen.shown
@@ -529,10 +573,7 @@ impl Component for KeyframeLane<'_> {
             } else {
                 Tick::ZERO
             };
-            let at = Self::glyph_rect(key.time + delta, &axis, lane, style.glyph);
-            if !lane.expand(style.glyph / 2.0).intersects(at) {
-                continue;
-            }
+            let Some(at) = self.place(key.time + delta, &axis, lane, style.glyph) else { continue };
             let color = match (enabled, on) {
                 (false, _) => style.disabled,
                 (true, true) => style.selected,
@@ -550,6 +591,9 @@ impl Component for KeyframeLane<'_> {
     /// A list box, one option per key named by its time.
     fn access(&self, access: &mut Access, cx: &Cx<'_, Self>) {
         let Some(axis) = time_axis(&cx.env) else { return };
+        if self.time_span.is_some() {
+            access.bounds(self.time_area(cx.rect));
+        }
         let sorted = self.sorted();
         for (at, key) in sorted.iter().enumerate() {
             let node = access.node(KEY.at(key.id.get()), Role::LIST_BOX_OPTION);
@@ -611,8 +655,8 @@ fn restore(base: Vec<KeyframeId>, current: &Selection<KeyframeId>) -> Option<Sel
 }
 
 impl KeyframeLane<'_> {
-    /// Left and Right select the previous and next key, Shift+Left and Right nudge the selected keys a frame, Delete
-    /// asks to delete them.
+    /// Left and Right select the previous and next key, Shift+Left and Right nudge the selected keys a frame or as
+    /// far as their bounds leave, Delete asks to delete them.
     fn run_keys(&self, cx: &mut Cx<'_, Self>, axis: &TimeAxis, sorted: &[&KeyframeMark], group: &KeyGroup<'_>, out: &mut Report) {
         if let Some((direction, mods)) = cx.intents().take_nudge()
             && direction.x != 0.0
@@ -621,8 +665,8 @@ impl KeyframeLane<'_> {
             if mods.shift {
                 let selected: Vec<KeyframeId> = sorted.iter().filter(|key| self.selection.contains(&key.id)).map(|key| key.id).collect();
                 let (low, high) = group.limits();
-                let step = Tick(axis.frame().0 * toward);
-                if !selected.is_empty() && (low.0..=high.0).contains(&step.0) {
+                let step = Tick((axis.frame().0 * toward).clamp(low.0, high.0));
+                if !selected.is_empty() && step != Tick::ZERO {
                     out.delta = Some(EditEvent::set(Mixed::Same(Tick::ZERO), step, Arc::from(cx.resolved.label.to_owned()), None));
                 }
             } else {
@@ -645,7 +689,7 @@ pub struct KeyframeLaneOutput {
     /// The lane's response.
     pub response: Response,
     /// The delta the dragged keys move by (the selected keys, all by the same delta): one gesture from the drag's
-    /// start to its release, or a `Set` of one frame from the keyboard.
+    /// start to its release, or a `Set` of one frame, or what the bounds leave of it, from the keyboard.
     pub delta: Option<EditEvent<Tick>>,
     /// A click, marquee or key changed the selection.
     pub select: Option<SelectionChange<KeyframeId>>,
@@ -688,7 +732,8 @@ impl<'a> KeyGroup<'a> {
     }
 
     /// The grid the group's dragged keys land on, in place of the axis's frames: the audio samples of keys a host edits
-    /// between frames. `None`, the default, keeps the frames. A keyboard nudge still moves the keys by one frame.
+    /// between frames. `None`, the default, keeps the frames. A keyboard nudge still moves the keys by one frame, or as
+    /// far as their bounds leave.
     #[must_use]
     pub fn grid(mut self, grid: Option<FrameRate>) -> Self {
         self.grid = grid;
@@ -707,7 +752,8 @@ impl<'a> KeyGroup<'a> {
         self
     }
 
-    /// The range of deltas that keeps every selected key inside its lane's bounds.
+    /// The range of deltas that keeps every selected key inside its lane's bounds. A key already outside them does not
+    /// have to come in: it stays, or moves back toward them.
     pub fn limits(&self) -> (Tick, Tick) {
         self.limits_of(&self.selection.items)
     }
@@ -717,8 +763,8 @@ impl<'a> KeyGroup<'a> {
         for (keys, bounds) in &self.lanes {
             if let Some(bounds) = bounds {
                 for key in keys.iter().filter(|key| ids.contains(&key.id)) {
-                    low = low.max((bounds.start - key.time).0);
-                    high = high.min((bounds.end() - key.time).0);
+                    low = low.max((bounds.start - key.time).0.min(0));
+                    high = high.min((bounds.end() - key.time).0.max(0));
                 }
             }
         }
