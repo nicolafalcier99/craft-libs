@@ -1900,22 +1900,22 @@ impl<'a> ClipLane<'a> {
         if !reads {
             return None;
         }
-        let mut clip_parts = self.clips.iter().flat_map(|clip| [CLIP, CLIP_START, CLIP_END].map(|key| (key != CLIP, key.at(clip.id.0))));
-        let hovered = clip_parts.find_map(|(edge, part)| {
+        let mut clip_parts = self.clips.iter().flat_map(|clip| [CLIP, CLIP_START, CLIP_END].map(|key| key.at(clip.id.0)));
+        let hovered = clip_parts.find_map(|part| {
             let result = cx.part_if_declared(part).filter(|result| result.hovered)?;
-            Some((Some(part), edge, result.press.mods))
+            Some((Some(part), result.press.mods))
         });
         // empty lane space, where no clip part is under the mouse
-        let (part, on_edge, mods) = match hovered {
+        let (part, mods) = match hovered {
             Some(hovered) => hovered,
-            None => (None, false, cx.part_if_declared(BACKDROP).filter(|result| result.hovered)?.press.mods),
+            None => (None, cx.part_if_declared(BACKDROP).filter(|result| result.hovered)?.press.mods),
         };
         let grab = || Some(geometry.grab(cx.hover_pos(part?)?.x, mods));
         match self.tool {
             T::Zoom => geometry.keys.zooms_out(mods).then_some(Cursor::System(CursorIcon::ZoomOut)),
             // the key the panel reads at the press
             T::TrackSelectForward | T::TrackSelectBackward if mods.shift => self.tool.own_pointer(None, true),
-            T::Selection if on_edge => match grab()? {
+            T::Selection => match grab()? {
                 Grab::Edge { edge, kind, .. } => self.tool.trim_pointer(edge, kind),
                 _ => None,
             },

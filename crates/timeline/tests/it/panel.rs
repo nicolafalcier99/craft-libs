@@ -96,6 +96,8 @@ struct Sequence {
     refused: Vec<ClipId>,
     tool: TimelineTool,
     no_modifier_trims: bool,
+    /// With the Selection tool a clip too narrow for edge handles is picked up whole.
+    move_short_clips: bool,
     keys: GestureKeys,
     /// Whether the panes take drops of items and of files, with a bin's item to drag shown over the panel.
     drops: bool,
@@ -258,6 +260,7 @@ fn show(sequence: &RefCell<Sequence>, ui: &mut Ui) {
             .show(ui);
     }
     let (tool, no_modifier_trims, drops, faces) = (sequence.tool, sequence.no_modifier_trims, sequence.drops, sequence.faces.clone());
+    let move_short_clips = sequence.move_short_clips;
     let (switch_parts, places) = (sequence.switch_parts.clone(), sequence.places.clone());
     let keys = sequence.keys;
     let (lead, span_drops, snap, snap_playhead) = (sequence.lead, sequence.span_drops, sequence.snap, sequence.snap_playhead);
@@ -268,6 +271,7 @@ fn show(sequence: &RefCell<Sequence>, ui: &mut Ui) {
         .snap_playhead(snap_playhead)
         .tool(tool)
         .no_modifier_trims(no_modifier_trims)
+        .move_short_clips(move_short_clips)
         .gesture_keys(keys)
         .switch_parts(switch_parts);
     if let Some(faces) = faces {
@@ -362,6 +366,7 @@ fn panel_with(tracks: Vec<(TrackId, TrackKind, String)>, master: Option<f32>) ->
         refused: Vec::new(),
         tool: TimelineTool::Selection,
         no_modifier_trims: false,
+        move_short_clips: false,
         keys: GestureKeys::default(),
         drops: false,
         span_drops: false,
@@ -3945,5 +3950,30 @@ fn a_trim_pointer_shows_the_edge_a_press_there_would_trim() {
         for inside in [1.0, 6.0, 11.0] {
             check(tool, base, &long, lane_right - 12.0 + inside);
         }
+    }
+}
+
+/// Under `move_short_clips` a clip with only a short piece of its start in view has no edge part, but a press there still
+/// trims it: the Selection tool's pointer says so.
+#[trial]
+fn the_selection_tool_shows_its_trim_on_a_clip_only_partly_in_view() {
+    let shift_cmd = Modifiers { shift: true, command: true, mac_cmd: true, ..Modifiers::NONE };
+    for (mods, expected) in [(Modifiers::COMMAND, "pointer_ripple_start"), (shift_cmd, "pointer_rolling")] {
+        let mut panel = drawn_panel(TimelineTool::Selection);
+        let cut = panel.at(V1, 6.0).x;
+        let lane_right = panel.shown_row(V1).rect.right();
+        // a long clip with 12 points of its start in view, after a clip it touches
+        let start = 6.0 + f64::from(lane_right - cut - 12.0) / PANEL_POINTS_PER_SECOND;
+        panel.set(|sequence| {
+            sequence.move_short_clips = true;
+            sequence.clips = vec![(ClipId(1), V1, span(CLIP_START_SECONDS, start)), (ClipId(3), V1, span(start, start + 40.0))];
+        });
+        let at = Pos2::new(lane_right - 9.0, panel.at(V1, 4.0).y);
+        panel.fixture.hold(mods);
+        let hover = rest(&mut panel, at);
+        panel.fixture.drag_hold_at(at, Vec2::new(DRAG_TRAVEL, 0.0));
+        panel.fixture.frame(Vec::new());
+        assert_eq!(pointer(&panel), expected, "{mods:?}: premise, the drag from there trims");
+        assert_eq!(hover, expected, "{mods:?}: at rest");
     }
 }
