@@ -13,14 +13,15 @@ use std::sync::Arc;
 pub(crate) mod stories;
 
 use super::gestures::{BodyDrag, EndDrag, GestureKeys};
+use super::hidden_keys;
 use craft_behavior::{
     Axis, Cursor, CursorBadge, CursorIcon, CursorPriority, EditEvent, GestureId, HitLevel, HitPriority, IconId, MarqueeMode, MarqueeSelect, Metrics,
     Mixed, PaintedCursor, PartKey, PartRef, PointerButton, PressCancel, PressPhase, PressState, SelectionChange, Sense,
 };
-use craft_theme::Opacity;
+use craft_theme::{Opacity, Rgba};
 use craft_ui::contract::{
     Access, Common, Component, ContentPainter, Cx, MeasureCx, Name, NoValue, Outcome, PaintUi, PartsCx, Pointer as _, Props as _, Remember as _,
-    Role, Styled as _,
+    Role, Styled as _, WordSetCx as _,
 };
 use craft_ui::primitives::{ContentPainterCx, Draw, PaintShape, RectSide, RuleKind, StrokeWidth, TextRun, ToolIcon};
 use craft_ui::runtime::edit::next_gesture_id;
@@ -390,6 +391,10 @@ pub struct ClipFace {
     pub fill: DataColor,
     /// The band the clip's name is drawn in.
     pub name_band: Rect,
+    /// [`name_band`](Self::name_band) without what the clip's hidden-keys corners take from its ends: a badge the
+    /// content paints in the name band stays inside this. Equal to the name band on a clip without a corner; it can be
+    /// narrower than nothing wanted, or empty.
+    pub clear_band: Rect,
     /// The rect for the host's waveform or thumbnails: the part of the body below the name band on a tall body, the
     /// whole body on a compact one.
     pub picture: Rect,
@@ -482,6 +487,9 @@ pub struct ClipLook {
     dash: (f32, f32),
     /// The value lines the lane hosts.
     lines: ValueLineLook,
+    /// The box in a clip's corner that counts the keys its trim hides, and what stands on it: black and white in
+    /// every theme, so it reads on every label colour.
+    hidden: (StyleColor, StyleColor),
     /// The app's timeline look is [`TimelineLook::Video`]: a selected clip outlined thick, its name in the band at its
     /// top, a locked track striped over its whole lane. Else the outline is medium, the name stands a pad in from the
     /// clip's top in the rest of its height, and the stripes cover the clips alone.
@@ -522,6 +530,7 @@ impl ClipLook {
             cut: cx.color(tokens.color.text.on_strong),
             dash: (tokens.stroke.dash, tokens.stroke.dash_gap),
             lines: ValueLineLook::of(cx),
+            hidden: (cx.color(Rgba::BLACK), cx.color(Rgba::WHITE)),
             // A video editor's is as light as the name: the accent would vanish on a clip of the accent's own hue.
             outline: cx.color(if video { tokens.color.text.on_strong } else { tokens.color.accent.solid }),
             separator: cx.color(tokens.color.surface.canvas),
@@ -899,6 +908,8 @@ pub struct ClipLane<'a> {
     #[prop(optional)]
     in_out: Option<TimeRange>,
     clip_line: Option<&'a dyn Fn(ClipId) -> Option<ValueLineInfo<'a>>>,
+    /// The hidden-key counts of the clips that show no line.
+    clip_hidden: Option<&'a dyn Fn(ClipId) -> (u32, u32)>,
     track_line: Option<ValueLineInfo<'a>>,
     /// The transitions over the lane's cuts, run by [`TransitionSpans`] with the lane's snap targets.
     #[prop]
@@ -1013,6 +1024,7 @@ impl<'a> ClipLane<'a> {
             gap: None,
             in_out: None,
             clip_line: None,
+            clip_hidden: None,
             track_line: None,
             transitions: &[],
             through_edits: &[],
@@ -1053,6 +1065,25 @@ impl<'a> ClipLane<'a> {
         self
     }
 
+    /// How many keys the trim of each clip without a line hides before its start and past its end: the clip marks its
+    /// top corners with them. A clip with a line takes the line's [`ValueLineInfo::hidden_keys`].
+    #[must_use]
+    pub fn hidden_keys(mut self, clip: &'a dyn Fn(ClipId) -> (u32, u32)) -> Self {
+        self.clip_hidden = Some(clip);
+        self
+    }
+
+    /// The counts of `clip` for its corners: its line's where it shows one, else the host's.
+    fn hidden_counts(&self, clip: ClipId, line: Option<&ValueLine<'_>>, look: &ClipLook) -> [u32; 2] {
+        match line {
+            Some(line) => line.hidden_keys(&look.lines),
+            None => self.clip_hidden.map_or([0, 0], |counts| {
+                let (before, after) = counts(clip);
+                [before, after]
+            }),
+        }
+    }
+
     fn geometry<'g>(&'g self, axis: &'g TimeAxis, lane: Rect, look: &ClipLook) -> Lane<'g> {
         Lane {
             clips: &self.clips,
@@ -1076,16 +1107,26 @@ impl<'a> ClipLane<'a> {
     /// lane, which hides the clip lines, else each visible clip's line over its body. Either lies under the clips' name
     /// band, so a level stands at the same height on a track's line as on a clip's, as production drew both.
     fn value_lines(&self, geometry: &Lane<'_>) -> Vec<(LineOwner, ValueLineInfo<'a>, Rect)> {
-        // A line measures its times from its band's left, so a band is the lane's width over the height under the name
-        // band (the whole height where it is too short for both), so a press on a clip's name is the clip's.
-        let band = |body: Rect| {
-            line_band(body.with_min_x(geometry.lane.left()).with_max_x(geometry.lane.right()), geometry.name_band, geometry.least_picture)
-        };
+        let band = |body: Rect| geometry.line_band(body);
         if let Some(info) = &self.track_line {
             return geometry.track.map(|track| vec![(LineOwner::Track(track), info.clone(), band(geometry.lane))]).unwrap_or_default();
         }
         let Some(line_of) = self.clip_line else { return Vec::new() };
         self.clips.iter().filter_map(|clip| Some((LineOwner::Clip(clip.id), line_of(clip.id)?, band(geometry.body(clip)?)))).collect()
+    }
+
+    /// What `clip` says of the keys its trim hides; `None` for a clip that hides none.
+    fn hidden_words(&self, geometry: &Lane<'_>, clip: &ClipInfo<'_>, look: &ClipLook, words: &TimelineWords) -> Option<String> {
+        let info = self.clip_line.filter(|_| self.track_line.is_none()).and_then(|line_of| line_of(clip.id));
+        let body = geometry.body(clip)?;
+        let line = info.map(|info| ValueLine::new(LineOwner::Clip(clip.id), info, geometry.line_band(body)));
+        let [before, after] = self.hidden_counts(clip.id, line.as_ref(), look);
+        let said: Vec<String> = [(before, &words.hidden_keys_before), (after, &words.hidden_keys_after)]
+            .into_iter()
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, template)| template.fill(&[("count", count.to_string().as_str())]))
+            .collect();
+        (!said.is_empty()).then(|| said.join(", "))
     }
 
     /// The transition spans, with the lane's snap targets.
@@ -1205,7 +1246,7 @@ impl<'a> ClipLane<'a> {
 
     /// One AccessKit button per visible clip, and the nodes of the value lines whose parts [`parts`](Self::parts)
     /// declares.
-    pub(super) fn lane_access(&self, access: &mut Access, lane: Rect, axis: &TimeAxis, look: &ClipLook) {
+    pub(super) fn lane_access(&self, access: &mut Access, lane: Rect, axis: &TimeAxis, look: &ClipLook, words: &TimelineWords) {
         let geometry = self.geometry(axis, lane, look);
         for clip in self.clips.iter().filter(|clip| geometry.body(clip).is_some()) {
             let node = access.node(CLIP.at(clip.id.0), craft_ui::contract::Role::BUTTON);
@@ -1218,6 +1259,9 @@ impl<'a> ClipLane<'a> {
             value.push(' ');
             append_time(&mut value, clip.range.duration, &axis.format);
             node.value(value);
+            if let Some(hidden) = self.hidden_words(&geometry, clip, look, words) {
+                node.description = Some(hidden);
+            }
         }
         // A copy's ghost has no parts: its node takes its bounds from the drawn body.
         for (clip, body) in self.copies.iter().filter_map(|clip| Some((clip, geometry.body(clip)?))) {
@@ -1652,7 +1696,7 @@ impl<'a> ClipLane<'a> {
         let hairline = ui.content_painter(cx).stroke_width(StrokeWidth::Hairline);
         // A copy's ghost paints after the clips, over the ones it lands on.
         let shown = self.clips.iter().map(|clip| (clip, false)).chain(self.copies.iter().map(|clip| (clip, true)));
-        let faces: Vec<(&ClipInfo<'_>, bool, Rect, ClipFace)> =
+        let mut faces: Vec<(&ClipInfo<'_>, bool, Rect, ClipFace)> =
             shown.filter_map(|(clip, ghost)| Some((clip, ghost, geometry.body(clip)?, geometry.face(clip, fill_of(clip), hairline)))).collect();
         let lines: Vec<(LineOwner, ValueLine<'_>)> =
             self.value_lines(&geometry).into_iter().map(|(owner, info, band)| (owner, ValueLine::new(owner, info, band))).collect();
@@ -1662,16 +1706,69 @@ impl<'a> ClipLane<'a> {
             .iter()
             .map(|(clip, ghost, _, _)| clip_lines.next_if(|(owner, _)| !*ghost && *owner == LineOwner::Clip(clip.id)).map(|(_, line)| line))
             .collect();
+        // On a row too low to split name and picture the lines run through the corners' room: the boxes there paint
+        // over their clip's line, and give way to the keys shown under them.
+        let low = !geometry.splits(lane.height());
+        let mut keys: Vec<Rect> = lines
+            .iter()
+            .filter(|(owner, _)| low && matches!(owner, LineOwner::Clip(_)))
+            .flat_map(|(_, line)| line.key_glyphs(axis, &look.lines))
+            .collect();
+        keys.sort_by(|a, b| a.left().total_cmp(&b.left()));
+        let widest = keys.iter().map(Rect::width).fold(0.0, f32::max);
+        let covers = |boxed: Rect| {
+            let to = keys.partition_point(|key| key.left() < boxed.right());
+            keys[..to].iter().rev().take_while(|key| key.left() > boxed.left() - widest).any(|key| key.intersect(boxed).is_positive())
+        };
+        // The corners of the keys each clip's trim hides, for the clips that show their line.
+        let corners: Vec<[Option<hidden_keys::Mark>; 2]> = faces
+            .iter_mut()
+            .zip(&face_lines)
+            .map(|((clip, ghost, _, face), line)| {
+                if *ghost {
+                    return [None, None];
+                }
+                let whole = geometry.whole(clip);
+                let marks = hidden_keys::marks(whole.width(), whole.height(), look.name_band, self.hidden_counts(clip.id, *line, look));
+                let marks = hidden_keys::spare(marks, whole, look.name_band, covers);
+                face.clear_band = hidden_keys::clear(face.name_band, whole, marks);
+                marks
+            })
+            .collect();
         let ranges: Vec<TimeRange> = faces.iter().map(|(clip, ..)| clip.range).collect();
         let has_line: Vec<bool> = face_lines.iter().map(Option::is_some).collect();
         let mut on_top = LinesOnTop::default();
+        let paint_corners = |draw: &Draw<'_>, i: usize| {
+            let (clip, _, body, _) = &faces[i];
+            let whole = geometry.whole(clip);
+            for (mark, at_end) in corners[i].into_iter().zip([false, true]) {
+                if let Some(mark) = mark {
+                    let (black, white) = look.hidden;
+                    draw.clipped(*body, |draw| hidden_keys::paint(draw, whole, at_end, mark, look.name_band, black, white));
+                }
+            }
+        };
+        let outline_width = if look.video { StrokeWidth::Thick } else { StrokeWidth::Medium };
+        let paint_line = |ui: &PaintUi<'_>, i: usize| {
+            let Some(line) = face_lines[i] else { return };
+            line.paint(ui, axis, &look.lines, cx);
+            if low && corners[i].iter().any(Option::is_some) {
+                let draw = ui.draw();
+                paint_corners(&draw, i);
+                // The box covered the selected clip's outline where they meet.
+                let (clip, _, body, _) = &faces[i];
+                if self.selection.contains(&clip.id) {
+                    draw.stroke(&PaintShape::Rect(*body, CornerRadius::ZERO), outline_width, look.outline);
+                }
+            }
+        };
         {
             let draw = ui.draw();
             // Each clip paints whole, in the model's order, so a later clip covers an earlier one where they meet: a
             // clip a drag carries over another, which the model lists last, hides the one under it and that one's line.
             for i in paint_order(&ranges, &has_line) {
                 let (clip, ghost, body, face) = &faces[i];
-                on_top.covered_by(clip.range, |_, _, line: &ValueLine<'_>| line.paint(ui, axis, &look.lines, cx));
+                on_top.covered_by(clip.range, |_, _, under: usize| paint_line(ui, under));
                 // A ghost shares its clip's id, so it paints in no part's state: the clip's hover is not its own.
                 let face_draw = if *ghost { ui.draw() } else { ui.draw_part(CLIP.at(clip.id.0)) };
                 face_draw.data_fill(&PaintShape::Rect(*body, CornerRadius::ZERO), fill_of(clip));
@@ -1686,6 +1783,12 @@ impl<'a> ClipLane<'a> {
                 } else {
                     Rect::from_min_max(pos2(body.left() + look.pad, body.top() + look.pad), pos2(body.right() - look.pad, body.bottom()))
                 };
+                // The name keeps its pad beside a corner box, as it does beside the clip's own side.
+                let whole = geometry.whole(clip);
+                let [start, end] = corners[i];
+                let left = start.map_or(room.left(), |mark| room.left().max(whole.left() + mark.width + look.pad));
+                let right = end.map_or(room.right(), |mark| room.right().min(whole.right() - mark.width - look.pad));
+                let room = room.with_min_x(left).with_max_x(right);
                 if room.width() > 0.0 {
                     let name_color = if self.output_off && self.fill == ClipFill::Caption {
                         cx.resolve(&Stateful::new(name_look.off.disabled))
@@ -1697,6 +1800,11 @@ impl<'a> ClipLane<'a> {
                     // The clip's name is its part's: cut, it is not the lane's or the row's tooltip.
                     let name = TextRun::new(clip.name).role(TypeRole::Caption).color(name_color).elide();
                     face_draw.text(room, &name);
+                }
+                // Over the content and the name, under the clip's own strokes, the lines and the transitions. On a low
+                // row they follow the line instead, which passes behind them.
+                if !low || face_lines[i].is_none() {
+                    paint_corners(&draw, i);
                 }
                 if geometry.axis.x_of(clip.range.start, lane.left()) >= lane.left() {
                     draw.stroke(&PaintShape::Path(vec![body.left_top(), body.left_bottom()]), StrokeWidth::Hairline, look.separator);
@@ -1728,13 +1836,12 @@ impl<'a> ClipLane<'a> {
                         draw.stroke(&PaintShape::Path(path), StrokeWidth::Hairline, edge);
                     });
                 }
-                if let Some(line) = face_lines[i] {
-                    on_top.add(clip.range, line);
+                if face_lines[i].is_some() {
+                    on_top.add(clip.range, i);
                 }
                 // A ghost is outlined as a selected clip is, as production drew the copy a drag will make.
                 if *ghost || self.selection.contains(&clip.id) {
-                    let width = if look.video { StrokeWidth::Thick } else { StrokeWidth::Medium };
-                    draw.stroke(&PaintShape::Rect(*body, CornerRadius::ZERO), width, look.outline);
+                    draw.stroke(&PaintShape::Rect(*body, CornerRadius::ZERO), outline_width, look.outline);
                 }
             }
             if let Some(range) = self.in_out.and_then(|range| geometry.span(range)) {
@@ -1755,8 +1862,10 @@ impl<'a> ClipLane<'a> {
             self.paint_through_edits(&draw, &geometry, look);
         }
         // Last the lines no clip covers, over all the clips: a key at a clip's end reaches past it, over the next one.
-        let track_lines = lines.iter().filter(|(owner, _)| matches!(owner, LineOwner::Track(_))).map(|(_, line)| line);
-        for line in on_top.lines().chain(track_lines) {
+        for i in on_top.lines() {
+            paint_line(ui, i);
+        }
+        for (_, line) in lines.iter().filter(|(owner, _)| matches!(owner, LineOwner::Track(_))) {
             line.paint(ui, axis, &look.lines, cx);
         }
         // The selected edit points' brackets lie under the transitions, which shade them, as production painted them
@@ -1983,7 +2092,7 @@ impl Component for ClipLane<'_> {
 
     fn access(&self, access: &mut Access, cx: &Cx<'_, Self>) {
         if let Some(axis) = time_axis(&cx.env) {
-            self.lane_access(access, cx.rect, &axis, &cx.style.clip);
+            self.lane_access(access, cx.rect, &axis, &cx.style.clip, &cx.words::<TimelineWords>());
         }
     }
 
@@ -2107,6 +2216,13 @@ impl Lane<'_> {
         if all_tracks { self.axis.format.rate.snap_nearest(t) } else { self.rate_snap(t) }
     }
 
+    /// The band the value line over `body` is drawn in. A line measures its times from its band's left, so a band is
+    /// the lane's width over the height under the name band (the whole height where it is too short for both), so a
+    /// press on a clip's name is the clip's.
+    fn line_band(&self, body: Rect) -> Rect {
+        line_band(body.with_min_x(self.lane.left()).with_max_x(self.lane.right()), self.name_band, self.least_picture)
+    }
+
     /// A clip's block over the lane's full height, whole.
     fn whole(&self, clip: &ClipInfo<'_>) -> Rect {
         let (x0, x1) = (self.axis.x_of(clip.range.start, self.lane.left()), self.axis.x_of(clip.range.end(), self.lane.left()));
@@ -2146,10 +2262,18 @@ impl Lane<'_> {
         if self.splits(whole.height()) {
             let name_band = top_band(whole);
             let picture = Rect::from_min_max(pos2(whole.left(), name_band.bottom()), whole.max);
-            ClipFace { fill, name_band, picture, settled_width: picture.width() * scale, view, lane_left }
+            ClipFace { fill, name_band, clear_band: name_band, picture, settled_width: picture.width() * scale, view, lane_left }
         } else {
             let picture = whole.shrink(hairline);
-            ClipFace { fill, name_band: top_band(picture), picture, settled_width: picture.width() * scale, view, lane_left }
+            ClipFace {
+                fill,
+                name_band: top_band(picture),
+                clear_band: top_band(picture),
+                picture,
+                settled_width: picture.width() * scale,
+                view,
+                lane_left,
+            }
         }
     }
 

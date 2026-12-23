@@ -1219,6 +1219,8 @@ struct Panes<'p, 'a> {
     in_out: Option<TimeRange>,
     /// The line of each shown clip that has one.
     clip_lines: &'p HashMap<ClipId, ValueLineInfo<'p>>,
+    /// The hidden-key counts of each shown clip that has some and no line.
+    hidden: &'p HashMap<ClipId, (u32, u32)>,
     /// The track line of each track, by its place.
     track_lines: &'p [Option<ValueLineInfo<'p>>],
     /// The panel's key, which each track row is keyed under.
@@ -1266,6 +1268,8 @@ impl Panes<'_, '_> {
             let line: Option<ValueLineInfo<'_>> = clip_lines.get(&clip).cloned();
             line
         };
+        let hidden = self.hidden;
+        let clip_hidden = move |clip: ClipId| hidden.get(&clip).copied().unwrap_or_default();
         let source = Tracks::new(pane);
         let option_held = pointer_state::mods(ui.ctx()).alt;
         stack.show_items(ui, &source, &mut |key, icx| {
@@ -1290,7 +1294,8 @@ impl Panes<'_, '_> {
                 .transitions(&self.transitions[index])
                 .through_edits(&self.through_edits[index])
                 .grid(self.grids[index])
-                .lines(&clip_line, self.track_lines[index].clone());
+                .lines(&clip_line, self.track_lines[index].clone())
+                .hidden_keys(&clip_hidden);
             let lane = match self.content {
                 Some(content) => lane.content(content.clone()),
                 None => lane,
@@ -1745,6 +1750,12 @@ impl<M: TimelineModel> Timeline<'_, M> {
                 let grids: Vec<Option<FrameRate>> = tracks.iter().map(|track| model.edit_grid(track.id)).collect();
                 let track_lines: Vec<Option<ValueLineInfo<'_>>> = tracks.iter().map(|track| model.track_line(track.id)).collect();
                 let clip_lines = index_clip_lines(clips.iter().flatten().filter_map(|clip| Some((clip.id, model.clip_line(clip.id)?))));
+                let hidden: HashMap<ClipId, (u32, u32)> = clips
+                    .iter()
+                    .flatten()
+                    .filter(|clip| !clip_lines.contains_key(&clip.id))
+                    .filter_map(|clip| Some((clip.id, model.clip_hidden_keys(clip.id))).filter(|(_, counts)| *counts != (0, 0)))
+                    .collect();
                 // What the playhead snaps to: every target but itself, which it would stay on.
                 let scrub_targets = {
                     let mut targets = clip_targets(&clips);
@@ -1780,6 +1791,7 @@ impl<M: TimelineModel> Timeline<'_, M> {
                     gap,
                     in_out,
                     clip_lines: &clip_lines,
+                    hidden: &hidden,
                     track_lines: &track_lines,
                     key: key.as_deref(),
                 };

@@ -61,6 +61,9 @@ craft_ui::words! {
         source_patch: "timeline.sourcePatch" = "Source patch";
         scroll_time: "timeline.scrollTime" = "Time scroll bar";
         move_playhead: "timeline.movePlayhead" = "Move Playhead";
+        /// What a clip says of the keyframes its trim hides ([`ValueLineInfo::hidden_keys`](crate::ValueLineInfo)).
+        hidden_keys_before: template "timeline.hiddenKeysBefore" = "Keyframes hidden before the start: {count}";
+        hidden_keys_after: template "timeline.hiddenKeysAfter" = "Keyframes hidden after the end: {count}";
         track_height: template "timeline.trackHeight" = "Drag to change the height of {track}";
         track_height_top: template "timeline.trackHeightTop" = "Drag the top edge to change the height of {track}";
         track_expand: template "timeline.trackExpand" = "Toggle the height of {track}";

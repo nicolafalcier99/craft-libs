@@ -233,6 +233,11 @@ pub struct ValueLineInfo<'a> {
     /// them is reported as where the pointer takes that key, not kept between its neighbours, and the host keeps the keys
     /// it moves in order. `false`, the default, keeps every dragged key between its neighbours.
     pub moves_selected: bool,
+    /// The keys of the line's property that lie before the clip's start: the line does not list them, and the clip
+    /// marks its top left corner with their number. Zero by default, and of no effect on a track's line.
+    pub hidden_before: u32,
+    /// As [`hidden_before`](Self::hidden_before), past the clip's end: the top right corner.
+    pub hidden_after: u32,
 }
 
 impl<'a> ValueLineInfo<'a> {
@@ -241,7 +246,18 @@ impl<'a> ValueLineInfo<'a> {
 
     /// A line through `points` with `keys`, automation key `key`.
     pub const fn new(points: &'a [(Tick, f32)], keys: &'a [ValueKey], key: &'a str) -> Self {
-        ValueLineInfo { points, keys, name: None, text: None, key, key_cover: Some(Self::KEY_COVER), shift_locks_axis: true, moves_selected: false }
+        ValueLineInfo {
+            points,
+            keys,
+            name: None,
+            text: None,
+            key,
+            key_cover: Some(Self::KEY_COVER),
+            shift_locks_axis: true,
+            moves_selected: false,
+            hidden_before: 0,
+            hidden_after: 0,
+        }
     }
 
     /// Whether Shift keeps a dragged key to one axis (the default); `false` leaves Shift to the host on this line.
@@ -253,6 +269,14 @@ impl<'a> ValueLineInfo<'a> {
     /// Whether the host moves the selected keys together (see [`moves_selected`](Self::moves_selected)).
     pub const fn moves_selected(mut self, together: bool) -> Self {
         self.moves_selected = together;
+        self
+    }
+
+    /// How many keys the clip's trim hides before its start and past its end (see
+    /// [`hidden_before`](Self::hidden_before)): counted by the host, by the rule it picks [`keys`](Self::keys) with.
+    pub const fn hidden_keys(mut self, before: u32, after: u32) -> Self {
+        self.hidden_before = before;
+        self.hidden_after = after;
         self
     }
 
@@ -363,6 +387,15 @@ pub trait TimelineModel {
     /// The clips of `track` that overlap `visible`, in paint order: a later clip covers an earlier one where they meet,
     /// so a host lists the clips a running gesture carries last.
     fn clips(&self, track: TrackId, visible: TimeRange) -> Vec<ClipInfo<'_>>;
+
+    /// The keys of `clip` that its trim hides before its start and past its end, for a clip that shows no value
+    /// line of its own (a picture clip): the clip marks its top corners with their numbers. A clip that shows a line
+    /// takes the line's [`ValueLineInfo::hidden_keys`] instead. Asked once a pass for each listed clip, so answer
+    /// from data at hand. None by default.
+    fn clip_hidden_keys(&self, clip: ClipId) -> (u32, u32) {
+        let _ = clip;
+        (0, 0)
+    }
 
     /// The selected clips; the panel draws them selected and reports changes as
     /// `TimelineEdit::Select` (in `craft_timeline::ui`).
