@@ -4,6 +4,18 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
+### craft-ui-contract, craft-timeline: a drawn pointer family an app can ask for
+
+- New root value `ToolPointers`. Nothing changes without `ToolPointers::Drawn`.
+- With it the Timeline's lanes give Slip, Slide, Ripple, Rolling, Rate Stretch, Remix and Track Select pointers of their
+  own. Ripple and Rate Stretch turn round at a clip's start, Track Select shows one triangle while Shift picks one track,
+  and the Selection tool shows the Ripple or the Rolling pointer where a press at that edge would ripple or roll. Ripple,
+  Rolling, Rate Stretch and Remix show theirs over empty lane space and under the tracks too. A locked track keeps the
+  pointer it had. The Zoom tool shows a minus while a zoom-out key is held.
+- With it `PaintedCursor::Hand`, `Grabbing`, `Zoom` and `Move` are drawn in the same family, and so are the system's
+  grab, grabbing, move and zoom pointers wherever a component asks for them.
+- `craft-ui-contract`: seventeen `pointer_*` icons; under the monochrome look they are white in a black edge.
+
 ### craft-timeline: a track header's padlocks show their state
 
 - Under `TimelineLook::Video` a sync lock that is off is a struck-out padlock, no longer the same glyph in a fainter

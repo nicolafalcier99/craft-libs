@@ -1,6 +1,7 @@
 //! The cursor service (8.5): requests of a pass collect here, the end hook picks the winner and records it, and a
 //! painted winner reaches the window as its cursor image where the window shows one.
 
+use crate::primitives::ToolPointers;
 use crate::runtime::Shift;
 use crate::runtime::egui::areas::LayerKey;
 use crate::runtime::egui::{output, pass, viewports};
@@ -176,8 +177,8 @@ pub(crate) fn end_pass(ctx: &Context) {
     let viewport = pass::current_viewport(ctx);
     let to_os = !blocked && over_os_resize_area(ctx, viewport);
     let hides = paints(ctx);
-    let (won, lift_changed) = PerViewport::<State>::with(ctx, viewport, |state| {
-        let (won, region) = match pick_index(&state.requests) {
+    let (won, region) = PerViewport::<State>::with(ctx, viewport, |state| {
+        let picked = match pick_index(&state.requests) {
             _ if blocked && crate::runtime::sampler::window_pick_armed(ctx) => (Some(Cursor::System(CursorIcon::Crosshair)), None),
             _ if blocked => (Some(Cursor::System(CursorIcon::NotAllowed)), None),
             _ if to_os => (Some(Cursor::System(CursorIcon::Default)), None),
@@ -186,14 +187,19 @@ pub(crate) fn end_pass(ctx: &Context) {
         };
         state.requests.clear();
         state.regions.clear();
+        picked
+    });
+    // A window lifted over another is shown the pointer that was asked for: it cannot show a painted one.
+    let lift_cursor = system_fallback(won.as_ref(), hides);
+    let won = won.map(|cursor| drawn_for_system(ctx, cursor));
+    let lift_changed = PerViewport::<State>::with(ctx, viewport, |state| {
         state.region = region;
         if !matches!(won, Some(Cursor::Painted(_))) {
             state.image = None;
         }
-        let lift_cursor = system_fallback(won.as_ref(), hides);
-        let lift_changed = state.lift_cursor.replace(lift_cursor) != Some(lift_cursor);
+        let changed = state.lift_cursor.replace(lift_cursor) != Some(lift_cursor);
         state.record = won.clone();
-        (won, lift_changed)
+        changed
     });
     if lift_changed {
         windows::lift::owner_cursor_changed(ctx, viewport);
@@ -235,6 +241,28 @@ pub fn current(ctx: &Context) -> Option<Cursor> {
 /// The owner's last resolved cursor in the form a lifted window with no painted cursor can show.
 pub(crate) fn for_lift(ctx: &Context) -> CursorIcon {
     PerViewport::<State>::with(ctx, pass::current_viewport(ctx), |state| state.lift_cursor.unwrap_or(CursorIcon::Default))
+}
+
+/// The drawn pointer that stands in for the system's `cursor` where the app asks for the drawn family
+/// ([`ToolPointers::Drawn`]): grab, grabbing, move and zoom; every other one stays. A window that only paints its pointer
+/// inside itself keeps the system's while the pointer is outside it, as in a drag to another window.
+fn drawn_for_system(ctx: &Context, cursor: Cursor) -> Cursor {
+    let painted = match cursor {
+        Cursor::System(CursorIcon::Grab) => PaintedCursor::Hand,
+        Cursor::System(CursorIcon::Grabbing) => PaintedCursor::Grabbing,
+        Cursor::System(CursorIcon::Move) => PaintedCursor::Move,
+        Cursor::System(CursorIcon::ZoomIn) => PaintedCursor::zoom(false),
+        Cursor::System(CursorIcon::ZoomOut) => PaintedCursor::zoom(true),
+        _ => return cursor,
+    };
+    let outside = || {
+        let inside = |at| pass::content_rect(ctx).contains(at);
+        image_target(ctx, WindowsToolCursorScale::Continuous).is_none() && !crate::runtime::pointer::pass_pointer(ctx).hover.is_some_and(inside)
+    };
+    if crate::runtime::env::Env::of_root(ctx).values.get::<ToolPointers>() != ToolPointers::Drawn || !paints(ctx) || outside() {
+        return cursor;
+    }
+    Cursor::Painted(painted)
 }
 
 fn system_fallback(won: Option<&Cursor>, hides: bool) -> CursorIcon {

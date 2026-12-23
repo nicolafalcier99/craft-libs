@@ -564,6 +564,126 @@ fn a_monochrome_razor_is_white_with_a_clear_gap_beside_its_cut_line() {
     }
 }
 
+/// The drawn family, as a video editor asks for it: the monochrome look and [`ToolPointers::Drawn`].
+fn drawn_frames(scale: f32) -> Frames {
+    use craft_ui::primitives::{DrawingCursorLook, ToolPointers};
+    let mut frames = frames(linux(), scale);
+    let mut root = RootEnv::new().library_theme(tinted_theme(false)).mode(ModeChoice::Dark);
+    root.values.set(DrawingCursorLook::Monochrome);
+    root.values.set(ToolPointers::Drawn);
+    frames.root(root);
+    frames
+}
+
+fn tool_pointer(name: &'static str) -> PaintedCursor {
+    PaintedCursor::tool(IconId::new(name), Vec2::splat(12.0), None)
+}
+
+const FAMILY: [&str; 17] = [
+    "pointer_slip",
+    "pointer_slide",
+    "pointer_ripple",
+    "pointer_ripple_start",
+    "pointer_rolling",
+    "pointer_rate_stretch",
+    "pointer_rate_stretch_start",
+    "pointer_remix",
+    "pointer_track_select",
+    "pointer_track_select_back",
+    "pointer_track_select_one",
+    "pointer_track_select_one_back",
+    "pointer_hand",
+    "pointer_hand_closed",
+    "pointer_move",
+    "pointer_zoom",
+    "pointer_zoom_out",
+];
+
+/// Every pointer of the drawn family is white in a black edge: no white pixel meets the see-through ground.
+#[trial]
+fn every_drawn_tool_pointer_is_white_in_a_black_edge() {
+    for scale in [1.0, 2.0] {
+        let mut frames = drawn_frames(scale);
+        for name in FAMILY {
+            let image = painted(&mut frames, tool_pointer(name)).image.unwrap_or_else(|| panic!("{name} has an image"));
+            let [w, h] = image.size.map(i32::from);
+            let at = |x: i32, y: i32| if x < 0 || y < 0 || x >= w || y >= h { [0; 4] } else { pixel(&image, x, y) };
+            let (mut white, mut black) = (0, 0);
+            for (x, y) in (0..h).flat_map(|y| (0..w).map(move |x| (x, y))) {
+                let p = at(x, y);
+                if p[3] < 200 {
+                    continue;
+                }
+                if p[0] > 225 {
+                    white += 1;
+                    let bare = [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)].into_iter().any(|(x, y)| at(x, y)[3] == 0);
+                    assert!(!bare, "{name} at {scale}: the white at ({x}, {y}) has no edge");
+                } else if p[0] < 30 {
+                    black += 1;
+                }
+            }
+            assert!(white > 10 && black > 10, "{name} at {scale}: {white} white and {black} black pixels");
+        }
+    }
+}
+
+/// Ripple's upright, at both ends of a clip, is centred on the hot spot with every edge on a whole pixel; the magnifier's
+/// minus lacks the plus's upright arm.
+#[trial]
+fn a_drawn_pointers_working_point_is_on_the_hot_spot_in_whole_pixels() {
+    for scale in [1_i32, 2] {
+        let mut frames = drawn_frames(scale as f32);
+        for name in ["pointer_ripple", "pointer_ripple_start"] {
+            let image = painted(&mut frames, tool_pointer(name)).image.unwrap();
+            let [x, y] = image.hotspot.map(i32::from);
+            let row: Vec<[u8; 4]> = (x - 2 * scale..x + 2 * scale).map(|x| pixel(&image, x, y)).collect();
+            for (i, p) in row.iter().enumerate() {
+                let inside = (scale..3 * scale).contains(&(i as i32));
+                let value = if inside { 255 } else { 0 };
+                assert_eq!(*p, [value, value, value, 255], "{name} at {scale}: pixel {i} across the upright of {row:?}");
+            }
+        }
+        let arm = |frames: &mut Frames, out: bool| {
+            let image = painted(frames, PaintedCursor::zoom(out)).image.unwrap();
+            let [x, y] = image.hotspot.map(i32::from);
+            pixel(&image, x, y - 3 * scale)
+        };
+        assert!(arm(&mut frames, false)[0] < 30, "the plus has an upright arm");
+        assert!(arm(&mut frames, true)[0] > 225, "the minus has none");
+    }
+}
+
+/// The system's grab, grabbing, move and zoom pointers are drawn in the family only where the app asks for it, and the
+/// library's own hand, move pointer and magnifier stay as they are elsewhere.
+#[trial]
+fn drawn_pointers_stand_in_only_where_the_app_asks() {
+    use craft_ui::primitives::ToolPointers;
+    let pairs = [
+        (CursorIcon::Grab, PaintedCursor::Hand),
+        (CursorIcon::Grabbing, PaintedCursor::Grabbing),
+        (CursorIcon::Move, PaintedCursor::Move),
+        (CursorIcon::ZoomIn, PaintedCursor::zoom(false)),
+        (CursorIcon::ZoomOut, PaintedCursor::zoom(true)),
+    ];
+    for (system, family) in pairs {
+        let mut plain = frames(linux(), 1.0);
+        let asked = frame(&mut plain, &[(Cursor::System(system), CursorPriority::Tool)]);
+        assert_eq!(cursor::current(&plain.ctx), Some(Cursor::System(system)), "{system:?} stays the system's");
+        assert!(asked.image.is_none());
+        let mut drawn = drawn_frames(1.0);
+        frame(&mut drawn, &[(Cursor::System(system), CursorPriority::Tool)]);
+        assert_eq!(cursor::current(&drawn.ctx), Some(Cursor::Painted(family.clone())), "{system:?} is drawn");
+
+        let mut standard = drawn_frames(1.0);
+        let mut root = RootEnv::new().library_theme(tinted_theme(false)).mode(ModeChoice::Dark);
+        root.values.set(ToolPointers::Standard);
+        standard.root(root);
+        let library = painted(&mut standard, family.clone()).image.unwrap();
+        let ours = painted(&mut drawn, family.clone()).image.unwrap();
+        assert_ne!(library.rgba, ours.rgba, "{family:?} takes the family's art only under Drawn");
+    }
+}
+
 /// Artwork remains visible through the crosshair and an accent cannot colour the neutral selection or hand; the precise
 /// painting crosshair and the four dots are black on a white halo, the crosshair's gap round the centre dot kept.
 #[trial]

@@ -22,7 +22,7 @@ use craft_ui::contract::{
     Access, Common, Component, ContentPainter, Cx, MeasureCx, Name, NoValue, Outcome, PaintUi, PartsCx, Pointer as _, Props as _, Remember as _,
     Role, Styled as _,
 };
-use craft_ui::primitives::{ContentPainterCx, Draw, PaintShape, RectSide, RuleKind, StrokeWidth, TextRun, ToolIcon};
+use craft_ui::primitives::{ContentPainterCx, Draw, PaintShape, RectSide, RuleKind, StrokeWidth, TextRun, ToolIcon, ToolPointers};
 use craft_ui::runtime::edit::next_gesture_id;
 use craft_ui::runtime::env::{Label, WordSet as _};
 use craft_ui::style::{ComponentStyle, DataColor, Stateful, States, StyleColor, StyleCx, TypeRole};
@@ -135,7 +135,7 @@ impl TimelineTool {
     }
 
     /// The tool picks a Track Select range, backward when `true`.
-    fn track_select(self) -> Option<bool> {
+    pub(super) fn track_select(self) -> Option<bool> {
         match self {
             TimelineTool::TrackSelectForward => Some(false),
             TimelineTool::TrackSelectBackward => Some(true),
@@ -144,8 +144,15 @@ impl TimelineTool {
     }
 
     /// The cursor over a clip body; on a locked track the Selection tool shows it refuses, and the Pen, which adds
-    /// nothing there, shows none. The Razor's has no line: the lane adds it where a press would cut.
-    fn body_cursor(self, locked: bool) -> Option<Cursor> {
+    /// nothing there, shows none. The Razor's has no line: the lane adds it where a press would cut. With `drawn`
+    /// ([`ToolPointers::Drawn`]) a tool shows its own pointer where its track is not locked.
+    fn body_cursor(self, locked: bool, drawn: bool) -> Option<Cursor> {
+        if drawn
+            && !locked
+            && let Some(cursor) = self.own_pointer(None, false)
+        {
+            return Some(cursor);
+        }
         let icon = match self {
             TimelineTool::Selection if locked => CursorIcon::NotAllowed,
             TimelineTool::Razor => return Some(razor_cursor()),
@@ -156,6 +163,47 @@ impl TimelineTool {
             _ => return None,
         };
         Some(Cursor::System(icon))
+    }
+
+    /// The tool's drawn pointer: Ripple's and Rate Stretch's turned round at a clip's start (`edge` In), Track Select's
+    /// with one triangle while a press picks `one_track`. `None` for a tool with no drawing of its own here.
+    pub(super) fn own_pointer(self, edge: Option<ClipEdge>, one_track: bool) -> Option<Cursor> {
+        let start = edge == Some(ClipEdge::In);
+        let name = match self {
+            TimelineTool::Slip => "pointer_slip",
+            TimelineTool::Slide => "pointer_slide",
+            TimelineTool::Ripple if start => "pointer_ripple_start",
+            TimelineTool::Ripple => "pointer_ripple",
+            TimelineTool::Rolling => "pointer_rolling",
+            TimelineTool::RateStretch if start => "pointer_rate_stretch_start",
+            TimelineTool::RateStretch => "pointer_rate_stretch",
+            TimelineTool::Remix => "pointer_remix",
+            TimelineTool::TrackSelectForward if one_track => "pointer_track_select_one",
+            TimelineTool::TrackSelectForward => "pointer_track_select",
+            TimelineTool::TrackSelectBackward if one_track => "pointer_track_select_one_back",
+            TimelineTool::TrackSelectBackward => "pointer_track_select_back",
+            _ => return None,
+        };
+        // every icon set draws these from the base set, which names the working point
+        Some(Cursor::Painted(PaintedCursor::tool(IconId::new(name), Vec2::splat(12.0), None)))
+    }
+
+    /// The drawn pointer of a trim of `kind` at `edge`: the tool's own, and for the Selection tool the Ripple's or the
+    /// Rolling's where the trim is one of theirs.
+    fn trim_pointer(self, edge: ClipEdge, kind: TrimKind) -> Option<Cursor> {
+        let tool = match (self, kind) {
+            (TimelineTool::Selection, TrimKind::Ripple) => TimelineTool::Ripple,
+            (TimelineTool::Selection, TrimKind::Roll) => TimelineTool::Rolling,
+            _ => self,
+        };
+        tool.own_pointer(Some(edge), false)
+    }
+
+    /// The tool's drawn pointer stands over empty lane space too: a tool the user holds shows there, though a clip is
+    /// what it works on. Slip and Slide, which have nothing to act on there, show none.
+    pub(super) fn shows_over_empty(self) -> bool {
+        matches!(self, TimelineTool::Ripple | TimelineTool::Rolling | TimelineTool::RateStretch | TimelineTool::Remix)
+            || self.track_select().is_some()
     }
 }
 
@@ -488,6 +536,8 @@ pub struct ClipLook {
     video: bool,
     /// A locked track's clips still take clicks and menus ([`LockedClips::Pickable`]).
     locked_picks: bool,
+    /// The tools show their drawn pointers ([`ToolPointers::Drawn`]).
+    drawn: bool,
 }
 
 /// What a press on a locked track's clips does, app-wide. An app sets it once at its root (`RootEnv::values`).
@@ -547,6 +597,7 @@ impl ClipLook {
             hatch_step: control.height * HATCH_STEP_SHARE,
             video,
             locked_picks: cx.env::<LockedClips>() == LockedClips::Pickable,
+            drawn: cx.env::<ToolPointers>() == ToolPointers::Drawn,
         }
     }
 }
@@ -642,14 +693,24 @@ enum Grab {
 }
 
 impl Grab {
-    /// The cursor a running gesture of `tool` on the grab keeps.
-    fn cursor(self, tool: TimelineTool) -> Option<CursorIcon> {
-        match self {
+    /// The cursor a running gesture of `tool` on the grab keeps: with `drawn` the tool's own for a trim, a slip or a
+    /// slide, and the closed hand for a move.
+    fn cursor(self, tool: TimelineTool, drawn: bool) -> Option<Cursor> {
+        let own = match self {
+            Grab::Edge { edge, kind, .. } => tool.trim_pointer(edge, kind),
+            Grab::Body(_) if matches!(tool, TimelineTool::Slip | TimelineTool::Slide) => tool.own_pointer(None, false),
+            _ => None,
+        };
+        if drawn && own.is_some() {
+            return own;
+        }
+        let icon = match self {
             Grab::Edge { .. } => Some(CursorIcon::ResizeHorizontal),
             Grab::Body(_) if matches!(tool, TimelineTool::Slip | TimelineTool::Slide) => Some(CursorIcon::ResizeHorizontal),
             Grab::Body(_) | Grab::Track => Some(CursorIcon::Grabbing),
             Grab::Empty => None,
-        }
+        };
+        icon.map(Cursor::System)
     }
 }
 
@@ -1065,6 +1126,7 @@ impl<'a> ClipLane<'a> {
             move_short_clips: self.move_short_clips,
             grid: self.grid,
             tool: self.tool,
+            drawn: look.drawn,
             snap: self.snap,
             tolerance: look.snap_reach,
             name_band: look.name_band,
@@ -1115,10 +1177,10 @@ impl<'a> ClipLane<'a> {
             (true, true) => sense,
             (true, false) => Sense::HOVER,
         };
-        let empty_cursor = self
-            .tool
-            .body_cursor(false)
-            .filter(|_| matches!(self.tool, TimelineTool::Hand | TimelineTool::Zoom | TimelineTool::Pen | TimelineTool::Razor));
+        let empty_cursor = self.tool.body_cursor(false, look.drawn).filter(|_| {
+            matches!(self.tool, TimelineTool::Hand | TimelineTool::Zoom | TimelineTool::Pen | TimelineTool::Razor)
+                || (look.drawn && self.tool.shows_over_empty())
+        });
         if self.locked && self.tool == TimelineTool::Razor {
             cx.part(BACKDROP, lane)
                 .sense(Sense::HOVER)
@@ -1142,7 +1204,7 @@ impl<'a> ClipLane<'a> {
             let Some(body) = geometry.body(clip) else { continue };
             let part = cx.part(CLIP.at(clip.id.0), body).sense(sense).priority(CLIP_PRIORITY).nudges().inactive(!clip.enabled);
             let part = if self.locked { part.pointer_only("locked clips cannot be edited") } else { part.focusable() };
-            let part = match self.tool.body_cursor(self.locked) {
+            let part = match self.tool.body_cursor(self.locked, look.drawn) {
                 Some(cursor) => part.cursor(cursor),
                 None => part,
             };
@@ -1185,7 +1247,9 @@ impl<'a> ClipLane<'a> {
                     cx.part(key.at(clip.id.0), area)
                         .sense(Sense::CLICK | Sense::DRAG | Sense::CONTEXT_CLICK)
                         .priority(HitPriority::new(HitLevel::Edge, 0))
-                        .cursor(CursorIcon::ResizeHorizontal)
+                        .cursor(
+                            self.tool.own_pointer(Some(edge), false).filter(|_| look.drawn).unwrap_or(Cursor::System(CursorIcon::ResizeHorizontal)),
+                        )
                         .pointer_only("the host's trim-to-playhead commands trim an edge without the pointer");
                 }
             }
@@ -1312,6 +1376,11 @@ impl<'a> ClipLane<'a> {
         self.run_context(cx, &geometry, &mut events);
         if self.cut_x(&geometry, cx).is_some() {
             cx.cursor(razor_cut_cursor(), CursorPriority::Part);
+        }
+        if look.drawn
+            && let Some(cursor) = self.held_pointer(&geometry, cx)
+        {
+            cx.cursor(cursor, CursorPriority::Part);
         }
         events
     }
@@ -1441,7 +1510,7 @@ impl<'a> ClipLane<'a> {
         let Some(rest) = geometry.rest(&pressed) else { return };
         // The running gesture keeps its grab's cursor over whatever the pointer crosses.
         if phase.is_drag()
-            && let Some(cursor) = pressed.grab.cursor(self.tool)
+            && let Some(cursor) = pressed.grab.cursor(self.tool, geometry.drawn)
         {
             cx.cursor(cursor, CursorPriority::Drag);
         }
@@ -1797,6 +1866,33 @@ impl<'a> ClipLane<'a> {
         None
     }
 
+    /// What a held key makes of the pointer under the mouse: the Zoom tool's minus, Track Select's one track, and the
+    /// Selection tool's Ripple or Rolling at an edge. Read in this pass, so it follows the key with the mouse still.
+    fn held_pointer<C: Component>(&self, geometry: &Lane<'_>, cx: &Cx<'_, C>) -> Option<Cursor> {
+        let clip_parts = self.clips.iter().flat_map(|clip| [CLIP, CLIP_START, CLIP_END].map(|key| (key != CLIP, key.at(clip.id.0))));
+        let hovered = clip_parts
+            .filter_map(|(edge, part)| {
+                let result = cx.part_if_declared(part).filter(|result| result.hovered)?;
+                Some((edge, result.press.mods, cx.hover_pos(part)?))
+            })
+            .next();
+        // empty lane space, where no clip part is under the mouse
+        let (on_edge, mods, pos) = match hovered {
+            Some((edge, mods, pos)) => (edge, mods, Some(pos)),
+            None => (false, cx.part_if_declared(BACKDROP).filter(|result| result.hovered)?.press.mods, None),
+        };
+        match self.tool {
+            TimelineTool::Zoom => geometry.keys.zooms_out(mods).then_some(Cursor::System(CursorIcon::ZoomOut)),
+            // the key the panel reads at the press
+            TimelineTool::TrackSelectForward | TimelineTool::TrackSelectBackward if !self.locked && mods.shift => self.tool.own_pointer(None, true),
+            TimelineTool::Selection if !self.locked && on_edge => match geometry.grab(pos?.x, mods) {
+                Grab::Edge { edge, kind, .. } => self.tool.trim_pointer(edge, kind),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// The mark of each listed through edit whose cut is in view: the clip whose start the cut is, and the bounds of
     /// the bow-tie centred on the cut, half way down the clip.
     fn through_marks(&self, geometry: &Lane<'_>, look: &ClipLook) -> Vec<(ClipId, Rect)> {
@@ -2076,6 +2172,8 @@ struct Lane<'a> {
     /// The grid drags land on, when not the view's frames.
     grid: Option<FrameRate>,
     tool: TimelineTool,
+    /// The tools show their drawn pointers.
+    drawn: bool,
     snap: Option<&'a SnapTargets>,
     tolerance: f32,
     /// The height of the band a clip's name takes at its top.

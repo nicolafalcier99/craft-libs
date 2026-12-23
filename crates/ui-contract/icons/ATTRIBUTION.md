@@ -23,6 +23,9 @@ The transform and layout files added for the flip, scale, skew, padding and gap 
 - `razor` (the Razor tool: a utility knife blade, a solid slanted four-sided blade with two round notches cut into its back and a thin separate stroke along its sharp edge for the bevel; drawn for the suite, traced from nothing, own work) and
   `razor_cut` (the same blade beside an upright line at its left that marks where it cuts, the drawing's working point;
   own work)
+- `pointer-*` (the drawn pointers of a video timeline's tools, the open and closed hand, the magnifier with its plus and
+  minus and the move cross, `ToolPointers::Drawn`: white shapes on the 24-unit box, black details left as holes; drawn
+  for the suite, traced from nothing, own work)
 - `folder-up` (a folder with an arrow up in it: up to the parent folder; own work)
 - `phosphor/bug.svg` (Bug, original SVG drawn for the Craft suite's report dialog, MIT OR Apache-2.0)
 - `distribute-*`, `symmetry-*`, `painting-symmetry` (the symmetry glyphs follow PhotoCraft's axis icons)
