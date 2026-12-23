@@ -14,6 +14,10 @@ All crates share the workspace version. See [the versioning policy](docs/version
   moves the selected keys together, so the drag of one is not stopped by its neighbours.
 - Changed: with the Pen tool a drag from empty lane space no longer selects clips.
 
+### craft-ui-widgets: a dial small enough for a toolbar
+
+- `DialSize::Inline`: an `AngleDial` as large as a medium icon, for a row of controls.
+
 ### craft-scraft-format: a basic folder track kind
 
 - `TrackKind::BasicFolder`: a folder that groups tracks with no audio path (no bus, fader, inserts, sends or meter).

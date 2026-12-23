@@ -673,7 +673,7 @@ impl<'a> ValueLine<'a> {
     }
 
     /// The pass's presses on the line's keyframes.
-    fn update_keys<C: Component>(&mut self, keys: &[ValueKey], axis: &TimeAxis, look: &ValueLineLook, cx: &mut Cx<'_, C>, events: &mut ValueLineEvents) {
+    fn update_keys<C: Component>(&self, keys: &[ValueKey], axis: &TimeAxis, look: &ValueLineLook, cx: &mut Cx<'_, C>, events: &mut ValueLineEvents) {
         let label = || Arc::<str>::from(self.name());
         for (n, key) in keys.iter().enumerate().take(KEYS_PER_LINE as usize) {
             let part = self.key_part(n);
