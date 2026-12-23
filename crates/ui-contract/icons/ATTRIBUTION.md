@@ -20,7 +20,7 @@ The transform and layout files added for the flip, scale, skew, padding and gap 
 `phosphor/` also holds drawings made for the suite, for glyphs the pinned Phosphor release lacks. They follow Phosphor's regular style (256 view box, 16-unit round-capped strokes, some converted to filled outlines), take their shapes from PhotoCraft's glyphs, and carry the suite's own licence:
 
 - `bandage-sparkle`, `brush-replace`, `clip-below`, `clip-release`, `convert-point`, `direct-select`, `eraser-background`, `eraser-magic`, `font-similar`
-- `razor` (the Razor tool: a utility knife blade, a slanted four-sided blade with two round notches in its back, and an upright line at its left that marks where it cuts; drawn for the suite, traced from nothing, own work; the line is the drawing's working point)
+- `razor` (the Razor tool: a utility knife blade, a solid slanted four-sided blade with two round notches cut into its back and a thin separate stroke along its sharp edge for the bevel, and an upright line at its left that marks where it cuts; drawn for the suite, traced from nothing, own work; the line is the drawing's working point)
 - `folder-up` (a folder with an arrow up in it: up to the parent folder; own work)
 - `phosphor/bug.svg` (Bug, original SVG drawn for the Craft suite's report dialog, MIT OR Apache-2.0)
 - `distribute-*`, `symmetry-*`, `painting-symmetry` (the symmetry glyphs follow PhotoCraft's axis icons)
