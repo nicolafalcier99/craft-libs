@@ -9,6 +9,8 @@ All crates share the workspace version. See [the versioning policy](docs/version
 - With the Pen tool the lanes show the pen's nib, as a monitor's Pen does, with a plus where a click adds a key (also
   for the Selection tool with Option held over a value line), in place of a crosshair and the arrow.
 - With `DrawingCursorLook::Monochrome` the badge of a black tool pointer is drawn two hairlines wide.
+- With `DrawingCursorLook::Monochrome` a tool icon pointer has a solid body in its halo colour: the pockets an outline
+  icon walls in no longer show the ground through.
 
 ### craft-timeline: selecting and moving several keys of the clips' value lines
 

@@ -110,6 +110,7 @@ fn art_of(env: &Env, cursor: &PaintedCursor, closed: bool, marks_only: bool, fit
         fill,
         halo,
         open_cross: monochrome && cross,
+        solid_icons: monochrome,
         thin: fit.map_or(env.tokens.stroke.thin, Fit::thin),
         rtl: env.direction.is_rtl(),
         fit,
@@ -355,6 +356,7 @@ pub(crate) struct Pen {
     pub thin: f32,
     pub rtl: bool,
     open_cross: bool,
+    solid_icons: bool,
     fit: Option<Fit>,
 }
 
@@ -710,7 +712,8 @@ pub(crate) fn tool(pen: &Pen, icon: Option<SvgIcon>, hotspot: Vec2, badge: Optio
     }
 }
 
-/// `icon` in `rect` in the mark colour, over copies of it a hairline off in each of eight directions in the halo.
+/// `icon` in `rect` in the mark colour, over copies of it a hairline off in each of eight directions in the halo and, in
+/// black and white, over its body in the halo.
 fn icon_on_halo(pen: &Pen, rect: Rect, icon: SvgIcon) {
     for dx in [-1.0, 0.0, 1.0] {
         for dy in [-1.0, 0.0, 1.0] {
@@ -718,6 +721,10 @@ fn icon_on_halo(pen: &Pen, rect: Rect, icon: SvgIcon) {
                 pen.push(Mark::Icon(rect.translate(Vec2::new(dx, dy) * pen.thin), icon, pen.halo));
             }
         }
+    }
+    // An outline icon's pockets would show the ground through the pointer: in black and white they take the halo colour.
+    if pen.solid_icons {
+        pen.push(Mark::IconBody(rect, icon, pen.halo));
     }
     pen.push(Mark::Icon(rect, icon, pen.fill));
 }
@@ -907,6 +914,7 @@ pub(crate) fn paint_badge(painter: &egui::Painter, tokens: &UiTokens, direction:
         fill: ink,
         halo: Color32::TRANSPARENT,
         open_cross: false,
+        solid_icons: false,
         thin: tokens.stroke.thin,
         rtl: direction.is_rtl(),
         fit: None,
