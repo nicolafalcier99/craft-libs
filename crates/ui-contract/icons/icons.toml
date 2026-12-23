@@ -740,6 +740,7 @@ lucide = "pipette"
 phosphor = "eyedropper"
 carbon = "eyedropper"
 tabler = "color-picker"
+tip = { phosphor = [3.0, 20.6] }
 
 [[icon]]
 name = "info"

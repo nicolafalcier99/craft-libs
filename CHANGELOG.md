@@ -24,6 +24,10 @@ All crates share the workspace version. See [the versioning policy](docs/version
 - `drag::set_pointer_icons` shows a row of icons at the lower left of the pointer while a drag runs, and
   `drag::pointer_icons` reads them: what a drop would take of the payload while held keys change it.
 
+### craft-ui-contract: the eyedropper's tip
+
+- The `eyedropper` icon says where its drawn tip is, so its pointer stands with the tip on the pixel it samples.
+
 ### craft-ui-widgets: a dial small enough for a toolbar
 
 - `DialSize::Inline`: an `AngleDial` as large as a medium icon, for a row of controls.
