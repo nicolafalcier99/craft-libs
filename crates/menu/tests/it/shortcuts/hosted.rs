@@ -3,8 +3,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use craft_keymap::{Binding, CommandRef, Overrides, Platform, Profiles};
-use craft_menu::shortcuts::{DialogState, HostedShortcuts, Layout};
+use craft_keymap::{Binding, CommandDef, CommandRef, Keymap, Overrides, Platform, Profiles, Scope, Scopes};
+use craft_menu::shortcuts::{ClickCells, DialogState, HoldSetting, HostedShortcuts, Layout, ShortcutsDialog};
 use craft_ui::contract::Role;
 use craft_ui::dialog::{DialogHost, DialogResult};
 use craft_ui::testing::{Fixture, trial};
@@ -310,5 +310,34 @@ fn the_command_lists_buttons_are_keyed_as_the_detail_panes() {
     fixture.settle();
     for key in ["search", "detail.assign", "detail.remove", "detail.new", "detail.typeMore"] {
         assert_eq!(fixture.tree().find_key(&format!("shortcuts.{key}")).len(), 1, "{key} names one node");
+    }
+}
+
+/// A command's id may end in the word a button is keyed by, so the word stands before the command: only rows have a key
+/// under `<dialog>.row.`, and an app tells the row of "Add Marker" from an add button by the form of the key alone.
+#[trial]
+fn a_command_named_like_a_button_keeps_a_row_key_of_its_own_form() {
+    let ids = ["markers.add", "markers.addHold", "markers.addClick", "markers.restore"];
+    let catalog = ids.map(|id| CommandDef::new(id, id, Scope::app())).to_vec();
+    let mut keymap = Keymap::new(catalog, Scopes::new(), Platform::Mac);
+    let mut options = options();
+    options.clicks = ClickCells::Column;
+    let mut holds = HoldSetting::new(true, 0.5, 0.2..=2.0);
+    let mut state = DialogState::new();
+    let mut fixture = Fixture::new(move |ui| {
+        ShortcutsDialog::new(&mut keymap).options(&options).holds(&mut holds).automation_key("shortcuts").show(ui, &mut state);
+    });
+    fixture.room(egui::vec2(1400.0, 1000.0));
+    fixture.settle();
+    let tree = fixture.tree();
+    let mut rows: Vec<&str> = tree.keys().into_iter().filter_map(|node| tree.key_of(node)).filter(|key| key.starts_with("shortcuts.row.")).collect();
+    rows.sort_unstable();
+    let mut expected = ids.map(|id| format!("shortcuts.row.{id}"));
+    expected.sort_unstable();
+    assert_eq!(rows, expected, "one key for each row, none for a button");
+    for button in ["add", "addHold", "addClick", "restore"] {
+        for id in ids {
+            assert_eq!(tree.find_key(&format!("shortcuts.{button}.{id}")).len(), 1, "the {button} button of {id}");
+        }
     }
 }

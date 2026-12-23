@@ -357,6 +357,8 @@ pub(crate) struct RowEnv<'r> {
     /// `<dialog key>.cell`, which each command's shortcut cell is keyed under by its command's key; `None` without a
     /// dialog key.
     cells_key: Option<std::sync::Arc<str>>,
+    /// The dialog's key, which the add and restore buttons are keyed under.
+    dialog_key: Option<std::sync::Arc<str>>,
 }
 
 /// One row of the table: a command with its chips, or a read-only fixed row.
@@ -633,10 +635,11 @@ impl CommandRow<'_> {
         }
     }
 
-    /// The add and restore buttons are parts of the row: `<dialog key>.row.<command key>.add`.
+    /// The add and restore buttons are keyed `<dialog key>.<part>.<command key>`, with `part` first: a command's id may
+    /// end in `.add`, and its row's key must not read as a button's.
     fn row_keyed<'b>(&self, button: IconButton<'b>, line: &Row, part: &str) -> IconButton<'b> {
-        let Some(rows) = self.env.rows_key.as_deref() else { return button };
-        button.automation_key(craft_ui::runtime::access::part_key(&craft_ui::runtime::access::part_key(rows, &line.key), part))
+        let Some(dialog) = self.env.dialog_key.as_deref() else { return button };
+        button.automation_key(craft_ui::runtime::access::part_key(&craft_ui::runtime::access::part_key(dialog, part), &line.key))
     }
 
     /// The chips of the row's shortcut cell, or of its hold cell with `hold`: the recording cell in place of the chip
@@ -819,6 +822,7 @@ pub(super) fn show(ui: &mut Ui, now: f64, env: &mut Env<'_>, state: &mut DialogS
         ruled: sectioned,
         rows_key: env.part_key("row"),
         cells_key: env.part_key("cell"),
+        dialog_key: env.key.clone(),
     };
     let keys_width = |share: f32| if sectioned { ColumnWidth::fill(share) } else { ColumnWidth::Content };
     let mut columns = vec![

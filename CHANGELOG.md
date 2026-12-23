@@ -27,7 +27,7 @@ All crates share the workspace version. See [the versioning policy](docs/version
       `sets` for the strip (`sets.more`); its form: `setForm.name`, `setForm.basedOn`, `setForm.ok`.
     - the header: `filter`, `searchKey`, `searchRecorder` for the field that records the key, `keyboard`, `matchCase`, `holds`, `holdDelay`; `search` also in the command
       lists layout.
-    - the table: `row.<command>.add`, `row.<command>.addHold`, `row.<command>.addClick`, `row.<command>.restore`, and
+    - the table: `add.<command>`, `addHold.<command>`, `addClick.<command>`, `restore.<command>`, and
       `cell.<command>.<n>` for the chips after the first.
     - the detail pane: `detail.replace.<n>` and `detail.remove.<n>` for the shortcut at place `n`, from 0, `detail.new`,
       `detail.type`, `detail.typeMore`, `detail.assign`, `detail.useDefault`, `detail.clear`, `detail.holder.<n>`,
