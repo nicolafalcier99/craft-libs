@@ -887,7 +887,7 @@ pub struct ClipLane<'a> {
     /// and takes one side of a link, Cmd inserts and ripples.
     #[prop]
     gesture_keys: GestureKeys,
-    /// With the Selection tool, a clip narrower than [`SHORT_CLIP_ZONES`] edge zones has no edge handles: a press
+    /// With the Selection tool, a clip narrower than four edge zones has no edge handles: a press
     /// anywhere on it picks it up, so a zoomed out timeline still moves clips.
     #[prop]
     move_short_clips: bool,
