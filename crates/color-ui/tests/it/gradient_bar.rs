@@ -506,6 +506,7 @@ fn a_disabled_editor_dims_its_ramp_and_keeps_its_hues() {
 }
 
 /// Under Charcoal the line where a payload held over the bar will land is in `line.drop`, not in the accent fill.
+/// The line is the shared drop mark drawn over the bar; the bar's own style holds no drop colour.
 #[trial]
 fn a_held_payload_shows_the_gradient_drop_line_in_the_drop_colour() {
     use craft_behavior::IconId;

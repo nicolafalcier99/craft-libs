@@ -7,11 +7,11 @@ All crates share the workspace version. See [the versioning policy](docs/version
 ### craft-theme: a drop line and a playhead token; a clearer Charcoal
 
 - New colour tokens `line.drop` (`accent.solid` unless pinned) and `line.playhead` (`line.focus` unless pinned). The
-  drop mark, the Timeline's further drop bands, the outline of a copied transition's ghost and the gradient bar's drop
-  line read `line.drop`. Under `TimelineLook::Video` and `GraphInks::Video` the Timeline's playhead and its head, the
-  overview and the property graph time line read `line.playhead`, and the waveform strip's time line reads it in every
-  look; the other looks keep `accent.solid`. The accent bar of the selected Home row, a print preview's image outline
-  and the tile grid's insert gap stay in `accent.solid`.
+  drop mark (the gradient bar's drop line is one), the Timeline's further drop bands and the outline of a copied
+  transition's ghost read `line.drop`. Under `TimelineLook::Video` and `GraphInks::Video` the Timeline's playhead and
+  its head, the overview and the property graph time line read `line.playhead`, and the waveform strip's time line
+  reads it in every look; the other looks keep `accent.solid`. The accent bar of the selected Home row, a print
+  preview's image outline and the tile grid's insert gap stay in `accent.solid`.
 - Charcoal dark: a paler blue focus line (`line.focus`), which was hard to see on a blue button; a brighter blue
   drop line and a lighter red `status.bad.fg`, which were hard to see on its greys. The playhead and the quiet view outline
   (`line.focus_weak`) keep their colours. `status.bad.fg` also draws invalid field edges and other red marks, which
