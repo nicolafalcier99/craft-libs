@@ -189,6 +189,11 @@ pub(crate) struct State {
     /// The last image handed to the window with the art and scale it was drawn from. egui-winit uploads an image to
     /// the OS whenever its `Arc` changes, so an unchanged pointer hands over the same one.
     image: Option<(Box<dyn Any + Send + Sync>, f32, CursorBitmap)>,
+    /// The frame that last handed over an image, and the image of the frame before that. The window may tell images
+    /// apart by address alone, so the one it was last given keeps its memory until it has taken another output: passes of
+    /// one frame reach it as one, and an image dropped in the first could leave its address to a new one in the second.
+    image_frame: u64,
+    image_before: Option<CursorBitmap>,
 }
 
 /// Requests `cursor` for the running pass of this viewport.
@@ -244,10 +249,13 @@ pub(crate) fn end_pass(ctx: &Context) {
     // A window lifted over another is shown the pointer that was asked for: it cannot show a painted one.
     let lift_cursor = system_fallback(won.as_ref(), hides);
     let won = won.map(|cursor| drawn_for_system(ctx, cursor));
+    let frame = pass::frame_nr(ctx, viewport);
     let lift_changed = PerViewport::<State>::with(ctx, viewport, |state| {
         state.region = region;
-        if !matches!(won, Some(Cursor::Painted(_))) {
+        // The frame after the last image: the window learns of its end only from this frame's output.
+        if !matches!(won, Some(Cursor::Painted(_))) && frame > state.image_frame + 1 {
             state.image = None;
+            state.image_before = None;
         }
         let changed = state.lift_cursor.replace(lift_cursor) != Some(lift_cursor);
         state.record = won.clone();
@@ -401,7 +409,13 @@ pub(crate) trait CursorArt: Any + Clone + PartialEq + Send + Sync {
 /// the last image; the crosshair is the system cursor an integration that cannot take the image falls back to.
 /// Returns false, and hands nothing over, when the art has no image at that size.
 pub(crate) fn show_image<A: CursorArt>(ctx: &Context, art: &A, target: ImageTarget) -> bool {
-    let bitmap = PerViewport::<State>::with(ctx, pass::current_viewport(ctx), |state| {
+    let viewport = pass::current_viewport(ctx);
+    let frame = pass::frame_nr(ctx, viewport);
+    let bitmap = PerViewport::<State>::with(ctx, viewport, |state| {
+        if state.image_frame != frame {
+            state.image_frame = frame;
+            state.image_before = state.image.as_ref().map(|(_, _, bitmap)| bitmap.clone());
+        }
         if let Some((last, scale, bitmap)) = &state.image
             && last.downcast_ref::<A>() == Some(art)
             && *scale == target.scale

@@ -6,6 +6,7 @@ use craft_host::target::{Backend, Caps, Os, Runtime, ShellInfo};
 use craft_theme::{Appearance, ColorToken, Contrast, Mode, ModeChoice, Rgba, Size, TextSize, ThemeDef, format, resolve};
 use craft_ui::runtime::cursor;
 use craft_ui::runtime::env::{RootEnv, Scale};
+use craft_ui::runtime::frame::discard_pass;
 use craft_ui::testing::pointer::{moved, press};
 use craft_ui::testing::{Frames, install_spec, trial};
 use egui::{CustomCursorImage, Pos2, Rect, Vec2, ViewportId};
@@ -974,6 +975,37 @@ fn the_cursor_image_is_drawn_once_per_look_and_cleared_when_no_painted_pointer_w
     frames.pixels_per_point(2.0);
     let scaled = painted(&mut frames, PaintedCursor::circle(40.0)).image.unwrap();
     assert!(scaled.size[0] > larger.size[0], "a scale change draws the image again");
+}
+
+/// `egui-winit` knows the image it last made a cursor from by its address. A frame's passes reach it as one output, so an
+/// image the first pass drops and the second replaces must not leave its memory to the new one: the window would keep
+/// showing the old pointer. The same with an image of the first pass between them.
+#[trial]
+fn an_image_of_the_last_frame_keeps_its_memory_until_the_next_is_handed_over() {
+    for first_pass in [None, Some(PaintedCursor::circle(30.0))] {
+        let mut frames = frames(linux(), 1.0);
+        let last = Arc::downgrade(&painted(&mut frames, PaintedCursor::circle(20.0)).image.unwrap().rgba);
+        assert!(last.strong_count() > 0, "the frame's image is alive");
+        let mut passes = 0;
+        frames.frame(vec![moved(AT)], |ui| {
+            passes += 1;
+            if passes == 1 {
+                if let Some(cursor) = &first_pass {
+                    cursor::request(ui.ctx(), Cursor::Painted(cursor.clone()), CursorPriority::Tool);
+                }
+                discard_pass(ui.ctx(), "trial");
+            } else {
+                cursor::request(ui.ctx(), Cursor::Painted(PaintedCursor::circle(21.0)), CursorPriority::Tool);
+            }
+        });
+        assert_eq!(passes, 2, "the discard runs the frame twice");
+        assert!(last.strong_count() > 0, "the last frame's image outlives the frame that replaces it ({first_pass:?})");
+        // and no longer: a frame that hands the same image on, or none, lets it go
+        for _ in 0..2 {
+            frame(&mut frames, &[]);
+        }
+        assert_eq!(last.strong_count(), 0, "an image the window no longer knows is dropped");
+    }
 }
 
 /// The image is the pointer drawn on the device's pixels: an odd square with the hotspot on its centre pixel, the ring
