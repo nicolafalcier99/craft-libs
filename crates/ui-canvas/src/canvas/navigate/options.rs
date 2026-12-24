@@ -82,10 +82,21 @@ pub enum MiddlePress {
     /// says, and the tool never sees it.
     #[default]
     Canvas,
+    /// The canvas's as under [`Canvas`](Self::Canvas), and a middle drag pans the view also where it begins on a control
+    /// over the artwork that would hold the press (a transform box, a guide): for an app whose controls do nothing with
+    /// the middle button.
+    CanvasOverControls,
     /// The tool's: the canvas neither pans nor autoscrolls on the middle button, and the tool host offers the press to
     /// the tool (`CanvasTool::takes`) like any other, as on a canvas without a view (an app whose middle drag zooms
     /// on one platform: TextureCraft's 2D view on macOS).
     Tool,
+}
+
+impl MiddlePress {
+    /// Whether the press is the canvas's, not the tool's.
+    pub(in crate::canvas) fn is_canvas(self) -> bool {
+        self != MiddlePress::Tool
+    }
 }
 
 /// How a middle-button autoscroll runs: its speed, what its release does and what ends it.

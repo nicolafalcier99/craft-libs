@@ -2578,6 +2578,42 @@ fn middle_pan_reaches_the_release_position_on_background_and_content() {
     }
 }
 
+/// A control over the artwork that drags (a guide) holds a middle press it does nothing with. Where the canvas's
+/// navigation says so, the drag pans the view all the same, and the guide stays where it is.
+#[trial]
+fn a_middle_drag_begun_on_a_control_pans_where_the_navigation_says_so() {
+    use craft_ui::canvas::MiddlePress;
+    for (middle_press, pans) in [(MiddlePress::Canvas, false), (MiddlePress::CanvasOverControls, true)] {
+        let view = Rc::new(Cell::new(CanvasView::new(egui::Rect::ZERO, Point::new(2000.0, 2000.0), 1.0)));
+        let guides = Rc::new(RefCell::new(vec![Guide::new(GuideKey::new(1), Axis::Y, 2000.0)]));
+        let (shown, held) = (Rc::clone(&view), Rc::clone(&guides));
+        let mut fixture = Fixture::new(move |ui| {
+            let mut given = shown.get();
+            given.rect = ui.available_rect_before_wrap();
+            let mut navigation = NavigationOptions::default();
+            navigation.middle_press = middle_press;
+            let id = egui::Id::unique("canvas");
+            let canvas = Canvas::new("Canvas").id(id).document(Size::new(4000.0, 4000.0)).view(given).navigation(navigation).show(ui, |ui, body| {
+                Guides::new("Guides", id, Bind::bound(&mut *held.borrow_mut())).interactive(true).show_at(ui, body.rect);
+            });
+            shown.set(canvas.output.view.unwrap_or(given));
+        });
+        fixture.settle();
+        let start = view.get();
+        // the guide runs down the middle of the view
+        let at = start.rect.center();
+        middle(&mut fixture, at, true);
+        for step in 1..=4 {
+            fixture.frame(vec![pointer::moved(at + Vec2::new(10.0, 5.0) * step as f32)]);
+        }
+        middle(&mut fixture, at + Vec2::new(40.0, 20.0), false);
+        fixture.idle(2);
+        let expected = if pans { Point::new(1960.0, 1980.0) } else { start.center };
+        assert_eq!(view.get().center, expected, "{middle_press:?}");
+        assert_eq!(guides.borrow()[0].position, 2000.0, "{middle_press:?}: the guide stays");
+    }
+}
+
 #[trial]
 fn middle_content_pan_belongs_to_the_innermost_canvas_and_respects_slop() {
     let initial = CanvasView::new(egui::Rect::ZERO, Point::new(2000.0, 2000.0), 1.0);

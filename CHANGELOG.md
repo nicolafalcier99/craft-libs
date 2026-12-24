@@ -4,6 +4,11 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
+### craft-ui-canvas: a middle drag that pans over controls
+
+- `MiddlePress::CanvasOverControls`: a middle drag pans the view also where it begins on a control over the artwork that
+  holds the press and does nothing with it, such as a transform box or a guide.
+
 ### craft-ui-contract: an app's explanation of a control in its tooltip
 
 - `contract::explain`: an app hands a context an `Explainer`, a lookup from a control's automation key, command and
@@ -113,10 +118,9 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 - With `GestureKeys`' every-track key held over the panel's lanes, the Razor shows one line across every pane where a
   track has something to cut, and a press anywhere there reports the new `TimelineEdit::CutAll`. Its pointer is the
-  `razor` icon, painted, in place of the crosshair and the arrow, and where a press would cut the `razor_cut` icon, with
-  the line the cut lands on.
-- `craft-ui-contract`: the `razor` icon is a new drawing, a blade; `razor_cut` is the blade beside an upright cut line.
-  With `DrawingCursorLook::Monochrome` their pointers are white in a black edge, as the hand is.
+  `razor` icon, painted, in place of the crosshair and the arrow; the line on the lanes alone says where the cut lands.
+- `craft-ui-contract`: the `razor` icon is a new drawing, a blade. With `DrawingCursorLook::Monochrome` its pointer is
+  white in a black edge, as the hand is.
 
 ### craft-timeline: keys on a lane's edges, and a ruler's keys inside its span
 
