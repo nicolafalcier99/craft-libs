@@ -8,7 +8,8 @@ mod fit;
 
 use super::Mirror;
 use super::SvgIcon;
-use crate::runtime::cursor::{CursorArt, CursorBitmap, MAX_SIDE, ToolCursorSize};
+pub use crate::runtime::cursor::ToolPointers;
+use crate::runtime::cursor::{CursorArt, CursorBitmap, DRAWN_TOOLS, MAX_SIDE, ToolCursorSize};
 use crate::runtime::env::Env;
 use crate::style::Ink;
 use crate::style::UiTokens;
@@ -17,15 +18,34 @@ pub(crate) use art::Art;
 #[doc(hidden)]
 pub use art::raster_builds;
 use art::{Mark, Outline};
-use craft_behavior::{CountMark, CursorBadge, OutlineWeight, PaintedCursor, PointerGlyph, RingTone};
+use craft_behavior::{CountMark, CursorBadge, IconId, OutlineWeight, PaintedCursor, PointerGlyph, RingTone};
 use craft_i18n::Direction;
 use egui::{Color32, Pos2, Rect, Stroke, Vec2};
 use fit::Fit;
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 /// The tool icons that are solid shapes, not outlines: [`DrawingCursorLook::Monochrome`] draws them white, as the hand.
 const SOLID_TOOLS: [&str; 2] = ["razor", "razor_cut"];
+
+/// What is painted for `cursor`: where `env` asks for the drawn family, its drawing for the library's hand (the fist
+/// while `closed`), move pointer and magnifier; else `cursor` itself.
+fn drawn<'a>(env: &Env, cursor: &'a PaintedCursor, closed: bool) -> Cow<'a, PaintedCursor> {
+    if env.values.get::<ToolPointers>() != ToolPointers::Drawn {
+        return Cow::Borrowed(cursor);
+    }
+    let name = match cursor {
+        PaintedCursor::Hand if !closed => "pointer_hand",
+        PaintedCursor::Hand | PaintedCursor::Grabbing => "pointer_hand_closed",
+        PaintedCursor::Move => "pointer_move",
+        PaintedCursor::Zoom { out: false, .. } => "pointer_zoom",
+        PaintedCursor::Zoom { out: true, .. } => "pointer_zoom_out",
+        _ => return Cow::Borrowed(cursor),
+    };
+    // every set draws these from the base set, which names the working point
+    Cow::Owned(PaintedCursor::tool(IconId::new(name), Vec2::splat(ICON_UNITS / 2.0), None))
+}
 
 /// The drawing pointers used for selection, panning and aiming on artwork.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, crate::runtime::env::EnvValue, crate::contract::MemoProps)]
@@ -52,12 +72,14 @@ pub fn painted_image(env: &Env, cursor: &PaintedCursor, scale: f32) -> Option<Cu
 
 /// Whether `env` asks for the compact art of `cursor`, and `cursor` has one.
 pub(crate) fn is_compact(env: &Env, cursor: &PaintedCursor) -> bool {
-    env.values.get::<ToolCursorSize>() == ToolCursorSize::Compact && Fit::of(cursor, 1.0, env.tokens.stroke.thin).is_some()
+    let cursor = drawn(env, cursor, false);
+    env.values.get::<ToolCursorSize>() == ToolCursorSize::Compact && Fit::of(&cursor, 1.0, env.tokens.stroke.thin).is_some()
 }
 
 /// The art of `cursor` at the size `env` chooses, `factor` times its size in points, for `scale` device pixels per point:
 /// the compact art is fitted to those pixels.
 pub(crate) fn sized_art(env: &Env, cursor: &PaintedCursor, closed: bool, factor: f32, scale: f32) -> Art {
+    let cursor = &*drawn(env, cursor, closed);
     let fit = if is_compact(env, cursor) { Fit::of(cursor, scale * factor, env.tokens.stroke.thin) } else { None };
     match fit {
         Some(fit) => art_of(env, cursor, closed, false, Some(fit), None).moved(fit.shift()).scaled(fit.factor(scale)),
@@ -72,7 +94,7 @@ pub(crate) fn sized_art(env: &Env, cursor: &PaintedCursor, closed: bool, factor:
 /// and badge without its ring. The ghost paints it and the window's cursor image is rasterised from it, so both look the
 /// same.
 pub(crate) fn pointer_art(env: &Env, cursor: &PaintedCursor, closed: bool, marks_only: bool) -> Art {
-    art_of(env, cursor, closed, marks_only, None, None)
+    art_of(env, &drawn(env, cursor, closed), closed, marks_only, None, None)
 }
 
 /// [`pointer_art`], its hairlines and straight edges on the pixels of `fit` when there is one.
@@ -80,7 +102,8 @@ fn art_of(env: &Env, cursor: &PaintedCursor, closed: bool, marks_only: bool, fit
     let overlay = &env.tokens.color.overlay;
     let monochrome = env.values.get::<DrawingCursorLook>() == DrawingCursorLook::Monochrome;
     let cross = matches!(cursor, PaintedCursor::Crosshair | PaintedCursor::PointerTool { pointer: PointerGlyph::Crosshair, .. });
-    let outline_icon = matches!(cursor, PaintedCursor::Tool { icon, .. } if !SOLID_TOOLS.contains(&icon.name()));
+    let outline_icon =
+        matches!(cursor, PaintedCursor::Tool { icon, .. } if !SOLID_TOOLS.contains(&icon.name()) && !DRAWN_TOOLS.contains(&icon.name()));
     let black = cross
         || outline_icon
         || matches!(
@@ -169,7 +192,7 @@ fn art_of(env: &Env, cursor: &PaintedCursor, closed: bool, marks_only: bool, fit
         PaintedCursor::NotAllowed => not_allowed(&pen),
         PaintedCursor::Zoom { out, .. } => zoom(&pen, *out),
         PaintedCursor::Tool { icon, hotspot, badge, .. } => {
-            let side = if monochrome { ICON_UNITS } else { env.tokens.size.icon.md };
+            let side = if monochrome || DRAWN_TOOLS.contains(&icon.name()) { ICON_UNITS } else { env.tokens.size.icon.md };
             let icon = SvgIcon::of(&env.tokens, env.direction, side, icon, Mirror::Auto);
             // The set's own drawing of the icon may put its working point elsewhere than the one the tool named.
             let hotspot = icon.and_then(|icon| icon.tip()).unwrap_or(*hotspot);

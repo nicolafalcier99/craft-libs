@@ -79,6 +79,22 @@ All crates share the workspace version. See [the versioning policy](docs/version
   (`line.focus_weak`) keep their colours. `status.bad.fg` also draws invalid field edges and other red marks, which
   are lighter too. Every other theme draws as before.
 
+### craft-ui-contract, craft-timeline: a drawn pointer family an app can ask for
+
+- New root value `ToolPointers`. Nothing changes without `ToolPointers::Drawn`.
+- With it the Timeline's lanes give Slip, Slide, Ripple, Rolling, Rate Stretch, Remix and Track Select pointers of their
+  own. Ripple and Rate Stretch turn round at a clip's start, Track Select shows one triangle while Shift picks one track,
+  and the Selection tool shows the Ripple or the Rolling pointer where a press at that edge would ripple or roll. Ripple,
+  Rolling, Rate Stretch and Remix show theirs over empty lane space and under the tracks too. A locked track keeps the
+  pointer it had. The Zoom tool shows a minus while a zoom-out key is held. A transition keeps its own pointers under
+  every tool, the Zoom tool too, because a press there works on the transition. On a caption track, where nothing
+  ripples, rolls, slips or slides, Slip, Slide and the Selection tool's trim keys keep the resize arrows.
+- With it `PaintedCursor::Hand`, `Grabbing`, `Zoom` and `Move` are drawn in the same family, and so are the system's
+  grab, grabbing, move and zoom pointers wherever a component asks for them.
+- A window that takes no cursor image (a child window, a web page) cannot show a drawn pointer outside itself: there the
+  system's pointer stays, the two-way arrow for the trim, slip and slide pointers.
+- `craft-ui-contract`: seventeen `pointer_*` icons; under the monochrome look they are white in a black edge.
+
 ### craft-timeline: a track header's padlocks show their state
 
 - Under `TimelineLook::Video` a sync lock that is off is a struck-out padlock, no longer the same glyph in a fainter

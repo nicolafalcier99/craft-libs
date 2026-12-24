@@ -48,6 +48,59 @@ pub enum ToolCursorSize {
     Compact,
 }
 
+/// Which pointers stand for a tool, a held view and a moved thing. An app sets it once at its root (`RootEnv::values`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, crate::runtime::env::EnvValue, crate::contract::MemoProps)]
+#[env(style)]
+#[non_exhaustive]
+pub enum ToolPointers {
+    /// The library's painted hand, move pointer and magnifier, and the system's own pointers where a component asks for
+    /// one.
+    #[default]
+    Standard,
+    /// The suite's drawn family: a video timeline gives its tools their own pointers, and the open and the closed hand,
+    /// the magnifier with its plus or minus and the move pointer are drawn the same way, also where a component asks for
+    /// the system's grab, grabbing, move or zoom pointer.
+    Drawn,
+}
+
+/// The icons of the drawn family ([`ToolPointers::Drawn`]): white shapes on a 24-unit box whose units are points, so they
+/// are that large under every look.
+pub(crate) const DRAWN_TOOLS: [&str; 17] = [
+    "pointer_slip",
+    "pointer_slide",
+    "pointer_ripple",
+    "pointer_ripple_start",
+    "pointer_rolling",
+    "pointer_rate_stretch",
+    "pointer_rate_stretch_start",
+    "pointer_remix",
+    "pointer_track_select",
+    "pointer_track_select_back",
+    "pointer_track_select_one",
+    "pointer_track_select_one_back",
+    "pointer_hand",
+    "pointer_hand_closed",
+    "pointer_move",
+    "pointer_zoom",
+    "pointer_zoom_out",
+];
+
+/// The system pointer that stands for the drawn family's `name` where the window cannot show the drawing: the two-way
+/// arrow for the pointers that trim, slip or slide, the arrow for the others. `None` for any other icon.
+fn system_stand_in(name: &str) -> Option<CursorIcon> {
+    DRAWN_TOOLS.contains(&name).then_some(match name {
+        "pointer_slip"
+        | "pointer_slide"
+        | "pointer_ripple"
+        | "pointer_ripple_start"
+        | "pointer_rolling"
+        | "pointer_rate_stretch"
+        | "pointer_rate_stretch_start"
+        | "pointer_remix" => CursorIcon::ResizeHorizontal,
+        _ => CursorIcon::Default,
+    })
+}
+
 /// What a text field asks for under the pointer in a native Windows window. Set this in `RootEnv::values`. Windows'
 /// own I-beam is a legacy inverting cursor, which a GPU-drawn window can show white over a light field; the painted
 /// I-beam is drawn in the theme's colors. Other platforms and the web keep the system text cursor either way.
@@ -176,8 +229,8 @@ pub(crate) fn end_pass(ctx: &Context) {
     let viewport = pass::current_viewport(ctx);
     let to_os = !blocked && over_os_resize_area(ctx, viewport);
     let hides = paints(ctx);
-    let (won, lift_changed) = PerViewport::<State>::with(ctx, viewport, |state| {
-        let (won, region) = match pick_index(&state.requests) {
+    let (won, region) = PerViewport::<State>::with(ctx, viewport, |state| {
+        let picked = match pick_index(&state.requests) {
             _ if blocked && crate::runtime::sampler::window_pick_armed(ctx) => (Some(Cursor::System(CursorIcon::Crosshair)), None),
             _ if blocked => (Some(Cursor::System(CursorIcon::NotAllowed)), None),
             _ if to_os => (Some(Cursor::System(CursorIcon::Default)), None),
@@ -186,14 +239,19 @@ pub(crate) fn end_pass(ctx: &Context) {
         };
         state.requests.clear();
         state.regions.clear();
+        picked
+    });
+    // A window lifted over another is shown the pointer that was asked for: it cannot show a painted one.
+    let lift_cursor = system_fallback(won.as_ref(), hides);
+    let won = won.map(|cursor| drawn_for_system(ctx, cursor));
+    let lift_changed = PerViewport::<State>::with(ctx, viewport, |state| {
         state.region = region;
         if !matches!(won, Some(Cursor::Painted(_))) {
             state.image = None;
         }
-        let lift_cursor = system_fallback(won.as_ref(), hides);
-        let lift_changed = state.lift_cursor.replace(lift_cursor) != Some(lift_cursor);
+        let changed = state.lift_cursor.replace(lift_cursor) != Some(lift_cursor);
         state.record = won.clone();
-        (won, lift_changed)
+        changed
     });
     if lift_changed {
         windows::lift::owner_cursor_changed(ctx, viewport);
@@ -235,6 +293,50 @@ pub fn current(ctx: &Context) -> Option<Cursor> {
 /// The owner's last resolved cursor in the form a lifted window with no painted cursor can show.
 pub(crate) fn for_lift(ctx: &Context) -> CursorIcon {
     PerViewport::<State>::with(ctx, pass::current_viewport(ctx), |state| state.lift_cursor.unwrap_or(CursorIcon::Default))
+}
+
+/// The drawn pointer that stands in for the system's `cursor` where the app asks for the drawn family
+/// ([`ToolPointers::Drawn`]): grab, grabbing, move and zoom; every other one stays. A window that only paints its pointer
+/// inside itself cannot show one while the pointer is outside it, as in a drag to another window: there the system's
+/// pointer is shown, for the library's hand (grabbing while a button holds it), move pointer and magnifier and for a
+/// drawn tool pointer ([`system_stand_in`]) too.
+fn drawn_for_system(ctx: &Context, cursor: Cursor) -> Cursor {
+    if crate::runtime::env::Env::of_root(ctx).values.get::<ToolPointers>() != ToolPointers::Drawn || !paints(ctx) {
+        return cursor;
+    }
+    let outside = || {
+        let inside = |at| pass::content_rect(ctx).contains(at);
+        image_target(ctx, WindowsToolCursorScale::Continuous).is_none() && !crate::runtime::pointer::pass_pointer(ctx).hover.is_some_and(inside)
+    };
+    let painted = match &cursor {
+        Cursor::Painted(PaintedCursor::Tool { icon, .. }) => match system_stand_in(icon.name()) {
+            Some(system) if outside() => return Cursor::System(system),
+            _ => return cursor,
+        },
+        Cursor::Painted(painted @ (PaintedCursor::Hand | PaintedCursor::Grabbing | PaintedCursor::Move | PaintedCursor::Zoom { .. })) => {
+            if !outside() {
+                return cursor;
+            }
+            return Cursor::System(match painted {
+                PaintedCursor::Hand => {
+                    // the buttons that close the painted hand
+                    let holds = craft_behavior::Buttons::PRIMARY | craft_behavior::Buttons::MIDDLE;
+                    if crate::runtime::pointer::frame_raw(ctx).buttons.intersects(holds) { CursorIcon::Grabbing } else { CursorIcon::Grab }
+                }
+                PaintedCursor::Grabbing => CursorIcon::Grabbing,
+                PaintedCursor::Move => CursorIcon::Move,
+                PaintedCursor::Zoom { out: true, .. } => CursorIcon::ZoomOut,
+                _ => CursorIcon::ZoomIn,
+            });
+        }
+        Cursor::System(CursorIcon::Grab) => PaintedCursor::Hand,
+        Cursor::System(CursorIcon::Grabbing) => PaintedCursor::Grabbing,
+        Cursor::System(CursorIcon::Move) => PaintedCursor::Move,
+        Cursor::System(CursorIcon::ZoomIn) => PaintedCursor::zoom(false),
+        Cursor::System(CursorIcon::ZoomOut) => PaintedCursor::zoom(true),
+        _ => return cursor,
+    };
+    if outside() { cursor } else { Cursor::Painted(painted) }
 }
 
 fn system_fallback(won: Option<&Cursor>, hides: bool) -> CursorIcon {

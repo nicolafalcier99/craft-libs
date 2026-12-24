@@ -31,8 +31,8 @@ use crate::time::{FrameRate, Tick, TimeRange};
 use crate::timecode::TimeFormat;
 use craft_behavior::dock::SplitSize;
 use craft_behavior::{
-    Axis, ColumnKey, ColumnWidth, CursorIcon, CursorPriority, EditEvent, EditEvents, GestureId, IconId, MarqueeMode, MarqueeSelect, Metrics, Mixed,
-    PartKey, PointerButton, PressPhase, PressState, Proposal, ScrollPos, SelectionChange, Sense,
+    Axis, ColumnKey, ColumnWidth, Cursor, CursorIcon, CursorPriority, EditEvent, EditEvents, GestureId, IconId, MarqueeMode, MarqueeSelect, Metrics,
+    Mixed, PartKey, PointerButton, PressPhase, PressState, Proposal, ScrollPos, SelectionChange, Sense,
 };
 use craft_keymap::Mods;
 use craft_ui::buttons::{IconButton, ToggleButton};
@@ -49,6 +49,7 @@ use craft_ui::layout::{GridFit, RowAlign, empty_cell};
 use craft_ui::layout_components::{Grid, Row, Stack};
 use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::primitives::IconSpec;
+use craft_ui::primitives::ToolPointers;
 use craft_ui::runtime::access::part_key;
 use craft_ui::runtime::env::{Env, Label};
 use craft_ui::runtime::pointer as pointer_state;
@@ -697,12 +698,14 @@ struct HeaderRoom {
     #[common]
     common: Common,
     target: Option<ContextTarget>,
+    /// The pointer over the room; the arrow with `None`.
+    pointer: Option<Cursor>,
     asked: Option<(Rect, Option<Pos2>)>,
 }
 
 impl HeaderRoom {
-    fn new(target: Option<ContextTarget>) -> Self {
-        HeaderRoom { common: Common::new(), target, asked: None }
+    fn new(target: Option<ContextTarget>, pointer: Option<Cursor>) -> Self {
+        HeaderRoom { common: Common::new(), target, pointer, asked: None }
     }
 }
 
@@ -729,9 +732,13 @@ impl Component for HeaderRoom {
     }
 
     fn parts(&mut self, rect: Rect, cx: &mut PartsCx<'_, Self>) {
-        cx.part(HEADER_ROOM, rect)
+        let part = cx
+            .part(HEADER_ROOM, rect)
             .sense(Sense::CONTEXT_CLICK)
             .pointer_only("the Menu key and Shift+F10 with the time area focused ask for the panel's menu");
+        if let Some(pointer) = &self.pointer {
+            part.cursor(pointer.clone());
+        }
     }
 
     fn update(&mut self, cx: &mut Cx<'_, Self>) {
@@ -1073,6 +1080,18 @@ fn carry_marquee(cx: &mut BodyCx<'_>, capture: &mut Option<MarqueeReport>, repor
 fn keep_pen_pointer(cx: &mut BodyCx<'_>, report: Option<&MarqueeReport>) {
     if report.is_some_and(|report| report.keys.is_some() && !report.ended) {
         cx.cursor(super::clips::pen_pointer(None), CursorPriority::Drag);
+    }
+}
+
+/// A tool that shows its drawn pointer over empty lane space keeps it while its selection box runs: the box's press
+/// is held by a part with no pointer of its own.
+fn keep_tool_pointer(cx: &mut BodyCx<'_>, tool: TimelineTool, drawn: bool, report: Option<&MarqueeReport>) {
+    if drawn
+        && tool.shows_over_empty()
+        && report.is_some_and(|report| report.keys.is_none() && !report.ended)
+        && let Some(cursor) = tool.own_pointer(None, false)
+    {
+        cx.cursor(cursor, CursorPriority::Drag);
     }
 }
 
@@ -1889,10 +1908,15 @@ impl<M: TimelineModel> Timeline<'_, M> {
                     mapping.action_menu(ui, &out.response, &mut memory, &mut edits);
                     let (pane_rect, columns) = (out.response.rect, out.response.rect.left() + header.extent());
                     if let Some(room) = empty_room(pane_rect, &out.shown, pane_rect.left(), columns) {
-                        edits.extend(HeaderRoom::new(None).show_at(ui, room).edits);
+                        edits.extend(HeaderRoom::new(None, None).show_at(ui, room).edits);
                     }
                     if let Some(room) = empty_room(pane_rect, &out.shown, columns, pane_rect.right()) {
-                        edits.extend(HeaderRoom::new(Some(ContextTarget::Room)).show_at(ui, room).edits);
+                        // A held trim tool shows its pointer under and over the tracks too.
+                        let pointer = tool
+                            .own_pointer(None, false)
+                            .filter(|_| tool.shows_over_empty() && tool.track_select().is_none())
+                            .filter(|_| Env::of(ui).get::<ToolPointers>() == ToolPointers::Drawn);
+                        edits.extend(HeaderRoom::new(Some(ContextTarget::Room), pointer).show_at(ui, room).edits);
                     }
                     if let (true, Some(volume)) = (mix, &master) {
                         edits.extend(mix_row(ui, &words, volume, &header, key.as_deref()).into_iter().map(TimelineEdit::MasterVolume));
@@ -2020,6 +2044,8 @@ impl<M: TimelineModel> Timeline<'_, M> {
                 }
                 carry_marquee(cx, &mut held.marquee_capture, &mut reports.marquee, &mut edits);
                 keep_pen_pointer(cx, reports.marquee.as_ref());
+                let drawn = Env::of(ui).get::<ToolPointers>() == ToolPointers::Drawn;
+                keep_tool_pointer(cx, tool, drawn, reports.marquee.as_ref());
                 let mut marquee_rect = None;
                 match (&reports.marquee, &axis, lane_left) {
                     (Some(report), Some(axis), Some(lane_left)) => {

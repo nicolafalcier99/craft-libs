@@ -4567,6 +4567,22 @@ fn a_menu_lift_follows_a_later_cursor_request_in_its_owner() {
     assert_eq!(asked(&bed.frame(vec![]), window), Some(egui::CursorIcon::PointingHand));
 }
 
+/// A lifted window cannot paint a pointer: under the drawn family it still shows the system's own for a grab its
+/// owner asks for.
+#[trial]
+fn a_menu_lift_keeps_the_systems_grab_under_the_drawn_pointers() {
+    let bed = MenuUnderPalette::open();
+    let mut root = RootEnv::default();
+    root.values.set(craft_ui::primitives::ToolPointers::Drawn);
+    bed.windows.root_env(root);
+    let window = bed.window();
+    bed.owner_cursor.set(Some(CursorIcon::Grabbing));
+    bed.frame(vec![]);
+    let out = bed.frame(vec![]);
+    let asked = out.cursors.iter().rev().find(|(id, _)| *id == window).map(|(_, icon)| *icon);
+    assert_eq!(asked, Some(egui::CursorIcon::Grabbing));
+}
+
 /// A palette window that opens under a menu already open shows once the menu shows above it, and the menu's window
 /// comes in front of it.
 #[trial]

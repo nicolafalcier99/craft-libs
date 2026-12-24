@@ -2845,3 +2845,110 @@ phosphor = "pen"
 name = "graph"
 directional = false
 phosphor = "graph"
+
+# The drawn pointers of a video timeline's tools and of the hand, the magnifier and the move pointer
+# (`ToolPointers::Drawn`). Each is white parts alone, black details left as holes, on a grid of whole points
+# round its working point. The cursor image puts the middle of a pixel on the hotspot, so each tip is half a
+# point past the working point: the drawing's straight edges then lie on whole pixels, its origin on the hot
+# spot itself.
+[[icon]]
+name = "pointer_slip"
+directional = false
+phosphor = "pointer-slip"
+tip = { phosphor = [12.5, 12.5] }
+
+[[icon]]
+name = "pointer_slide"
+directional = false
+phosphor = "pointer-slide"
+tip = { phosphor = [12.5, 12.5] }
+
+[[icon]]
+name = "pointer_ripple"
+directional = false
+phosphor = "pointer-ripple"
+tip = { phosphor = [8.5, 12.5] }
+
+[[icon]]
+name = "pointer_ripple_start"
+directional = false
+phosphor = "pointer-ripple-start"
+tip = { phosphor = [16.5, 12.5] }
+
+[[icon]]
+name = "pointer_rolling"
+directional = false
+phosphor = "pointer-rolling"
+tip = { phosphor = [12.5, 12.5] }
+
+[[icon]]
+name = "pointer_rate_stretch"
+directional = false
+phosphor = "pointer-rate-stretch"
+tip = { phosphor = [15.5, 12.5] }
+
+[[icon]]
+name = "pointer_rate_stretch_start"
+directional = false
+phosphor = "pointer-rate-stretch-start"
+tip = { phosphor = [8.5, 12.5] }
+
+[[icon]]
+name = "pointer_remix"
+directional = false
+phosphor = "pointer-remix"
+tip = { phosphor = [16.5, 12.5] }
+
+[[icon]]
+name = "pointer_track_select"
+directional = false
+phosphor = "pointer-track-select"
+tip = { phosphor = [0.5, 3.5] }
+
+[[icon]]
+name = "pointer_track_select_back"
+directional = false
+phosphor = "pointer-track-select-back"
+tip = { phosphor = [23.5, 3.5] }
+
+[[icon]]
+name = "pointer_track_select_one"
+directional = false
+phosphor = "pointer-track-select-one"
+tip = { phosphor = [3.5, 3.5] }
+
+[[icon]]
+name = "pointer_track_select_one_back"
+directional = false
+phosphor = "pointer-track-select-one-back"
+tip = { phosphor = [20.5, 3.5] }
+
+[[icon]]
+name = "pointer_hand"
+directional = false
+phosphor = "pointer-hand"
+tip = { phosphor = [12.5, 16.5] }
+
+[[icon]]
+name = "pointer_hand_closed"
+directional = false
+phosphor = "pointer-hand-closed"
+tip = { phosphor = [12.5, 16.5] }
+
+[[icon]]
+name = "pointer_move"
+directional = false
+phosphor = "pointer-move"
+tip = { phosphor = [12.5, 12.5] }
+
+[[icon]]
+name = "pointer_zoom"
+directional = false
+phosphor = "pointer-zoom"
+tip = { phosphor = [8.5, 8.5] }
+
+[[icon]]
+name = "pointer_zoom_out"
+directional = false
+phosphor = "pointer-zoom-out"
+tip = { phosphor = [8.5, 8.5] }
