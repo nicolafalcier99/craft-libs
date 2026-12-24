@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use craft_behavior::{CancelReason, Cursor, CursorBadge, CursorIcon, EditEvent, Mixed, PaintedCursor, SelectionChange};
+use craft_theme::{Contrast, Mode, ThemeId};
 use craft_timeline::ui::{ClipFace, ContextTarget, LineKey, LineOwner, Timeline, TimelineEdit, TimelineTool, TransitionInfo, ValueLineEdit};
 use craft_timeline::{
     ClipId, ClipInfo, FrameRate, Tick, TimeFormat, TimeRange, TimeView, TimelineModel, TrackId, TrackInfo, TrackKind, ValueKey, ValueLineInfo,
@@ -1803,6 +1804,33 @@ fn a_small_rows_transition_is_a_bar_at_the_bottom() {
     let clip = fixture.by_label("alpha").expect("the clip").rect;
     assert!(bars(&mut fixture, clip).is_empty(), "a taller row draws no bar");
     assert!(fixture.texts().iter().any(|run| run.text == "Dissolve"), "a taller row draws the transition's box, with its name");
+}
+
+/// The bar of a copied transition marks where the drop will land, so it is in the drop line; a selected one is not a
+/// drop place and is in the accent.
+#[trial]
+fn a_small_rows_copy_ghost_is_in_the_drop_line_and_a_selection_is_not() {
+    let (accent, drop) = (Color32::from_rgb(0x2a, 0x63, 0xd4), Color32::from_rgb(0x4c, 0x93, 0xf5));
+    for (copy, selected, expected, other) in [(true, false, drop, accent), (true, true, drop, accent), (false, true, accent, drop)] {
+        let (mut fixture, model, _) = with_transition(30.0, 1.0, 3.0);
+        fixture.theme(Mode::Dark, Contrast::Standard).theme_id(ThemeId::parse("craft.charcoal").expect("a theme id"));
+        {
+            let mut model = model.borrow_mut();
+            let info = model.transitions[0].clone().copy(copy).selected(selected);
+            model.transitions = vec![info];
+        }
+        fixture.settle();
+        let clip = fixture.by_label("alpha").expect("the clip").rect;
+        let on_the_bar: Vec<Color32> = fixture
+            .frame_shapes()
+            .iter()
+            .filter_map(|shape| match shape {
+                Shape::Rect(face) if (face.rect.bottom() - clip.bottom()).abs() < 1.5 => Some(face.fill),
+                _ => None,
+            })
+            .collect();
+        assert!(on_the_bar.contains(&expected) && !on_the_bar.contains(&other), "copy {copy}, selected {selected}: {on_the_bar:?}");
+    }
 }
 
 /// A transition too short to see keeps a bar wide enough to see.

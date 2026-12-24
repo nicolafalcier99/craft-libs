@@ -386,7 +386,8 @@ impl<'a> TransitionSpans<'a> {
     }
 
     /// A small row's bar for `info`, whose span is `span`: white in a dark edge, higher while the pointer is on it, and
-    /// while selected in the accent with a post at each end, so it is told apart by its shape.
+    /// while selected in the accent with a post at each end, so it is told apart by its shape. A copy's ghost has the
+    /// posts too, in the drop line.
     fn paint_bar<C: ContentPainter>(&self, draw: &Draw<'_>, info: &TransitionInfo, span: Rect, row: Rect, look: &ClipLook, cx: &Cx<'_, C>) {
         let width = span.width().max(BAR_NARROWEST);
         let span = Rect::from_x_y_ranges(span.center().x - width / 2.0..=span.center().x + width / 2.0, row.y_range());
@@ -400,7 +401,14 @@ impl<'a> TransitionSpans<'a> {
             .any(|key| cx.part_if_declared(self.part(key, info.id)).is_some_and(|result| result.hovered));
         let height = if picked || hovered { BAR_UP } else { BAR };
         let (black, white) = look.hidden;
-        let ink = if picked { draw.role(|c| c.accent.solid) } else { white };
+        // a copy's ghost marks where the drop will land, so it is in the drop line; a selection is not a drop place
+        let ink = if info.copy {
+            draw.role(|c| c.line.drop)
+        } else if info.selected {
+            draw.role(|c| c.accent.solid)
+        } else {
+            white
+        };
         let bar = shown.with_min_y(row.bottom() - height);
         let posts =
             picked.then(|| [span.left(), span.right() - POST.x].map(|x| Rect::from_min_size(pos2(x, row.bottom() - POST.y), POST).intersect(row)));
