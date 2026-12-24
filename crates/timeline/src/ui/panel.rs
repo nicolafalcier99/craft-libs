@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use super::clips::{
     ClipContent, ClipFill, ClipLane, ClipLook, ContextTarget, LineOwner, MoveStart, TimelineTool, boxed_line_keys, context_menu, razor_cursor,
-    razor_cut_cursor,
+    razor_cut_cursor, small_row,
 };
 use super::drops::{DropBand, DropHover, DropPreview, TimelineDrop, register, show_bands};
 use super::markers::{MarkerEdit, MarkerSpan, MarkerStrip, RulerWithMarkers};
@@ -341,6 +341,9 @@ pub struct Timeline<'a, M: TimelineModel> {
     /// With the Selection tool, a clip too narrow for edge handles is picked up whole ([`ClipLane::move_short_clips`]).
     #[prop]
     move_short_clips: bool,
+    /// The row height under which a track's clips show only their fill and name ([`ClipLane::compact_below`]).
+    #[prop(quantity = "points")]
+    compact_below: f32,
     follow: FollowMode,
     playing: bool,
     /// The headers' whole width the user dragged to ([`TimelineEdit::HeaderWidth`]), kept by the app.
@@ -353,7 +356,8 @@ pub struct Timeline<'a, M: TimelineModel> {
     /// Paints each clip's content into its body rect (waveforms, thumbnails).
     #[prop(func = "Fn(&craft_ui::primitives::ContentPainterCx<'_>, &super::clips::ClipFace, egui::Rect, &ClipInfo<'_>)")]
     content: Option<ClipContent<'a>>,
-    /// Paints each transition in place of the panel's own box.
+    /// Paints each transition in place of the panel's own box, except on a small row
+    /// ([`compact_below`](Self::compact_below)).
     #[prop(func = "Fn(&craft_ui::primitives::ContentPainterCx<'_>, &super::transition::TransitionPlace, &TransitionInfo)")]
     transition_content: Option<TransitionContent<'a>>,
     /// What a plain wheel over the time area scrolls.
@@ -436,6 +440,7 @@ impl<'a, M: TimelineModel> Timeline<'a, M> {
             no_modifier_trims: false,
             gesture_keys: GestureKeys::default(),
             move_short_clips: false,
+            compact_below: 0.0,
             follow: FollowMode::Page,
             playing: false,
             header_width: None,
@@ -1201,6 +1206,7 @@ struct Panes<'p, 'a> {
     no_modifier_trims: bool,
     gesture_keys: GestureKeys,
     move_short_clips: bool,
+    compact_below: f32,
     content: Option<&'p ClipContent<'a>>,
     transition_content: Option<&'p TransitionContent<'a>>,
     /// The clips of each of the model's tracks, by its place in the model's tracks.
@@ -1219,6 +1225,8 @@ struct Panes<'p, 'a> {
     in_out: Option<TimeRange>,
     /// The line of each shown clip that has one.
     clip_lines: &'p HashMap<ClipId, ValueLineInfo<'p>>,
+    /// The hidden-key counts of each shown clip that has some and no line.
+    hidden: &'p HashMap<ClipId, (u32, u32)>,
     /// The track line of each track, by its place.
     track_lines: &'p [Option<ValueLineInfo<'p>>],
     /// The panel's key, which each track row is keyed under.
@@ -1235,6 +1243,7 @@ impl Panes<'_, '_> {
         pane: &[TrackInfo<'_>],
         indices: &[usize],
         scroll: Option<&mut ScrollPos>,
+        split: bool,
     ) -> CollectionResponse<TrackId, TrackEvent> {
         let label = match side {
             Side::Caption => "Captions",
@@ -1266,6 +1275,8 @@ impl Panes<'_, '_> {
             let line: Option<ValueLineInfo<'_>> = clip_lines.get(&clip).cloned();
             line
         };
+        let hidden = self.hidden;
+        let clip_hidden = move |clip: ClipId| hidden.get(&clip).copied().unwrap_or_default();
         let source = Tracks::new(pane);
         let option_held = pointer_state::mods(ui.ctx()).alt;
         stack.show_items(ui, &source, &mut |key, icx| {
@@ -1279,6 +1290,7 @@ impl Panes<'_, '_> {
                 .no_modifier_trims(self.no_modifier_trims)
                 .gesture_keys(self.gesture_keys)
                 .move_short_clips(self.move_short_clips)
+                .compact_below(self.compact_below)
                 .snap(self.targets)
                 .locked(track.locked.unwrap_or(false))
                 .selection(self.selection)
@@ -1290,7 +1302,8 @@ impl Panes<'_, '_> {
                 .transitions(&self.transitions[index])
                 .through_edits(&self.through_edits[index])
                 .grid(self.grids[index])
-                .lines(&clip_line, self.track_lines[index].clone());
+                .lines(&clip_line, self.track_lines[index].clone())
+                .hidden_keys(&clip_hidden);
             let lane = match self.content {
                 Some(content) => lane.content(content.clone()),
                 None => lane,
@@ -1305,8 +1318,8 @@ impl Panes<'_, '_> {
                 .clip_word(if track.kind == TrackKind::Caption { "caption" } else { "clip" })
                 .edges_inside(track.kind == TrackKind::Caption);
             let row = TrackRow::new(track, icx.cells().to_vec(), lane, side == Side::Upper, side == Side::Upper && at == 0);
-            // V1, the last video row, stands against the divider.
-            let row = if side == Side::Upper && at + 1 == pane.len() { row.beside_divider() } else { row };
+            // V1, the last video row, stands against the divider, which is shown only between two panes with tracks.
+            let row = if side == Side::Upper && at + 1 == pane.len() { row.beside_divider(split) } else { row };
             match track_key(self.key, track) {
                 Some(key) => row.automation_key(key),
                 None => row,
@@ -1643,6 +1656,7 @@ impl<M: TimelineModel> Timeline<'_, M> {
             no_modifier_trims,
             gesture_keys,
             move_short_clips,
+            compact_below,
             follow,
             playing,
             header_width,
@@ -1745,6 +1759,12 @@ impl<M: TimelineModel> Timeline<'_, M> {
                 let grids: Vec<Option<FrameRate>> = tracks.iter().map(|track| model.edit_grid(track.id)).collect();
                 let track_lines: Vec<Option<ValueLineInfo<'_>>> = tracks.iter().map(|track| model.track_line(track.id)).collect();
                 let clip_lines = index_clip_lines(clips.iter().flatten().filter_map(|clip| Some((clip.id, model.clip_line(clip.id)?))));
+                let hidden: HashMap<ClipId, (u32, u32)> = clips
+                    .iter()
+                    .flatten()
+                    .filter(|clip| !clip_lines.contains_key(&clip.id))
+                    .filter_map(|clip| Some((clip.id, model.clip_hidden_keys(clip.id))).filter(|(_, counts)| *counts != (0, 0)))
+                    .collect();
                 // What the playhead snaps to: every target but itself, which it would stay on.
                 let scrub_targets = {
                     let mut targets = clip_targets(&clips);
@@ -1770,6 +1790,7 @@ impl<M: TimelineModel> Timeline<'_, M> {
                     no_modifier_trims,
                     gesture_keys,
                     move_short_clips,
+                    compact_below,
                     content: content.as_ref(),
                     transition_content: transition_content.as_ref(),
                     clips: &clips,
@@ -1780,6 +1801,7 @@ impl<M: TimelineModel> Timeline<'_, M> {
                     gap,
                     in_out,
                     clip_lines: &clip_lines,
+                    hidden: &hidden,
                     track_lines: &track_lines,
                     key: key.as_deref(),
                 };
@@ -1856,7 +1878,7 @@ impl<M: TimelineModel> Timeline<'_, M> {
                 // room under the captions with it in (FilmCraft `timeline.rs:326`): the video pane gets half of it all.
                 let mut show_pane = |ui: &mut Ui, side: Side, indices: &[usize], mix: bool| {
                     let pane: Vec<TrackInfo<'_>> = indices.iter().map(|&i| tracks[i].clone()).collect();
-                    let out = shared.show(ui, side, &pane, indices, scrolls[pane_index(side)].as_mut());
+                    let out = shared.show(ui, side, &pane, indices, scrolls[pane_index(side)].as_mut(), both);
                     pane_rects.push((side, out.response.rect));
                     // A state query, not this pass's input: a second pass in a frame reads the same press.
                     let press = pointer_state::held_press_in(ui.ctx(), out.response.id);
@@ -2010,7 +2032,9 @@ impl<M: TimelineModel> Timeline<'_, M> {
                         // the keys of the lines worked in the lane of a track: none on a locked track, nor where the
                         // track's own line hides its clips'
                         let held_keys = |track: &TrackInfo<'_>, range: TimeRange, lane: Rect| {
-                            if track.locked == Some(true) || model.track_line(track.id).is_some() {
+                            // a small row shows no line, so a box picks none of its keys
+                            let small = small_row(track.kind == TrackKind::Caption, lane.height(), compact_below);
+                            if small || track.locked == Some(true) || model.track_line(track.id).is_some() {
                                 return Vec::new();
                             }
                             let lines = model.clips(track.id, range).into_iter().filter_map(|clip| Some((clip.id, model.clip_line(clip.id)?)));

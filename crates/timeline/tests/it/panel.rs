@@ -137,6 +137,8 @@ struct Sequence {
     gap: Option<(TrackId, TimeRange)>,
     /// Whether the playhead snaps too.
     snap_playhead: bool,
+    /// The row height under which the panel's rows are small (`Timeline::compact_below`).
+    compact_below: f32,
 }
 
 impl TimelineModel for Sequence {
@@ -260,7 +262,7 @@ fn show(sequence: &RefCell<Sequence>, ui: &mut Ui) {
     }
     let (tool, no_modifier_trims, drops, faces) = (sequence.tool, sequence.no_modifier_trims, sequence.drops, sequence.faces.clone());
     let (switch_parts, places) = (sequence.switch_parts.clone(), sequence.places.clone());
-    let keys = sequence.keys;
+    let (keys, compact_below) = (sequence.keys, sequence.compact_below);
     let (lead, span_drops, snap, snap_playhead) = (sequence.lead, sequence.span_drops, sequence.snap, sequence.snap_playhead);
     // Keyed as a host keys it, so each track row carries its track key.
     let mut timeline = Timeline::new("Timeline", &mut *sequence)
@@ -270,6 +272,7 @@ fn show(sequence: &RefCell<Sequence>, ui: &mut Ui) {
         .tool(tool)
         .no_modifier_trims(no_modifier_trims)
         .gesture_keys(keys)
+        .compact_below(compact_below)
         .switch_parts(switch_parts);
     if let Some(faces) = faces {
         timeline = timeline.content(move |_, face, _, clip| faces.borrow_mut().push((clip.id, face.clone())));
@@ -385,6 +388,7 @@ fn panel_with(tracks: Vec<(TrackId, TrackKind, String)>, master: Option<f32>) ->
         takes_heights: false,
         grids: Vec::new(),
         gap: None,
+        compact_below: 0.0,
     }));
     let shown = sequence.clone();
     let mut fixture = Fixture::new(move |ui| show(&shown, ui));
@@ -1097,6 +1101,142 @@ fn a_click_on_a_switch_of_a_two_line_row_toggles_it() {
             panel.fixture.click_at(at);
             assert_eq!(panel.switches(), 1, "a click on {switch} at {at:?} toggles it");
         }
+    }
+}
+
+/// A row exactly as high as the limit is not small wherever its pane's scroll puts it, also where its edges on the
+/// screen round to a hair less than the limit apart.
+#[trial]
+fn a_row_at_the_small_limit_stays_full_while_its_pane_scrolls() {
+    const LIMIT: f32 = 37.0;
+    let audio: Vec<_> = (0..SCROLLED_TRACKS).map(|at| (TrackId(at + 1), TrackKind::Audio, format!("A{}", at + 1))).collect();
+    let mut panel = panel_with(audio, None);
+    let faces = Faces::default();
+    panel.set(|sequence| {
+        sequence.clips = sequence.tracks.iter().map(|(track, ..)| (ClipId(track.0), *track, span(CLIP_START_SECONDS, 6.0))).collect();
+        sequence.height = Some(LIMIT);
+        sequence.compact_below = LIMIT;
+        sequence.faces = Some(faces.clone());
+    });
+    let mut rounded_lower = false;
+    for step in 0..50_u16 {
+        let offset = f32::from(step) / 10.0;
+        panel.set(|sequence| sequence.scroll = Some([0.0, offset]));
+        panel.fixture.settle();
+        faces.borrow_mut().clear();
+        panel.fixture.frame(Vec::new());
+        rounded_lower |= panel.sequence.borrow().rows.iter().any(|row| row.rect.height() < LIMIT);
+        let faces = faces.borrow();
+        assert!(!faces.is_empty(), "the clips are painted at offset {offset}");
+        let small: Vec<_> = faces.iter().filter(|(_, face)| face.compact).map(|(clip, _)| *clip).collect();
+        assert!(small.is_empty(), "offset {offset} makes rows at the limit small: {small:?}");
+    }
+    assert!(rounded_lower, "premise: some offset rounds a row's height to less than the limit");
+}
+
+/// V1 stands against the pane divider, whose hit bar reaches into its lowest points: a small row's transition bar and
+/// the strip that takes its presses stand above it, so a press on the bar is the transition's and moves no divider.
+#[trial]
+fn a_small_v1s_transition_bar_stands_clear_of_the_pane_divider() {
+    for height in [24.0, 36.0] {
+        let mut panel = panel();
+        // The video editor's look stands V1 against the divider.
+        panel.fixture.root_value(craft_timeline::ui::TimelineLook::Video);
+        panel.set(|sequence| {
+            sequence.height = Some(height);
+            sequence.compact_below = 37.0;
+            let over = span(CLIP_START_SECONDS - 1.0, CLIP_START_SECONDS + 1.0);
+            sequence.transitions = vec![craft_timeline::ui::TransitionInfo::new(1, over, secs(CLIP_START_SECONDS))];
+        });
+        panel.fixture.settle();
+        let row = panel.shown_row(V1);
+        let width = 2.0 * PANEL_POINTS_PER_SECOND as f32;
+        let bar = panel
+            .fixture
+            .frame_shapes()
+            .iter()
+            .find_map(|shape| match shape {
+                egui::Shape::Rect(face) if face.fill == egui::Color32::WHITE && (face.rect.width() - width).abs() < 1.0 => Some(face.rect),
+                _ => None,
+            })
+            .filter(|bar| row.rect.y_range().contains(bar.center().y))
+            .unwrap_or_else(|| panic!("V1's bar is painted at {height}"));
+        // The dark edge stands below the bar too, still on the row; asked off the cut, where the clip's dark line stands.
+        let under = Pos2::new(bar.left() + bar.width() * 0.75, bar.center().y);
+        let edged = panel.fixture.frame_shapes().iter().any(|shape| {
+            matches!(shape, egui::Shape::Rect(face) if face.fill == egui::Color32::BLACK && face.rect.contains(under)
+                && face.rect.bottom() > bar.bottom() && face.rect.bottom() <= row.rect.bottom())
+        });
+        assert!(edged, "the bar {bar:?} has its dark edge along the bottom at {height}");
+        // Past the cut, on the clip's side of the bar.
+        let at = Pos2::new(bar.left() + bar.width() * 0.75, bar.center().y);
+        panel.fixture.frame(vec![moved(at)]);
+        panel.fixture.settle();
+        assert_eq!(panel.fixture.cursor_icon(), CursorIcon::Grab, "the pointer on the bar {bar:?} at {height} is the transition's");
+        panel.clear();
+        panel.fixture.click_at(at);
+        panel.fixture.settle();
+        let edits = panel.edits();
+        assert!(edits.iter().any(|edit| matches!(edit, TimelineEdit::SelectTransitions(_))), "a click on the bar at {height}: {edits:?}");
+        // A drag of the bar's end is the transition's too.
+        panel.clear();
+        let end = Pos2::new(bar.right() - 2.0, bar.center().y);
+        panel.fixture.drag_at(end, Vec2::new(30.0, 0.0));
+        panel.fixture.settle();
+        let edits = panel.edits();
+        assert!(edits.iter().any(|edit| matches!(edit, TimelineEdit::Transition(_))), "a drag of the bar at {height}: {edits:?}");
+        assert!(!edits.iter().any(|edit| matches!(edit, TimelineEdit::Divider(_))), "the divider takes nothing at {height}: {edits:?}");
+    }
+}
+
+/// With video tracks only no pane divider is shown, so V1's small transition bar stands on the row's bottom as every
+/// other row's does, and takes a press there.
+#[trial]
+fn without_a_pane_divider_a_small_v1s_transition_bar_stands_on_the_rows_bottom() {
+    for height in [24.0, 36.0] {
+        let mut panel = panel_with(named(&[(V2, TrackKind::Video, "V2"), (V1, TrackKind::Video, "V1")]), None);
+        panel.fixture.root_value(craft_timeline::ui::TimelineLook::Video);
+        panel.set(|sequence| {
+            sequence.height = Some(height);
+            sequence.compact_below = 37.0;
+            let over = span(CLIP_START_SECONDS - 1.0, CLIP_START_SECONDS + 1.0);
+            sequence.transitions = vec![craft_timeline::ui::TransitionInfo::new(1, over, secs(CLIP_START_SECONDS))];
+        });
+        panel.fixture.settle();
+        let row = panel.shown_row(V1);
+        let width = 2.0 * PANEL_POINTS_PER_SECOND as f32;
+        let bar = panel
+            .fixture
+            .frame_shapes()
+            .iter()
+            .find_map(|shape| match shape {
+                egui::Shape::Rect(face) if face.fill == egui::Color32::WHITE && (face.rect.width() - width).abs() < 1.0 => Some(face.rect),
+                _ => None,
+            })
+            .filter(|bar| row.rect.y_range().contains(bar.center().y))
+            .unwrap_or_else(|| panic!("V1's bar is painted at {height}"));
+        assert!(row.rect.bottom() - bar.bottom() < 1.5, "the bar {bar:?} stands on the bottom of {:?}", row.rect);
+        panel.clear();
+        panel.fixture.click_at(Pos2::new(bar.left() + bar.width() * 0.75, row.rect.bottom() - 1.5));
+        panel.fixture.settle();
+        let edits = panel.edits();
+        assert!(edits.iter().any(|edit| matches!(edit, TimelineEdit::SelectTransitions(_))), "a click in the lowest point at {height}: {edits:?}");
+    }
+}
+
+/// A small row marks no through edit: it shows its clips' fill and name alone.
+#[trial]
+fn a_small_row_marks_no_through_edit() {
+    let mut panel = panel();
+    for (height, marked) in [(37.0, true), (36.0, false), (24.0, false)] {
+        panel.set(|sequence| {
+            sequence.height = Some(height);
+            sequence.compact_below = 37.0;
+            sequence.clips = vec![(ClipId(1), V1, span(2.0, 6.0)), (ClipId(3), V1, span(6.0, 10.0))];
+            sequence.through_edits = vec![ClipId(3)];
+        });
+        panel.fixture.settle();
+        assert_eq!(!panel.fixture.tree().find_key("timeline.throughEdit.3").is_empty(), marked, "at height {height}");
     }
 }
 

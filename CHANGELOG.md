@@ -43,6 +43,29 @@ All crates share the workspace version. See [the versioning policy](docs/version
 - Changed, with an explainer or without one: a tooltip that fades out after the pointer has left keeps its text, its size
   and its place.
 
+### craft-timeline: small rows show a clip's colour and name
+
+- `Timeline::compact_below` / `ClipLane::compact_below`: on a row lower than the limit a clip shows its fill and its
+  name, centred in its height, and a line down its start that stands out between neighbours of one fill (a clip 8
+  points wide or narrower keeps the hairline). Value lines, their keys and the hidden-key boxes are neither painted
+  nor worked, no through edit is marked, and `ClipFace::compact` tells the host to paint no picture, wave or mark
+  there. Caption rows keep their look. `0.0`, the default, makes no row small.
+- A transition on a small row is a bar along the bottom of the clips over its own width, higher under the pointer
+  and with a post at each end while selected; it takes presses in the row's lowest 10 points alone. In the last
+  video row, while the pane divider is shown next to it, the bar and those presses end above the divider's hit bar.
+  The host's `transition_content` painter is not asked on such a row.
+
+### craft-timeline: a clip's corners count the keys its trim hides
+
+- A clip with keys hidden before its start or past its end shows a black box in that top corner, as high as the name
+  band: the keyframe diamond, the count (`+9` above nine) and a chevron pointing out. The name moves clear of it. A
+  narrow clip has a thin strip in its place, a narrower one nothing. The box takes no press, and the clip's accessible description says both
+  counts.
+- Additive: `ValueLineInfo::hidden_keys` (and its `hidden_before` / `hidden_after`) for a clip that shows a line;
+  `TimelineModel::clip_hidden_keys` and `ClipLane::hidden_keys` (a prop) for one that shows none; `ClipFace::clear_band`, the
+  name band without the boxes, for a host that draws its own badges there; `TimelineWords::hidden_keys_before` and
+  `hidden_keys_after`. A host that sets no count sees no change.
+
 ### craft-timeline: a track header's padlocks show their state
 
 - Under `TimelineLook::Video` a sync lock that is off is a struck-out padlock, no longer the same glyph in a fainter

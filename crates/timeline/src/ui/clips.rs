@@ -13,14 +13,15 @@ use std::sync::Arc;
 pub(crate) mod stories;
 
 use super::gestures::{BodyDrag, EndDrag, GestureKeys};
+use super::hidden_keys;
 use craft_behavior::{
     Axis, Cursor, CursorBadge, CursorIcon, CursorPriority, EditEvent, GestureId, HitLevel, HitPriority, IconId, MarqueeMode, MarqueeSelect, Metrics,
     Mixed, PaintedCursor, PartKey, PartRef, PointerButton, PressCancel, PressPhase, PressState, SelectionChange, Sense,
 };
-use craft_theme::Opacity;
+use craft_theme::{Opacity, Rgba};
 use craft_ui::contract::{
     Access, Common, Component, ContentPainter, Cx, MeasureCx, Name, NoValue, Outcome, PaintUi, PartsCx, Pointer as _, Props as _, Remember as _,
-    Role, Styled as _,
+    Role, Styled as _, WordSetCx as _,
 };
 use craft_ui::primitives::{ContentPainterCx, Draw, PaintShape, RectSide, RuleKind, StrokeWidth, TextRun, ToolIcon};
 use craft_ui::runtime::edit::next_gesture_id;
@@ -390,6 +391,13 @@ pub struct ClipFace {
     pub fill: DataColor,
     /// The band the clip's name is drawn in.
     pub name_band: Rect,
+    /// [`name_band`](Self::name_band) without what the clip's hidden-keys corners take from its ends: a badge the
+    /// host draws in the name band stays inside this one. Equal to the name band on a clip without a corner; empty
+    /// where the corners leave no room.
+    pub clear_band: Rect,
+    /// Whether the row is small ([`ClipLane::compact_below`]): the host paints no picture, wave or mark of its own
+    /// that such a row leaves out, and asks for none of their data. `name_band` and `picture` are then the whole clip.
+    pub compact: bool,
     /// The rect for the host's waveform or thumbnails: the part of the body below the name band on a tall body, the
     /// whole body on a compact one.
     pub picture: Rect,
@@ -482,12 +490,31 @@ pub struct ClipLook {
     dash: (f32, f32),
     /// The value lines the lane hosts.
     lines: ValueLineLook,
+    /// The box in a clip's corner that counts the keys its trim hides, and what stands on it; also a small row's line
+    /// down a clip's start and the dark edge of its transition bar, which is white while not selected. Black and white in
+    /// every theme, so they read on every label colour; a selected or copied bar is in the accent.
+    pub(super) hidden: (StyleColor, StyleColor),
     /// The app's timeline look is [`TimelineLook::Video`]: a selected clip outlined thick, its name in the band at its
     /// top, a locked track striped over its whole lane. Else the outline is medium, the name stands a pad in from the
     /// clip's top in the rest of its height, and the stripes cover the clips alone.
     video: bool,
     /// A locked track's clips still take clicks and menus ([`LockedClips::Pickable`]).
     locked_picks: bool,
+}
+
+/// How far under [`ClipLane::compact_below`] a row's height on the screen reads before the row is small: the two edges
+/// of a row exactly at the limit can round to a hair less than it apart where the row stands at a fraction of a point.
+const HEIGHT_ROUNDING: f32 = 0.01;
+
+/// The widths of the dark line down the start of a small row's clip and of the faint light one beside it.
+const SMALL_LINE_DARK: f32 = 2.0;
+const SMALL_LINE_LIGHT: f32 = 1.0;
+/// A clip no wider than this keeps the hairline on a small row, so the two lines leave its fill to be seen.
+const SMALL_LINE_OVER: f32 = 8.0;
+
+/// Whether a row `height` high on the screen is small under the limit `compact_below`; a caption row never is.
+pub(super) fn small_row(caption: bool, height: f32, compact_below: f32) -> bool {
+    !caption && height < compact_below - HEIGHT_ROUNDING
 }
 
 /// What a press on a locked track's clips does, app-wide. An app sets it once at its root (`RootEnv::values`).
@@ -522,6 +549,8 @@ impl ClipLook {
             cut: cx.color(tokens.color.text.on_strong),
             dash: (tokens.stroke.dash, tokens.stroke.dash_gap),
             lines: ValueLineLook::of(cx),
+            // design: allow[raw-colour/const](the hidden-keys box and a small row's clip line and transition bar read on every label colour)
+            hidden: (cx.color(Rgba::BLACK), cx.color(Rgba::WHITE)),
             // A video editor's is as light as the name: the accent would vanish on a clip of the accent's own hue.
             outline: cx.color(if video { tokens.color.text.on_strong } else { tokens.color.accent.solid }),
             separator: cx.color(tokens.color.surface.canvas),
@@ -899,15 +928,29 @@ pub struct ClipLane<'a> {
     #[prop(optional)]
     in_out: Option<TimeRange>,
     clip_line: Option<&'a dyn Fn(ClipId) -> Option<ValueLineInfo<'a>>>,
+    /// A row lower than this many points is small: each clip shows its fill and its name, centred in the clip's
+    /// height, and a line down its start that stands out between neighbours of one fill (a clip 8 points wide or
+    /// narrower keeps the hairline). Value lines, their keys and the hidden-key boxes are neither painted nor worked
+    /// there, and no through edit is marked. A transition is a bar along the bottom of the clips that takes presses in the row's lowest 10 points, and
+    /// [`transition_content`](Self::transition_content) is not asked there. In a panel's last video row, while the
+    /// pane divider is shown next to it, the bar and the foot of those points stand above the divider's hit bar. Caption rows keep their
+    /// look. `0.0`, the default, makes no row small.
+    #[prop(quantity = "points")]
+    compact_below: f32,
+    /// How many keys the trim of each clip without a line hides before its start and past its end: the clip marks its
+    /// top corners with them. A clip with a line takes the line's [`ValueLineInfo::hidden_keys`].
+    #[prop]
+    hidden_keys: Option<&'a dyn Fn(ClipId) -> (u32, u32)>,
     track_line: Option<ValueLineInfo<'a>>,
     /// The transitions over the lane's cuts, run by [`TransitionSpans`] with the lane's snap targets.
     #[prop]
     transitions: &'a [TransitionInfo],
-    /// Paints a transition in place of the lane's own box.
+    /// Paints a transition in place of the lane's own box, except on a small row
+    /// ([`compact_below`](Self::compact_below)).
     #[prop]
     transition_content: Option<TransitionContent<'a>>,
     /// The clips whose start is a through edit: each is marked at its start, and with a panel key is a node keyed
-    /// `<key>.throughEdit.<id>`.
+    /// `<key>.throughEdit.<id>`. A small row ([`compact_below`](Self::compact_below)) marks none.
     #[prop]
     through_edits: &'a [ClipId],
     /// The panel's automation key: each clip's node is keyed `<key>.clip.<id>`, not under its track row's key.
@@ -932,6 +975,9 @@ pub struct ClipLane<'a> {
     events: ClipLaneEvents,
     /// The lane on its own's gesture event of the pass.
     edit: Option<EditEvent<ClipEdit>>,
+    /// How far up from the lane's bottom the pane divider's hit bar reaches, in the row next to it while the divider is
+    /// shown: a small row's transition bar and its presses end there.
+    pub(super) under_divider: f32,
 }
 
 /// Which clips can touch each side of a cut. A sole owner is excluded from
@@ -1013,6 +1059,8 @@ impl<'a> ClipLane<'a> {
             gap: None,
             in_out: None,
             clip_line: None,
+            hidden_keys: None,
+            compact_below: 0.0,
             track_line: None,
             transitions: &[],
             through_edits: &[],
@@ -1023,6 +1071,7 @@ impl<'a> ClipLane<'a> {
             editing: true,
             events: ClipLaneEvents::default(),
             edit: None,
+            under_divider: 0.0,
         }
         .label(label)
         .ltr_axis()
@@ -1053,6 +1102,17 @@ impl<'a> ClipLane<'a> {
         self
     }
 
+    /// The counts of `clip` for its corners: its line's where it shows one, else the host's.
+    fn hidden_counts(&self, clip: ClipId, line: Option<&ValueLine<'_>>, look: &ClipLook) -> [u32; 2] {
+        match line {
+            Some(line) => line.hidden_keys(&look.lines),
+            None => self.hidden_keys.map_or([0, 0], |counts| {
+                let (before, after) = counts(clip);
+                [before, after]
+            }),
+        }
+    }
+
     fn geometry<'g>(&'g self, axis: &'g TimeAxis, lane: Rect, look: &ClipLook) -> Lane<'g> {
         Lane {
             clips: &self.clips,
@@ -1069,18 +1129,23 @@ impl<'a> ClipLane<'a> {
             tolerance: look.snap_reach,
             name_band: look.name_band,
             least_picture: look.zones.edge,
+            compact: self.compact(lane.height()),
         }
+    }
+
+    /// Whether a lane `height` high is a small row ([`compact_below`](Self::compact_below)).
+    fn compact(&self, height: f32) -> bool {
+        small_row(self.fill == ClipFill::Caption, height, self.compact_below)
     }
 
     /// The value lines the lane hosts, each with its owner and the band it is drawn in: the track's line across the
     /// lane, which hides the clip lines, else each visible clip's line over its body. Either lies under the clips' name
     /// band, so a level stands at the same height on a track's line as on a clip's, as production drew both.
     fn value_lines(&self, geometry: &Lane<'_>) -> Vec<(LineOwner, ValueLineInfo<'a>, Rect)> {
-        // A line measures its times from its band's left, so a band is the lane's width over the height under the name
-        // band (the whole height where it is too short for both), so a press on a clip's name is the clip's.
-        let band = |body: Rect| {
-            line_band(body.with_min_x(geometry.lane.left()).with_max_x(geometry.lane.right()), geometry.name_band, geometry.least_picture)
-        };
+        if geometry.compact {
+            return Vec::new();
+        }
+        let band = |body: Rect| geometry.line_band(body);
         if let Some(info) = &self.track_line {
             return geometry.track.map(|track| vec![(LineOwner::Track(track), info.clone(), band(geometry.lane))]).unwrap_or_default();
         }
@@ -1088,13 +1153,34 @@ impl<'a> ClipLane<'a> {
         self.clips.iter().filter_map(|clip| Some((LineOwner::Clip(clip.id), line_of(clip.id)?, band(geometry.body(clip)?)))).collect()
     }
 
-    /// The transition spans, with the lane's snap targets.
-    fn spans(&self) -> TransitionSpans<'a> {
-        TransitionSpans::new(self.transitions).snap(self.snap).grid(self.grid).content(self.transition_content.clone())
+    /// What `clip` says of the keys its trim hides; `None` for a clip that hides none.
+    fn hidden_words(&self, geometry: &Lane<'_>, clip: &ClipInfo<'_>, look: &ClipLook, words: &TimelineWords) -> Option<String> {
+        let info = self.clip_line.filter(|_| self.track_line.is_none()).and_then(|line_of| line_of(clip.id));
+        let body = geometry.body(clip)?;
+        let line = info.map(|info| ValueLine::new(LineOwner::Clip(clip.id), info, geometry.line_band(body)));
+        let [before, after] = self.hidden_counts(clip.id, line.as_ref(), look);
+        let said: Vec<String> = [(before, &words.hidden_keys_before), (after, &words.hidden_keys_after)]
+            .into_iter()
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, template)| template.fill(&[("count", count.to_string().as_str())]))
+            .collect();
+        (!said.is_empty()).then(|| said.join(", "))
+    }
+
+    /// The transition spans of a lane `height` high, with the lane's snap targets.
+    fn spans(&self, height: f32) -> TransitionSpans<'a> {
+        let spans = TransitionSpans::new(self.transitions).snap(self.snap).grid(self.grid).content(self.transition_content.clone());
+        spans.small(self.compact(height), self.under_divider)
     }
 
     /// The transition occupies the lower part of a clip row, leaving the name and edge-grab band above it.
-    fn transition_row(lane: Rect, look: &ClipLook) -> Rect {
+    /// On a small row only the lowest points, under the bar, so the clip keeps the rest; beside the pane divider they
+    /// end above its hit bar.
+    fn transition_row(&self, lane: Rect, look: &ClipLook) -> Rect {
+        if self.compact(lane.height()) {
+            let strip = lane.with_min_y((lane.bottom() - SMALL_TRANSITION_GRAB).max(lane.top()));
+            return strip.with_max_y(lane.bottom() - self.under_divider);
+        }
         let top = (lane.top() + look.name_band).min(lane.center().y);
         Rect::from_min_max(pos2(lane.left(), top), lane.max)
     }
@@ -1199,13 +1285,13 @@ impl<'a> ClipLane<'a> {
             }
         }
         if !self.transitions.is_empty() {
-            self.spans().parts(Self::transition_row(lane, look), axis, look, cx);
+            self.spans(lane.height()).parts(self.transition_row(lane, look), axis, look, cx);
         }
     }
 
     /// One AccessKit button per visible clip, and the nodes of the value lines whose parts [`parts`](Self::parts)
     /// declares.
-    pub(super) fn lane_access(&self, access: &mut Access, lane: Rect, axis: &TimeAxis, look: &ClipLook) {
+    pub(super) fn lane_access(&self, access: &mut Access, lane: Rect, axis: &TimeAxis, look: &ClipLook, words: &TimelineWords) {
         let geometry = self.geometry(axis, lane, look);
         for clip in self.clips.iter().filter(|clip| geometry.body(clip).is_some()) {
             let node = access.node(CLIP.at(clip.id.0), craft_ui::contract::Role::BUTTON);
@@ -1218,6 +1304,9 @@ impl<'a> ClipLane<'a> {
             value.push(' ');
             append_time(&mut value, clip.range.duration, &axis.format);
             node.value(value);
+            if let Some(hidden) = self.hidden_words(&geometry, clip, look, words) {
+                node.description = Some(hidden);
+            }
         }
         // A copy's ghost has no parts: its node takes its bounds from the drawn body.
         for (clip, body) in self.copies.iter().filter_map(|clip| Some((clip, geometry.body(clip)?))) {
@@ -1246,7 +1335,7 @@ impl<'a> ClipLane<'a> {
             }
         }
         if !self.locked {
-            self.spans().access(access, Self::transition_row(lane, look), axis, look, self.panel_key);
+            self.spans(lane.height()).access(access, self.transition_row(lane, look), axis, look, self.panel_key);
         }
         if !self.locked && self.tool.works_lines() {
             for (owner, info, band) in self.value_lines(&geometry) {
@@ -1302,7 +1391,7 @@ impl<'a> ClipLane<'a> {
             }
         }
         if !self.locked {
-            events.transitions = self.spans().update(Self::transition_row(lane, look), axis, look, cx);
+            events.transitions = self.spans(lane.height()).update(self.transition_row(lane, look), axis, look, cx);
             // A span's own secondary click (`TransitionSpanEvents::context`) opens the transition's menu.
             events.context = events.transitions.context.map(|(id, rect, pointer)| (ContextTarget::Transition(id), rect, pointer));
         }
@@ -1652,7 +1741,7 @@ impl<'a> ClipLane<'a> {
         let hairline = ui.content_painter(cx).stroke_width(StrokeWidth::Hairline);
         // A copy's ghost paints after the clips, over the ones it lands on.
         let shown = self.clips.iter().map(|clip| (clip, false)).chain(self.copies.iter().map(|clip| (clip, true)));
-        let faces: Vec<(&ClipInfo<'_>, bool, Rect, ClipFace)> =
+        let mut faces: Vec<(&ClipInfo<'_>, bool, Rect, ClipFace)> =
             shown.filter_map(|(clip, ghost)| Some((clip, ghost, geometry.body(clip)?, geometry.face(clip, fill_of(clip), hairline)))).collect();
         let lines: Vec<(LineOwner, ValueLine<'_>)> =
             self.value_lines(&geometry).into_iter().map(|(owner, info, band)| (owner, ValueLine::new(owner, info, band))).collect();
@@ -1662,16 +1751,37 @@ impl<'a> ClipLane<'a> {
             .iter()
             .map(|(clip, ghost, _, _)| clip_lines.next_if(|(owner, _)| !*ghost && *owner == LineOwner::Clip(clip.id)).map(|(_, line)| line))
             .collect();
+        // The corners of the keys each clip's trim hides: its line's counts where it shows one, else the host's; a copy's
+        // ghost has none.
+        let corners: Vec<[Option<hidden_keys::Mark>; 2]> = faces
+            .iter_mut()
+            .zip(&face_lines)
+            .map(|((clip, ghost, _, face), line)| {
+                if *ghost || geometry.compact {
+                    return [None, None];
+                }
+                let whole = geometry.whole(clip);
+                let marks = hidden_keys::marks(whole.width(), whole.height(), look.name_band, self.hidden_counts(clip.id, *line, look));
+                face.clear_band = hidden_keys::clear(face.name_band, whole, marks);
+                marks
+            })
+            .collect();
         let ranges: Vec<TimeRange> = faces.iter().map(|(clip, ..)| clip.range).collect();
         let has_line: Vec<bool> = face_lines.iter().map(Option::is_some).collect();
         let mut on_top = LinesOnTop::default();
+        let outline_width = if look.video { StrokeWidth::Thick } else { StrokeWidth::Medium };
+        let paint_line = |ui: &PaintUi<'_>, i: usize| {
+            if let Some(line) = face_lines[i] {
+                line.paint(ui, axis, &look.lines, cx);
+            }
+        };
         {
             let draw = ui.draw();
             // Each clip paints whole, in the model's order, so a later clip covers an earlier one where they meet: a
             // clip a drag carries over another, which the model lists last, hides the one under it and that one's line.
             for i in paint_order(&ranges, &has_line) {
                 let (clip, ghost, body, face) = &faces[i];
-                on_top.covered_by(clip.range, |_, _, line: &ValueLine<'_>| line.paint(ui, axis, &look.lines, cx));
+                on_top.covered_by(clip.range, |_, _, under: usize| paint_line(ui, under));
                 // A ghost shares its clip's id, so it paints in no part's state: the clip's hover is not its own.
                 let face_draw = if *ghost { ui.draw() } else { ui.draw_part(CLIP.at(clip.id.0)) };
                 face_draw.data_fill(&PaintShape::Rect(*body, CornerRadius::ZERO), fill_of(clip));
@@ -1680,12 +1790,18 @@ impl<'a> ClipLane<'a> {
                 }
                 // A video editor's name stands in the clip's name band, from the part of the clip in view; the standard
                 // one a pad in from the clip's top, in the rest of its height.
-                let room = if look.video {
+                let room = if look.video || geometry.compact {
                     let band = face.name_band;
                     Rect::from_min_max(pos2(body.left() + look.pad, band.top()), pos2(body.right() - look.pad, band.bottom()))
                 } else {
                     Rect::from_min_max(pos2(body.left() + look.pad, body.top() + look.pad), pos2(body.right() - look.pad, body.bottom()))
                 };
+                // The name keeps its pad beside a corner box, as it does beside the clip's own side.
+                let whole = geometry.whole(clip);
+                let [start, end] = corners[i];
+                let left = start.map_or(room.left(), |mark| room.left().max(whole.left() + mark.width + look.pad));
+                let right = end.map_or(room.right(), |mark| room.right().min(whole.right() - mark.width - look.pad));
+                let room = room.with_min_x(left).with_max_x(right);
                 if room.width() > 0.0 {
                     let name_color = if self.output_off && self.fill == ClipFill::Caption {
                         cx.resolve(&Stateful::new(name_look.off.disabled))
@@ -1698,9 +1814,14 @@ impl<'a> ClipLane<'a> {
                     let name = TextRun::new(clip.name).role(TypeRole::Caption).color(name_color).elide();
                     face_draw.text(room, &name);
                 }
-                if geometry.axis.x_of(clip.range.start, lane.left()) >= lane.left() {
-                    draw.stroke(&PaintShape::Path(vec![body.left_top(), body.left_bottom()]), StrokeWidth::Hairline, look.separator);
+                // Over the content and the name, under the clip's own strokes, the lines and the transitions.
+                for (mark, at_end) in corners[i].into_iter().zip([false, true]) {
+                    if let Some(mark) = mark {
+                        let (black, white) = look.hidden;
+                        draw.clipped(*body, |draw| hidden_keys::paint(draw, whole, at_end, mark, look.name_band, black, white));
+                    }
                 }
+                geometry.paint_start_line(&draw, clip, *body, look);
                 if let Some(edge) = look.edge {
                     // A clip that runs on past an end of the lane has no side there, as it has no line at its start.
                     let starts_in = geometry.axis.x_of(clip.range.start, lane.left()) >= lane.left();
@@ -1728,13 +1849,12 @@ impl<'a> ClipLane<'a> {
                         draw.stroke(&PaintShape::Path(path), StrokeWidth::Hairline, edge);
                     });
                 }
-                if let Some(line) = face_lines[i] {
-                    on_top.add(clip.range, line);
+                if face_lines[i].is_some() {
+                    on_top.add(clip.range, i);
                 }
                 // A ghost is outlined as a selected clip is, as production drew the copy a drag will make.
                 if *ghost || self.selection.contains(&clip.id) {
-                    let width = if look.video { StrokeWidth::Thick } else { StrokeWidth::Medium };
-                    draw.stroke(&PaintShape::Rect(*body, CornerRadius::ZERO), width, look.outline);
+                    draw.stroke(&PaintShape::Rect(*body, CornerRadius::ZERO), outline_width, look.outline);
                 }
             }
             if let Some(range) = self.in_out.and_then(|range| geometry.span(range)) {
@@ -1755,8 +1875,10 @@ impl<'a> ClipLane<'a> {
             self.paint_through_edits(&draw, &geometry, look);
         }
         // Last the lines no clip covers, over all the clips: a key at a clip's end reaches past it, over the next one.
-        let track_lines = lines.iter().filter(|(owner, _)| matches!(owner, LineOwner::Track(_))).map(|(_, line)| line);
-        for line in on_top.lines().chain(track_lines) {
+        for i in on_top.lines() {
+            paint_line(ui, i);
+        }
+        for (_, line) in lines.iter().filter(|(owner, _)| matches!(owner, LineOwner::Track(_))) {
             line.paint(ui, axis, &look.lines, cx);
         }
         // The selected edit points' brackets lie under the transitions, which shade them, as production painted them
@@ -1766,7 +1888,7 @@ impl<'a> ClipLane<'a> {
             geometry.brackets(&draw, point.clip, point.edge, point.kind, look);
         }
         if !self.transitions.is_empty() {
-            self.spans().paint(ui, Self::transition_row(lane, look), axis, look, cx);
+            self.spans(lane.height()).paint(ui, self.transition_row(lane, look), axis, look, cx);
         }
         let draw = ui.draw();
         self.paint_hover_bracket(&draw, &geometry, look, cx);
@@ -1798,8 +1920,11 @@ impl<'a> ClipLane<'a> {
     }
 
     /// The mark of each listed through edit whose cut is in view: the clip whose start the cut is, and the bounds of
-    /// the bow-tie centred on the cut, half way down the clip.
+    /// the bow-tie centred on the cut, half way down the clip. A small row has none.
     fn through_marks(&self, geometry: &Lane<'_>, look: &ClipLook) -> Vec<(ClipId, Rect)> {
+        if geometry.compact {
+            return Vec::new();
+        }
         self.through_edits
             .iter()
             .filter_map(|&id| {
@@ -1896,6 +2021,9 @@ impl<'a> ClipLane<'a> {
     }
 }
 
+/// The height of the strip along the bottom of a small row that is a transition's.
+const SMALL_TRANSITION_GRAB: f32 = 10.0;
+
 /// The word that names a lane shown on its own.
 const CLIP_LANE_WORD: &str = "timeline.clipLane";
 
@@ -1983,7 +2111,7 @@ impl Component for ClipLane<'_> {
 
     fn access(&self, access: &mut Access, cx: &Cx<'_, Self>) {
         if let Some(axis) = time_axis(&cx.env) {
-            self.lane_access(access, cx.rect, &axis, &cx.style.clip);
+            self.lane_access(access, cx.rect, &axis, &cx.style.clip, &cx.words::<TimelineWords>());
         }
     }
 
@@ -2083,6 +2211,8 @@ struct Lane<'a> {
     /// The least height left under the name band for a picture of its own: a hit target, so the value line drawn there
     /// can be pressed clear of the row's edge.
     least_picture: f32,
+    /// Whether the row is small: its clips show only their fill and name.
+    compact: bool,
 }
 
 impl Lane<'_> {
@@ -2105,6 +2235,13 @@ impl Lane<'_> {
     /// lands on a frame of the view, which every track can be cut at; else on the lane's own grid.
     fn razor_snap(&self, t: Tick, all_tracks: bool) -> Tick {
         if all_tracks { self.axis.format.rate.snap_nearest(t) } else { self.rate_snap(t) }
+    }
+
+    /// The band the value line over `body` is drawn in. A line measures its times from its band's left, so a band is
+    /// the lane's width over the height under the name band (the whole height where it is too short for both), so a
+    /// press on a clip's name is the clip's.
+    fn line_band(&self, body: Rect) -> Rect {
+        line_band(body.with_min_x(self.lane.left()).with_max_x(self.lane.right()), self.name_band, self.least_picture)
     }
 
     /// A clip's block over the lane's full height, whole.
@@ -2133,6 +2270,26 @@ impl Lane<'_> {
         span.is_positive().then_some(span)
     }
 
+    /// The line down a clip's start, where that is in view. A small row has no picture or wave to tell neighbours of
+    /// one fill apart by, so its line is a dark one with a faint light one beside it, both inside the clip. A clip too
+    /// narrow for them keeps the hairline, which leaves its fill to be seen.
+    fn paint_start_line(&self, draw: &Draw<'_>, clip: &ClipInfo<'_>, body: Rect, look: &ClipLook) {
+        let starts = self.axis.x_of(clip.range.start, self.lane.left());
+        if starts < self.lane.left() {
+            return;
+        }
+        let wide = self.whole(clip).width() > SMALL_LINE_OVER;
+        if !self.compact || !wide {
+            draw.stroke(&PaintShape::Path(vec![body.left_top(), body.left_bottom()]), StrokeWidth::Hairline, look.separator);
+            return;
+        }
+        let strip = |from: f32, to: f32| PaintShape::Rect(Rect::from_x_y_ranges(from..=to, body.y_range()), CornerRadius::ZERO);
+        let (black, white) = look.hidden;
+        let light = starts + SMALL_LINE_DARK;
+        draw.fill(&strip(starts, light), black);
+        draw.faded(Opacity::DISABLED, |draw| draw.fill(&strip(light, light + SMALL_LINE_LIGHT), white));
+    }
+
     /// What the lane gives a clip's content: the name band at the top and the picture below it on a body that
     /// [`splits`](Self::splits); on a shorter body the picture is the whole body inset by a `hairline`, with the band at
     /// its top, so the name is drawn over the picture.
@@ -2143,13 +2300,27 @@ impl Lane<'_> {
         let (view, lane_left) = (self.axis.view, self.lane.left());
         let band = self.name_band;
         let top_band = |of: Rect| Rect::from_min_max(of.min, pos2(of.max.x, (of.top() + band).min(of.bottom())));
+        if self.compact {
+            // The whole clip is its name's: the name and a host's badge stand in its middle.
+            let width = whole.width() * scale;
+            return ClipFace { fill, name_band: whole, clear_band: whole, picture: whole, compact: true, settled_width: width, view, lane_left };
+        }
         if self.splits(whole.height()) {
             let name_band = top_band(whole);
             let picture = Rect::from_min_max(pos2(whole.left(), name_band.bottom()), whole.max);
-            ClipFace { fill, name_band, picture, settled_width: picture.width() * scale, view, lane_left }
+            ClipFace { fill, name_band, clear_band: name_band, picture, compact: false, settled_width: picture.width() * scale, view, lane_left }
         } else {
             let picture = whole.shrink(hairline);
-            ClipFace { fill, name_band: top_band(picture), picture, settled_width: picture.width() * scale, view, lane_left }
+            ClipFace {
+                fill,
+                name_band: top_band(picture),
+                clear_band: top_band(picture),
+                picture,
+                compact: false,
+                settled_width: picture.width() * scale,
+                view,
+                lane_left,
+            }
         }
     }
 

@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use craft_behavior::{CancelReason, Cursor, CursorBadge, CursorIcon, EditEvent, Mixed, PaintedCursor, SelectionChange};
-use craft_timeline::ui::{ContextTarget, LineKey, LineOwner, Timeline, TimelineEdit, TimelineTool, ValueLineEdit};
+use craft_timeline::ui::{ClipFace, ContextTarget, LineKey, LineOwner, Timeline, TimelineEdit, TimelineTool, TransitionInfo, ValueLineEdit};
 use craft_timeline::{
     ClipId, ClipInfo, FrameRate, Tick, TimeFormat, TimeRange, TimeView, TimelineModel, TrackId, TrackInfo, TrackKind, ValueKey, ValueLineInfo,
 };
@@ -50,6 +50,14 @@ struct Model {
     next: Option<(f64, f64)>,
     /// The host moves the selected keys together.
     together: bool,
+    /// The keys the clip line says its trim hides before the start and past the end.
+    hidden: (u32, u32),
+    /// The clip's name, where not "alpha".
+    long_name: Option<String>,
+    /// The transitions of the clip's track.
+    transitions: Vec<TransitionInfo>,
+    /// What kind of track A1 is.
+    kind: TrackKind,
 }
 
 impl Model {
@@ -83,7 +91,7 @@ impl TimelineModel for Model {
     fn tracks(&self) -> Vec<TrackInfo<'_>> {
         vec![TrackInfo {
             id: A1,
-            kind: TrackKind::Audio,
+            kind: self.kind,
             name: "A1",
             height: self.height,
             depth: 0,
@@ -108,7 +116,11 @@ impl TimelineModel for Model {
         let clip = |id, name, range| ClipInfo { id, track: A1, range, name, label: None, enabled: true, source: None, ..Default::default() };
         let over = self.over.map(|(start, end)| clip(ClipId(2), "beta", TimeRange::from_bounds(seconds(start), seconds(end))));
         let next = self.next.map(|(start, end)| clip(ClipId(3), "gamma", TimeRange::from_bounds(seconds(start), seconds(end))));
-        std::iter::once(clip(ALPHA, "alpha", range)).chain(over).chain(next).collect()
+        std::iter::once(clip(ALPHA, self.long_name.as_deref().unwrap_or("alpha"), range)).chain(over).chain(next).collect()
+    }
+
+    fn transitions(&self, track: TrackId, _: TimeRange) -> Vec<TransitionInfo> {
+        if track == A1 { self.transitions.clone() } else { Vec::new() }
     }
 
     fn selection(&self) -> &[ClipId] {
@@ -122,13 +134,17 @@ impl TimelineModel for Model {
                 Some(text) => line.text(text),
                 None => line,
             };
-            let line = line.shift_locks_axis(!self.shift_taken).moves_selected(self.together);
+            let line = line.shift_locks_axis(!self.shift_taken).moves_selected(self.together).hidden_keys(self.hidden.0, self.hidden.1);
             self.key_cover.map_or(line.clone(), |cover| line.keys_hide_past(cover))
         })
     }
 
     fn track_line(&self, track: TrackId) -> Option<ValueLineInfo<'_>> {
         (track == A1 && self.on_track).then(|| ValueLineInfo::new(&self.points, &self.keys, "timeline.track.1.volume").name("Track volume"))
+    }
+
+    fn clip_hidden_keys(&self, clip: ClipId) -> (u32, u32) {
+        if clip == ALPHA && self.no_line { self.hidden } else { (0, 0) }
     }
 
     fn selected_line_keys(&self) -> Vec<LineKey> {
@@ -144,6 +160,10 @@ impl TimelineModel for Model {
 struct Seen {
     edits: Vec<TimelineEdit>,
     tool: TimelineTool,
+    /// The face of each clip the content painter was given.
+    faces: Rc<RefCell<Vec<ClipFace>>>,
+    /// The row height under which the panel's rows are small.
+    compact_below: f32,
     /// Every pass of a frame runs twice: the second pass gets none of the frame's input.
     twice: bool,
 }
@@ -169,6 +189,10 @@ fn panel_at(view: TimeView) -> (Fixture, Rc<RefCell<Model>>, Rc<RefCell<Seen>>) 
         over: None,
         next: None,
         together: false,
+        hidden: (0, 0),
+        long_name: None,
+        transitions: Vec::new(),
+        kind: TrackKind::Audio,
     };
     model.redraw();
     let model = Rc::new(RefCell::new(model));
@@ -179,7 +203,12 @@ fn panel_at(view: TimeView) -> (Fixture, Rc<RefCell<Model>>, Rc<RefCell<Seen>>) 
         if seen.twice && ui.ctx().current_pass_index() == 0 {
             ui.ctx().request_discard("the frame runs twice");
         }
-        let out = Timeline::new("Timeline", &mut *model).tool(seen.tool).show(ui);
+        let faces = seen.faces.clone();
+        let out = Timeline::new("Timeline", &mut *model)
+            .tool(seen.tool)
+            .compact_below(seen.compact_below)
+            .content(move |_, face, _, _| faces.borrow_mut().push(face.clone()))
+            .show(ui);
         for edit in &out.edits {
             match edit {
                 TimelineEdit::Select { change: SelectionChange::Set(clips), .. } => model.selection = clips.clone(),
@@ -1452,4 +1481,418 @@ fn option_shows_the_adding_pen_and_a_locked_track_none() {
     model.borrow_mut().locked = true;
     fixture.settle();
     assert!(!matches!(pointer_at(&mut fixture, on_line), Some(Cursor::Painted(_))), "a locked track takes no key");
+}
+
+/// What a frame paints of the marks of hidden keys: the black boxes from left to right, and every text.
+fn painted_marks(fixture: &mut Fixture) -> (Vec<Rect>, Vec<String>) {
+    fn walk(shape: &Shape, boxes: &mut Vec<Rect>, texts: &mut Vec<String>) {
+        match shape {
+            Shape::Vec(children) => children.iter().for_each(|child| walk(child, boxes, texts)),
+            Shape::Rect(face) if face.fill == Color32::BLACK && face.rect.width() > 2.5 => boxes.push(face.rect),
+            Shape::Text(text) => texts.push(text.galley.text().to_owned()),
+            _ => {}
+        }
+    }
+    let (mut boxes, mut texts) = (Vec::new(), Vec::new());
+    let mut painted = fixture.frame(Vec::new()).take_paint().expect("a painted frame");
+    painted.shapes.iter().for_each(|clipped| walk(&clipped.shape, &mut boxes, &mut texts));
+    painted.textures_delta.clear();
+    boxes.sort_by(|a, b| a.left().total_cmp(&b.left()));
+    (boxes, texts)
+}
+
+/// The hidden-keys marks sit at the clip's own ends, inside it, the name clears the left one, and neither changes what
+/// takes a press.
+#[trial]
+fn hidden_keys_mark_the_clips_corners_without_taking_its_presses() {
+    let (mut fixture, model, seen) = panel();
+    let name = |fixture: &Fixture, text: &str| fixture.texts().iter().find(|run| run.text == text).map(|run| run.rect.left());
+    fixture.record_paint();
+    // Tall enough for a name band over the line.
+    model.borrow_mut().height = Some(60.0);
+    fixture.settle();
+    let clip = fixture.by_label("alpha").expect("the clip is in view").rect;
+    let at = name(&fixture, "alpha").expect("the clip's name");
+    assert!(painted_marks(&mut fixture).0.is_empty(), "nothing is hidden, nothing is drawn");
+
+    model.borrow_mut().hidden = (2, 13);
+    fixture.settle();
+    assert_eq!(fixture.by_label("alpha").expect("the clip").rect, clip, "the clip's hit area is as it was");
+    let boxes = painted_marks(&mut fixture).0;
+    assert_eq!(boxes.len(), 2, "one box at each end: {boxes:?}");
+    assert!(boxes.iter().all(|boxed| clip.expand(0.5).contains_rect(*boxed)), "inside the clip: {boxes:?} in {clip:?}");
+    let texts = painted_marks(&mut fixture).1;
+    assert!(texts.iter().any(|text| text == "2") && texts.iter().any(|text| text == "+9"), "each box holds its count: {texts:?}");
+    let moved = name(&fixture, "alpha").expect("the clip's name");
+    assert!((moved - at - boxes[0].width()).abs() < 1.0, "the name moves right by the left box: {at} to {moved}");
+    let node = fixture.by_label("alpha").expect("the clip").node;
+    let described = fixture.tree().description_of(node);
+    assert_eq!(described, Some("Keyframes hidden before the start: 2, Keyframes hidden after the end: 13"));
+
+    // A press on the box still picks the clip.
+    fixture.click_at(boxes[1].center());
+    assert!(seen.borrow().edits.iter().any(|edit| matches!(edit, TimelineEdit::Select { .. })), "{:?}", seen.borrow().edits);
+}
+
+/// A clip that shows no line (a picture clip) takes its counts from the model, is marked in the same way, and says
+/// them.
+#[trial]
+fn a_clip_without_a_line_is_marked_with_the_models_counts() {
+    let (mut fixture, model, _) = panel();
+    fixture.record_paint();
+    {
+        let mut model = model.borrow_mut();
+        (model.no_line, model.hidden) = (true, (3, 0));
+    }
+    for height in [60.0, 40.0] {
+        model.borrow_mut().height = Some(height);
+        fixture.settle();
+        let (boxes, texts) = painted_marks(&mut fixture);
+        assert!(boxes.len() == 1 && boxes[0].width() > 30.0, "one full box at the start, height {height}: {boxes:?}");
+        let clip = fixture.by_label("alpha").expect("the clip").rect;
+        assert!((boxes[0].left() - clip.left()).abs() < 0.5, "at the start: {boxes:?} in {clip:?}");
+        assert!(texts.iter().any(|text| text == "3"), "{texts:?}");
+        let node = fixture.by_label("alpha").expect("the clip").node;
+        assert_eq!(fixture.tree().description_of(node), Some("Keyframes hidden before the start: 3"));
+    }
+}
+
+/// A row lower than the limit shows its clips' fill and name alone, the name centred in the clip: no line, no keys, no
+/// box. One point higher everything is there.
+#[trial]
+fn a_small_row_shows_only_the_clip_and_its_name() {
+    let (mut fixture, model, seen) = panel();
+    fixture.record_paint();
+    seen.borrow_mut().compact_below = 37.0;
+    model.borrow_mut().hidden = (1, 1);
+    for height in [37.0, 36.0, 24.0] {
+        model.borrow_mut().height = Some(height);
+        fixture.settle();
+        seen.borrow().faces.borrow_mut().clear();
+        let clip = fixture.by_label("alpha").expect("the clip").rect;
+        let name = fixture.texts().iter().find(|run| run.text == "alpha").expect("the clip's name").rect;
+        let boxes = painted_marks(&mut fixture).0;
+        let small = height < 37.0;
+        assert_eq!(fixture.tree().find_key("timeline.clip.1.volume").is_empty(), small, "the line at height {height}");
+        assert_eq!(boxes.len(), if small { 0 } else { 2 }, "the boxes at height {height}: {boxes:?}");
+        let face = seen.borrow().faces.borrow().last().expect("the content painter ran").clone();
+        assert_eq!(face.compact, small, "what the host is told at height {height}");
+        if small {
+            assert!((name.center().y - clip.center().y).abs() <= 1.5, "height {height}: name {name:?} in {clip:?}");
+            for (what, rect) in [("name band", face.name_band), ("clear band", face.clear_band), ("picture", face.picture)] {
+                let whole = (rect.min - clip.min).length() < 0.5 && (rect.max - clip.max).length() < 0.5;
+                assert!(whole, "height {height}: the {what} is the whole clip: {rect:?}, {clip:?}");
+            }
+        }
+    }
+}
+
+/// On a small row what is not painted takes no pointer: a press where the line and a key would stand picks the clip,
+/// and the Pen adds no key there.
+#[trial]
+fn a_small_rows_hidden_line_takes_no_pointer() {
+    let (mut fixture, model, seen) = panel();
+    model.borrow_mut().height = Some(36.0);
+    fixture.settle();
+    // Where the line and a key of it stand while the row shows them.
+    let place = Place::of(&fixture);
+    let (key, level) = (place.at(3.0), place.at(4.0));
+    seen.borrow_mut().compact_below = 37.0;
+    for tool in [TimelineTool::Selection, TimelineTool::Pen] {
+        seen.borrow_mut().tool = tool;
+        seen.borrow_mut().edits.clear();
+        model.borrow_mut().selection.clear();
+        fixture.settle();
+        for at in [key, level] {
+            fixture.click_at(at);
+            fixture.settle();
+        }
+        fixture.drag_hold_at(level, vec2(0.0, -6.0));
+        fixture.release_at(level + vec2(0.0, -6.0));
+        fixture.settle();
+        assert!(line_events(&seen.borrow()).is_empty(), "{tool:?}: {:?}", line_events(&seen.borrow()));
+        if tool == TimelineTool::Selection {
+            assert!(seen.borrow().edits.iter().any(|edit| matches!(edit, TimelineEdit::Select { .. })), "the press picks the clip");
+        }
+    }
+}
+
+/// A Pen box swept over a small row takes none of the keys the row does not show. A caption row lower than the limit
+/// is not small: it shows its line, and the box takes its key.
+#[trial]
+fn a_pen_box_on_a_small_row_selects_no_hidden_key() {
+    let (mut fixture, model, seen) = panel();
+    model.borrow_mut().height = Some(36.0);
+    seen.borrow_mut().tool = TimelineTool::Pen;
+    fixture.settle();
+    let clip = fixture.by_label("alpha").expect("the clip").rect;
+    let x = |at: f64| clip.left() + (at - CLIP_START) as f32 * POINTS_PER_SECOND as f32;
+    let (from, to) = (pos2(x(2.5), clip.top() + 2.0), pos2(x(3.5), clip.bottom() - 2.0));
+    let (audio, caption) = (TrackKind::Audio, TrackKind::Caption);
+    for (kind, compact_below, want) in [(audio, 0.0, vec![3.0]), (audio, 37.0, Vec::new()), (caption, 0.0, vec![3.0]), (caption, 37.0, vec![3.0])] {
+        model.borrow_mut().kind = kind;
+        seen.borrow_mut().compact_below = compact_below;
+        for key in &mut model.borrow_mut().keys {
+            key.selected = false;
+        }
+        fixture.settle();
+        fixture.drag_hold_at(from, to - from);
+        fixture.frame(vec![pointer::moved(to)]);
+        fixture.release_at(to);
+        fixture.settle();
+        assert_eq!(selected(&model), want, "a box on a {kind:?} row, rows small below {compact_below}");
+    }
+}
+
+/// Every dark filled rect painted: a small row's lines down its clips' starts, where no clip hides a key.
+fn dark_rects(fixture: &mut Fixture) -> Vec<Rect> {
+    fn walk(shape: &Shape, found: &mut Vec<Rect>) {
+        match shape {
+            Shape::Vec(children) => children.iter().for_each(|child| walk(child, found)),
+            Shape::Rect(face) if face.fill == Color32::BLACK => found.push(face.rect),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    let mut painted = fixture.frame(Vec::new()).take_paint().expect("a painted frame");
+    painted.shapes.iter().for_each(|clipped| walk(&clipped.shape, &mut found));
+    painted.textures_delta.clear();
+    found
+}
+
+/// On a small row a dark line stands at the start of a clip that touches another, over the row's height; a row exactly at the
+/// limit has none.
+#[trial]
+fn a_small_row_divides_touching_clips_with_a_dark_line() {
+    let (mut fixture, model, seen) = panel();
+    fixture.record_paint();
+    seen.borrow_mut().compact_below = 37.0;
+    model.borrow_mut().next = Some((CLIP_END, 8.0));
+    for height in [36.0, 37.0] {
+        model.borrow_mut().height = Some(height);
+        fixture.settle();
+        let next = fixture.by_label("gamma").expect("the second clip").rect;
+        let lines = dark_rects(&mut fixture);
+        let at_start = lines.iter().filter(|line| (line.left() - next.left()).abs() <= 1.0).collect::<Vec<_>>();
+        if height < 37.0 {
+            assert!(
+                matches!(at_start.as_slice(), [line] if line.left() > next.left() - 0.5 && line.width() > 0.5 && line.width() < next.width() / 10.0
+                    && (line.height() - next.height()).abs() < 0.5),
+                "one narrow dark line inside {next:?}: {lines:?}"
+            );
+        } else {
+            assert!(lines.is_empty(), "a taller row keeps its hairline: {lines:?}");
+        }
+    }
+}
+
+/// Touching clips too narrow for the dark line keep their fill: neither their own line nor a neighbour's covers them.
+#[trial]
+fn narrow_clips_on_a_small_row_are_not_covered_by_the_dark_lines() {
+    let (mut fixture, model, seen) = panel();
+    fixture.record_paint();
+    seen.borrow_mut().compact_below = 37.0;
+    model.borrow_mut().height = Some(36.0);
+    // Two points wide each, at 40 points a second: two of them in a run, then one before a wide clip.
+    let first = (CLIP_END, CLIP_END + 0.05);
+    for (next, narrow) in [((first.1, first.1 + 0.05), ["beta", "gamma"].as_slice()), ((first.1, 8.0), ["beta"].as_slice())] {
+        (model.borrow_mut().over, model.borrow_mut().next) = (Some(first), Some(next));
+        fixture.settle();
+        let lines = dark_rects(&mut fixture);
+        for label in narrow {
+            let clip = fixture.by_label(label).expect("the narrow clip").rect;
+            assert!((clip.width() - 2.0).abs() < 0.1, "premise: {clip:?}");
+            let over = lines.iter().filter(|line| line.right() > clip.left() + 0.01 && line.left() < clip.right() - 0.01).collect::<Vec<_>>();
+            assert!(over.is_empty(), "{label} {clip:?} is under {over:?}");
+        }
+    }
+}
+
+/// A caption row lower than the limit keeps its look: its name where it was, and no dark line between neighbours.
+#[trial]
+fn a_low_caption_row_keeps_its_look() {
+    let (mut fixture, model, seen) = panel();
+    fixture.record_paint();
+    {
+        let mut model = model.borrow_mut();
+        (model.kind, model.height, model.next) = (TrackKind::Caption, Some(24.0), Some((CLIP_END, 8.0)));
+    }
+    let mut looks = Vec::new();
+    for compact_below in [0.0, 37.0] {
+        seen.borrow_mut().compact_below = compact_below;
+        fixture.settle();
+        seen.borrow().faces.borrow_mut().clear();
+        let name = fixture.texts().iter().find(|run| run.text == "alpha").expect("the name").rect;
+        let lines = dark_rects(&mut fixture);
+        let face = seen.borrow().faces.borrow().last().expect("the content painter ran").clone();
+        looks.push((name, lines, face.compact, face.name_band, face.picture));
+    }
+    assert_eq!(looks[0], looks[1], "the limit changes nothing on a caption row");
+}
+
+/// A long name ends before the box at the clip's end, and a host's content painter is told where the boxes begin.
+#[trial]
+fn the_name_and_the_hosts_badge_end_before_the_box_at_the_end() {
+    let (mut fixture, model, seen) = panel();
+    fixture.record_paint();
+    let long = "a name that runs on far past the end of its clip ".repeat(8);
+    {
+        let mut model = model.borrow_mut();
+        (model.height, model.hidden, model.long_name) = (Some(60.0), (0, 2), Some(long));
+    }
+    fixture.settle();
+    seen.borrow().faces.borrow_mut().clear();
+    let boxes = painted_marks(&mut fixture).0;
+    assert_eq!(boxes.len(), 1, "{boxes:?}");
+    let name = fixture.texts().iter().find(|run| run.text.starts_with("a name")).expect("the name").rect;
+    assert!(name.right() <= boxes[0].left(), "name {name:?}, box {boxes:?}");
+    let seen = seen.borrow();
+    let faces = seen.faces.borrow();
+    let face = faces.last().expect("the content painter ran");
+    let (band, clear) = (face.name_band, face.clear_band);
+    assert!((clear.right() - boxes[0].left()).abs() < 0.5 && clear.right() < band.right(), "{clear:?} of {band:?}, box {boxes:?}");
+}
+
+/// A panel whose rows are small below 37 points, `height` high, with a transition from `start` to `end` seconds over the
+/// clip's start.
+fn with_transition(height: f32, start: f64, end: f64) -> (Fixture, Rc<RefCell<Model>>, Rc<RefCell<Seen>>) {
+    let (mut fixture, model, seen) = panel();
+    fixture.record_paint();
+    seen.borrow_mut().compact_below = 37.0;
+    {
+        let mut model = model.borrow_mut();
+        model.height = Some(height);
+        let span = TimeRange::from_bounds(seconds(start), seconds(end));
+        model.transitions = vec![TransitionInfo::new(1, span, seconds(CLIP_START)).name("Dissolve")];
+    }
+    fixture.settle();
+    (fixture, model, seen)
+}
+
+/// The white bars painted on the bottom edge of `clip`.
+fn bars(fixture: &mut Fixture, clip: Rect) -> Vec<Rect> {
+    fn walk(shape: &Shape, found: &mut Vec<Rect>) {
+        match shape {
+            Shape::Vec(children) => children.iter().for_each(|child| walk(child, found)),
+            Shape::Rect(face) if face.fill == Color32::WHITE => found.push(face.rect),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    let mut painted = fixture.frame(Vec::new()).take_paint().expect("a painted frame");
+    painted.shapes.iter().for_each(|clipped| walk(&clipped.shape, &mut found));
+    painted.textures_delta.clear();
+    found.retain(|bar| (bar.bottom() - clip.bottom()).abs() < 1.5);
+    found
+}
+
+/// On a small row a transition is a bar along the bottom of the clips over its own width, clear of the name; a row
+/// exactly at the limit draws it as before.
+#[trial]
+fn a_small_rows_transition_is_a_bar_at_the_bottom() {
+    for height in [24.0, 36.0] {
+        let (mut fixture, _, _) = with_transition(height, 1.0, 3.0);
+        let clip = fixture.by_label("alpha").expect("the clip").rect;
+        let found = bars(&mut fixture, clip);
+        assert!(found.len() == 1 && found[0].height() > 1.0 && found[0].height() < clip.height() / 4.0, "one low bar at {height}: {found:?}");
+        assert!((found[0].width() - 2.0 * POINTS_PER_SECOND as f32).abs() < 1.0, "its true width: {found:?}");
+        let name = fixture.texts().iter().find(|run| run.text == "alpha").expect("the name").rect;
+        assert!(name.bottom() <= found[0].top() - 1.0, "name {name:?}, bar {found:?}");
+    }
+    let (mut fixture, _, _) = with_transition(37.0, 1.0, 3.0);
+    let clip = fixture.by_label("alpha").expect("the clip").rect;
+    assert!(bars(&mut fixture, clip).is_empty(), "a taller row draws no bar");
+    assert!(fixture.texts().iter().any(|run| run.text == "Dissolve"), "a taller row draws the transition's box, with its name");
+}
+
+/// A transition too short to see keeps a bar wide enough to see.
+#[trial]
+fn a_very_short_transition_keeps_a_bar() {
+    let (start, end) = (1.0, 1.005);
+    let (mut fixture, _, _) = with_transition(36.0, start, end);
+    let clip = fixture.by_label("alpha").expect("the clip").rect;
+    let found = bars(&mut fixture, clip);
+    let span = ((end - start) * POINTS_PER_SECOND) as f32;
+    assert!(found.len() == 1 && found[0].width() > 1.0 && found[0].width() > span, "wider than its {span} points: {found:?}");
+}
+
+/// The lowest 10 points of a small row are the transition's, over its width; above them the clip answers as if there
+/// were none. The bar is higher while the pointer is on it, on the cut too and through a roll drag; the selected one is
+/// higher as well, in another colour, with a post at each end.
+#[trial]
+fn a_small_rows_transition_takes_presses_in_its_lowest_points() {
+    let (mut fixture, model, seen) = with_transition(36.0, 1.0, 3.0);
+    let clip = fixture.by_label("alpha").expect("the clip").rect;
+    let bar = bars(&mut fixture, clip)[0];
+    // Inside the clip and the transition, clear of the clip's edge and the transition's own ends.
+    let inside = clip.left() + bar.right().min(clip.right()).mul_add(0.5, -clip.left() * 0.5);
+    let picked = |seen: &Seen| seen.edits.iter().any(|edit| matches!(edit, TimelineEdit::SelectTransitions(_)));
+    fixture.click_at(pos2(inside, clip.bottom() - 14.0));
+    fixture.settle();
+    assert!(!picked(&seen.borrow()), "above the zone: {:?}", seen.borrow().edits);
+    assert!(seen.borrow().edits.iter().any(|edit| matches!(edit, TimelineEdit::Select { .. })), "the clip is picked: {:?}", seen.borrow().edits);
+    seen.borrow_mut().edits.clear();
+    fixture.click_at(pos2(inside, clip.bottom() - 7.0));
+    fixture.settle();
+    assert!(picked(&seen.borrow()), "in the zone: {:?}", seen.borrow().edits);
+
+    seen.borrow_mut().edits.clear();
+    let end = pos2(bar.right() - 2.0, clip.bottom() - 7.0);
+    fixture.drag_hold_at(end, vec2(30.0, 0.0));
+    fixture.release_at(end + vec2(30.0, 0.0));
+    fixture.settle();
+    assert!(seen.borrow().edits.iter().any(|edit| matches!(edit, TimelineEdit::Transition(_))), "{:?}", seen.borrow().edits);
+
+    fixture.frame(vec![pointer::moved(pos2(inside, clip.bottom() - 6.0))]);
+    fixture.settle();
+    let hovered = bars(&mut fixture, clip);
+    let raised = |bars: &[Rect]| bars.iter().any(|b| b.height() > bar.height() + 1.0 && b.width() > 10.0);
+    assert!(raised(&hovered), "hovered: {hovered:?}");
+    assert!(!hovered.iter().any(|b| b.width() < 10.0), "no posts while only hovered: {hovered:?}");
+    // The cut is at the clip's start.
+    let cut = pos2(clip.left(), clip.bottom() - 6.0);
+    fixture.frame(vec![pointer::moved(cut)]);
+    fixture.settle();
+    let on_cut = bars(&mut fixture, clip);
+    assert!(raised(&on_cut), "the pointer on the cut: {on_cut:?}");
+    model.borrow_mut().transitions[0].roll = TimeRange::from_bounds(seconds(1.0), seconds(3.0));
+    fixture.settle();
+    seen.borrow_mut().edits.clear();
+    fixture.drag_hold_at(cut, vec2(30.0, 0.0));
+    let rolled = seen.borrow().edits.iter().any(|edit| matches!(edit, TimelineEdit::Transition(_)));
+    assert!(rolled, "premise: the cut is being rolled: {:?}", seen.borrow().edits);
+    let rolling = bars(&mut fixture, clip);
+    assert!(raised(&rolling), "during a roll drag: {rolling:?}");
+    fixture.release_at(cut + vec2(30.0, 0.0));
+    fixture.frame(vec![pointer::moved(pos2(clip.right() + 50.0, clip.top()))]);
+    fixture.settle();
+    let resting = bars(&mut fixture, clip);
+    assert!(!resting.is_empty() && !raised(&resting), "the pointer gone: {resting:?}");
+    model.borrow_mut().transitions[0].selected = true;
+    fixture.settle();
+    let selected = painted_bars_of_any_colour(&mut fixture, clip);
+    let post = |b: &&Rect| b.width() < 10.0 && b.height() > bar.height() * 2.0;
+    assert_eq!(selected.iter().filter(post).count(), 2, "a post at each end: {selected:?}");
+    assert!(raised(&selected), "the selected bar is higher: {selected:?}");
+    let white = bars(&mut fixture, clip);
+    assert!(white.is_empty(), "the selected bar is not the resting one's white: {white:?}");
+}
+
+/// Every filled rect standing on the bottom edge of `clip`, of any colour but the dark edge.
+fn painted_bars_of_any_colour(fixture: &mut Fixture, clip: Rect) -> Vec<Rect> {
+    fn walk(shape: &Shape, found: &mut Vec<Rect>) {
+        match shape {
+            Shape::Vec(children) => children.iter().for_each(|child| walk(child, found)),
+            Shape::Rect(face) if face.fill != Color32::BLACK && face.fill != Color32::TRANSPARENT && face.rect.height() < 12.0 => {
+                found.push(face.rect);
+            }
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    let mut painted = fixture.frame(Vec::new()).take_paint().expect("a painted frame");
+    painted.shapes.iter().for_each(|clipped| walk(&clipped.shape, &mut found));
+    painted.textures_delta.clear();
+    found.retain(|bar| (bar.bottom() - clip.bottom()).abs() < 1.5);
+    found
 }
