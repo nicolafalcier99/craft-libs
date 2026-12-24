@@ -20,9 +20,7 @@ The transform and layout files added for the flip, scale, skew, padding and gap 
 `phosphor/` also holds drawings made for the suite, for glyphs the pinned Phosphor release lacks. They follow Phosphor's regular style (256 view box, 16-unit round-capped strokes, some converted to filled outlines), take their shapes from PhotoCraft's glyphs, and carry the suite's own licence:
 
 - `bandage-sparkle`, `brush-replace`, `clip-below`, `clip-release`, `convert-point`, `direct-select`, `eraser-background`, `eraser-magic`, `font-similar`
-- `razor` (the Razor tool: a utility knife blade, a solid slanted four-sided blade with two round notches cut into its back and a thin separate stroke along its sharp edge for the bevel; drawn for the suite, traced from nothing, own work) and
-  `razor_cut` (the same blade beside an upright line at its left that marks where it cuts, the drawing's working point;
-  own work)
+- `razor` (the Razor tool: a utility knife blade, a solid slanted four-sided blade with two round notches cut into its back and a thin separate stroke along its sharp edge for the bevel; drawn for the suite, traced from nothing, own work)
 - `pointer-*` (the drawn pointers of a video timeline's tools, the open and closed hand, the magnifier with its plus and
   minus and the move cross, `ToolPointers::Drawn`: white shapes on the 24-unit box, black details left as holes; drawn
   for the suite, traced from nothing, own work)

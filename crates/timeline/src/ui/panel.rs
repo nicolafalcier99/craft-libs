@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use super::clips::{
     ClipContent, ClipFill, ClipLane, ClipLook, ContextTarget, LineOwner, MoveStart, TimelineTool, boxed_line_keys, context_menu, razor_cursor,
-    razor_cut_cursor, small_row,
+    small_row,
 };
 use super::drops::{DropBand, DropHover, DropPreview, TimelineDrop, register, show_bands};
 use super::markers::{MarkerEdit, MarkerSpan, MarkerStrip, RulerWithMarkers};
@@ -583,8 +583,6 @@ struct CutLayer<'d> {
     keys: GestureKeys,
     /// The clips of the unlocked rows in view: the part of the row each covers, and the clip.
     bodies: Vec<(Rect, ClipId)>,
-    /// A press at the pointer would cut something.
-    cuts: bool,
     /// What a press reported.
     cut: Option<(Tick, Option<ClipId>)>,
 }
@@ -614,7 +612,7 @@ impl Component for CutLayer<'_> {
     fn parts(&mut self, rect: Rect, cx: &mut PartsCx<'_, Self>) {
         cx.part(CUT_ALL, rect)
             .sense(Sense::CLICK | Sense::DRAG)
-            .cursor(if self.cuts { razor_cut_cursor() } else { razor_cursor() })
+            .cursor(razor_cursor())
             .pointer_only("Add Edit to All Tracks cuts every track at the playhead without the pointer");
     }
 
@@ -681,7 +679,7 @@ fn show_cut_layer(
     let cut = under
         .map(|at| cut_all_at(&axis, left, at.x, targets, reach))
         .filter(|at| unlocked().any(|clip| clip.range.start < *at && *at < clip.range.end()));
-    let layer = CutLayer { common: Common::new(), axis, targets, reach, keys, bodies, cuts: cut.is_some(), cut: None };
+    let layer = CutLayer { common: Common::new(), axis, targets, reach, keys, bodies, cut: None };
     edits.extend(layer.show_at(ui, area).edits);
     overlay.cut(cut);
 }

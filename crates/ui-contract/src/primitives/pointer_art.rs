@@ -26,8 +26,8 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-/// The tool icons that are solid shapes, not outlines: [`DrawingCursorLook::Monochrome`] draws them white, as the hand.
-const SOLID_TOOLS: [&str; 2] = ["razor", "razor_cut"];
+/// The tool icon that is a solid shape, not an outline: [`DrawingCursorLook::Monochrome`] draws it white, as the hand.
+const SOLID_TOOL: &str = "razor";
 
 /// What is painted for `cursor`: where `env` asks for the drawn family, its drawing for the library's hand (the fist
 /// while `closed`), move pointer and magnifier; else `cursor` itself.
@@ -102,8 +102,7 @@ fn art_of(env: &Env, cursor: &PaintedCursor, closed: bool, marks_only: bool, fit
     let overlay = &env.tokens.color.overlay;
     let monochrome = env.values.get::<DrawingCursorLook>() == DrawingCursorLook::Monochrome;
     let cross = matches!(cursor, PaintedCursor::Crosshair | PaintedCursor::PointerTool { pointer: PointerGlyph::Crosshair, .. });
-    let outline_icon =
-        matches!(cursor, PaintedCursor::Tool { icon, .. } if !SOLID_TOOLS.contains(&icon.name()) && !DRAWN_TOOLS.contains(&icon.name()));
+    let outline_icon = matches!(cursor, PaintedCursor::Tool { icon, .. } if icon.name() != SOLID_TOOL && !DRAWN_TOOLS.contains(&icon.name()));
     let black = cross
         || outline_icon
         || matches!(

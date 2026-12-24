@@ -147,7 +147,7 @@ impl TimelineTool {
     }
 
     /// The cursor over a clip body; on a locked track the Selection tool shows it refuses, and the Pen, which adds
-    /// nothing there, shows none. The Razor's has no line: the lane adds it where a press would cut. With `drawn`
+    /// nothing there, shows none. The Razor's is the blade. With `drawn`
     /// ([`ToolPointers::Drawn`]) a tool shows its own pointer where its track is not locked.
     fn body_cursor(self, locked: bool, drawn: bool) -> Option<Cursor> {
         if drawn
@@ -216,17 +216,11 @@ pub(super) fn pen_pointer(badge: Option<CursorBadge>) -> Cursor {
     PaintedCursor::tool(ToolIcon::Pen.icon(), Vec2::new(0.0, 24.0), badge).into()
 }
 
-/// The Razor's pointer where a press cuts nothing: the blade alone, right of the pointer, where
-/// [`razor_cut_cursor`] draws it too.
+/// The Razor's pointer, over a clip or not: the blade alone, just right of the pointer, so the line the lane draws
+/// where a press would cut stays in sight.
 pub(super) fn razor_cursor() -> Cursor {
     // the icon's own working point, for an icon set that names none
     Cursor::Painted(PaintedCursor::tool(IconId::new("razor"), Vec2::new(0.0, 5.6), None))
-}
-
-/// The Razor's pointer where a press would cut: an upright line on the pointer, where the cut lands, and the blade to
-/// its right.
-pub(super) fn razor_cut_cursor() -> Cursor {
-    Cursor::Painted(PaintedCursor::tool(IconId::new("razor_cut"), Vec2::new(1.1, 5.6), None))
 }
 
 /// The Razor's line at `x` from `top` to `bottom`: a `core` inside a wider `edge`, so it reads over a lane and over a
@@ -1482,9 +1476,6 @@ impl<'a> ClipLane<'a> {
         self.run_picks(cx, &geometry, &mut events);
         self.run_marquee(cx, &geometry, pressing.map(|(_, press)| press), &mut events);
         self.run_context(cx, &geometry, &mut events);
-        if self.cut_x(&geometry, cx).is_some() {
-            cx.cursor(razor_cut_cursor(), CursorPriority::Part);
-        }
         if look.drawn
             && let Some(cursor) = self.held_pointer(&geometry, cx)
         {

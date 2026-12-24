@@ -52,7 +52,7 @@ stroke_drawings = [
     "mark-clear", "mark-in", "mark-in-brace", "mark-out", "mark-out-brace", "marker", "marquee-column", "marquee-row", "nest", "next-edit", "offline",
     "overwrite-clip", "overwrite-clip-box", "padding-bottom", "padding-left", "padding-right", "padding-top", "painting-symmetry",
     "pen-add-anchor", "pen-curvature", "pen-delete-anchor", "pen-freeform", "previous-edit", "protractor",
-    "proxy", "question-mark", "quick-selection", "rate-stretch", "razor", "razor-cut", "remix", "ripple-edit", "rolling-edit",
+    "proxy", "question-mark", "quick-selection", "rate-stretch", "razor", "remix", "ripple-edit", "rolling-edit",
     "route-curved", "route-elbow", "route-straight", "save-to-preset", "sequence", "skew-horizontal",
     "skew-vertical", "slide", "slip", "sort-bars", "sound-effect", "stroke-align-center",
     "stroke-align-inside", "stroke-align-outside", "stroke-cap-butt", "stroke-cap-round",
@@ -216,13 +216,6 @@ name = "razor"
 directional = false
 phosphor = "razor"
 tip = { phosphor = [0.0, 5.6] }
-
-# The Razor over something it cuts: the `razor` blade, beside the line where the cut lands.
-[[icon]]
-name = "razor_cut"
-directional = false
-phosphor = "razor-cut"
-tip = { phosphor = [1.1, 5.6] }
 
 # A selection tool's solid arrow; `mouse_pointer_2` is the outlined pointer.
 [[icon]]

@@ -1755,7 +1755,8 @@ fn the_razors_line_shows_where_a_cut_of_every_track_lands() {
 }
 
 /// The Razor's line shows only where a press would cut: not over empty time, a locked track or a clip's own edge, and
-/// with the key that cuts every track not where no unlocked track has anything.
+/// with the key that cuts every track not where no unlocked track has anything. The pointer is the blade alone in every
+/// case: the line on the track says where the cut lands.
 #[trial]
 fn the_razors_line_shows_only_where_a_press_cuts() {
     let mut panel = panel();
@@ -1787,6 +1788,7 @@ fn the_razors_line_shows_only_where_a_press_cuts() {
             egui::Shape::Path(path) => matches!(path.points.as_slice(), [a, b] if upright(*a, *b)),
             _ => false,
         });
+        assert_eq!(pointer(&panel), "razor", "{track:?} at {seconds} s with {mods:?}, V1 locked: {locked}");
         panel.fixture.hold(Modifiers::NONE);
         assert_eq!(shown, cuts, "{track:?} at {seconds} s with {mods:?}, V1 locked: {locked}");
     }

@@ -541,26 +541,28 @@ fn a_monochrome_tool_pointer_encloses_no_transparent_pixel() {
     }
 }
 
-/// Under the monochrome look the razor, a solid glyph, is white in a black edge as the hand is, and the ground shows
-/// between its cut line and its blade, past both their edges, from top to bottom.
+/// Under the monochrome look the razor, a solid glyph, is white in a black edge as the hand is, and stands clear of its
+/// working point, where the cut lands, by a few points: nothing of it is drawn there or left of it.
 #[trial]
-fn a_monochrome_razor_is_white_with_a_clear_gap_beside_its_cut_line() {
+fn a_monochrome_razor_is_a_white_blade_just_right_of_where_it_cuts() {
     use craft_ui::primitives::DrawingCursorLook;
     for scale in [1.0, 2.0] {
         let mut frames = frames(linux(), scale);
         let mut root = RootEnv::new().library_theme(tinted_theme(false)).mode(ModeChoice::Dark);
         root.values.set(DrawingCursorLook::Monochrome);
         frames.root(root);
-        let image = painted(&mut frames, PaintedCursor::tool(IconId::new("razor_cut"), Vec2::ZERO, None)).image.unwrap();
+        let image = painted(&mut frames, PaintedCursor::tool(IconId::new("razor"), Vec2::ZERO, None)).image.unwrap();
         let [w, h] = image.size.map(i32::from);
-        let [x, y] = image.hotspot.map(i32::from);
-        let line = pixel(&image, x, y);
-        assert!(line[3] > 200 && line[0] > 225, "scale {scale}: the cut line is white: {line:?}");
-        // the line's own edge ends within 3 points of it
-        let gap = (x..w).take_while(|x| (0..h).any(|y| pixel(&image, *x, y)[3] >= 64)).last().unwrap() + 1;
-        assert!((gap - x) as f32 <= 3.0 * scale, "scale {scale}: the blade touches the cut line");
-        let clear = (gap..w).take_while(|x| (0..h).all(|y| pixel(&image, *x, y)[3] < 64)).count();
-        assert!(clear as f32 <= 2.0 * scale, "scale {scale}: the blade stays beside its line, {clear} px off");
+        let cut = i32::from(image.hotspot[0]);
+        let seen = |x: i32| (0..h).any(|y| pixel(&image, x, y)[3] >= 64);
+        let first = (0..w).find(|x| seen(*x)).expect("the blade is drawn");
+        let off = (first - cut) as f32 / scale;
+        assert!((1.0..=6.0).contains(&off), "scale {scale}: the blade starts {off} points right of the cut");
+        let white = (0..w).flat_map(|x| (0..h).map(move |y| (x, y))).filter(|&(x, y)| {
+            let [r, g, b, a] = pixel(&image, x, y);
+            a > 200 && r.min(g).min(b) > 225
+        });
+        assert!(white.count() as f32 > 20.0 * scale * scale, "scale {scale}: the blade is white");
     }
 }
 
