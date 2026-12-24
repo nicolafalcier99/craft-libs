@@ -504,3 +504,41 @@ fn a_disabled_editor_dims_its_ramp_and_keeps_its_hues() {
     assert!(strongest(&dim_blue) < strongest(&blue), "the disabled ramp's blue {dim_blue:?} is dimmer than the enabled {blue:?}");
     assert!(!dim_red.is_empty() && !dim_blue.is_empty(), "the disabled ramp keeps a red and a blue end");
 }
+
+/// Under Charcoal the line where a payload held over the bar will land is in `line.drop`, not in the accent fill.
+/// The line is the shared drop mark drawn over the bar; the bar's own style holds no drop colour.
+#[trial]
+fn a_held_payload_shows_the_gradient_drop_line_in_the_drop_colour() {
+    use craft_behavior::IconId;
+    use craft_theme::{Contrast, Mode, ThemeId};
+    use craft_ui::buttons::IconButton;
+    use craft_ui::contract::{DragPreview, Props as _, Show as _};
+
+    let mut stops = red_to_blue();
+    let mut fixture = Fixture::new(move |ui| {
+        IconButton::new(IconId::new("copy")).label("Source").drag_source(1_u32, DragPreview::None).show(ui);
+        GradientEditor::new("Gradient", Bind::bound(&mut stops)).fields(false).drop_target::<u32>().show(ui);
+    });
+    fixture.theme(Mode::Dark, Contrast::Standard).theme_id(ThemeId::parse("craft.charcoal").expect("a theme id"));
+    fixture.settle();
+    let from = fixture.by_label("Source").expect("the drag source").center();
+    let first = fixture.by_label("Color stop 1 of 2").expect("the first stop").center();
+    let last = fixture.by_label("Color stop 2 of 2").expect("the last stop").center();
+    fixture.drag_hold_at(from, first.lerp(last, 0.5) - from).settle();
+    let mut colors = Vec::new();
+    for shape in fixture.frame_shapes() {
+        match shape {
+            Shape::LineSegment { stroke, .. } => colors.push(stroke.color),
+            Shape::Rect(rect) => colors.push(rect.fill),
+            Shape::Path(path) => {
+                colors.push(path.fill);
+                if let egui::epaint::ColorMode::Solid(color) = path.stroke.color {
+                    colors.push(color);
+                }
+            }
+            _ => {}
+        }
+    }
+    let drop = Color32::from_rgb(0x4c, 0x93, 0xf5);
+    assert!(colors.contains(&drop), "the drop line is in line.drop: {colors:?}");
+}

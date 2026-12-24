@@ -110,8 +110,6 @@ pub struct GradientBarStyle {
     selected: StyleColor,
     /// The one-point edge round the ramp.
     ramp_edge: Stateful<StyleColor>,
-    /// The line that marks a drop place.
-    drop: StyleColor,
 }
 
 /// The selection and the drag the bar remembers.
@@ -727,7 +725,6 @@ impl<P: Clone + Send + Sync + 'static> Component for GradientBar<'_, P> {
             hovered: cx.color(colors.text.normal),
             selected: cx.color(colors.accent.solid),
             ramp_edge: Stateful::new(ramp_rest).off(States::new(ramp_rest, ramp_rest, ramp_rest, ramp_disabled)),
-            drop: cx.color(colors.accent.solid),
         }
     }
 

@@ -63,7 +63,7 @@
     "state.pressed": "#3d3d3d",
     "state.selected": "#404040",
     "state.selected_hover": "#474747",
-    "status.bad.fg": "#f06060",
+    "status.bad.fg": "#f69d9d",
     "status.warn.fg": "#f0be5a",
     "surface.background": "#080808",
     "surface.canvas": "#1b1b1b",
@@ -76,7 +76,10 @@
     "text.muted": "#c6c6c6",
     "text.normal": "#e8e8e8",
     "text.on_strong": "#ffffff",
-    "line.focus": "#56a0ff",
+    "line.focus": "#94c4ff",
+    "line.focus_weak": "#56a0ff80",
+    "line.drop": "#4c93f5",
+    "line.playhead": "#56a0ff",
     "state.match": "#292929",
     "state.stripe": "#202020",
     "text.on_accent": "#ffffff",
@@ -87,7 +90,8 @@
       "accent.pressed": "#3f2ea3"
     },
     "dark": {
-      "accent.pressed": "#80adff"
+      "accent.pressed": "#80adff",
+      "line.drop": "#88b7f8"
     }
   },
   "apps": {
@@ -117,7 +121,7 @@
         "line.border": "#333333",
         "line.control_edge": "#707070",
         "line.divider": "#333333",
-        "line.focus": "#56a0ff",
+        "line.focus": "#94c4ff",
         "overlay.caret": "#ffffff",
         "overlay.ghost": "#ffffff",
         "overlay.guide": "#3da5ff",

@@ -146,7 +146,7 @@ impl Component for WaveformStrip<'_> {
             focus: cx.focus_look(),
             shade: cx.color(c.state.selected),
             wave: cx.color(c.data.green),
-            head: cx.color(c.line.focus),
+            head: cx.color(c.line.playhead),
             // A video editor's (`TimelineLook::Video`) centre line is a quiet guide in the controls' edge grey, as
             // FilmCraft's production drew it; elsewhere it is in the label's faint ink.
             centre: cx.color(if cx.env::<TimelineLook>() == TimelineLook::Video { c.line.control_edge } else { c.text.faint }),

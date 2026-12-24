@@ -992,3 +992,38 @@ fn a_landscape_press_in_the_panes_layout_reaches_the_app() {
     fixture.idle(2);
     assert_eq!(on_print(&host, HostedPrint::take_turned), Some(Some(true)), "the press reaches the app");
 }
+
+/// The outline of a placed image is not a drop place: on the white paper it stays in the accent fill where a theme pins
+/// `line.drop` to a paler colour of its own (Charcoal), at both contrasts.
+#[trial]
+fn the_outline_of_a_placed_image_keeps_the_accent_where_drop_lines_have_their_own_colour() {
+    use craft_theme::{Contrast, Mode, ThemeId};
+    use craft_ui::runtime::env::Env;
+    use craft_ui::style::rgba_color;
+
+    for contrast in [Contrast::Standard, Contrast::High] {
+        let (mut fixture, _) = rig(LETTER, None);
+        fixture.theme_id(ThemeId::parse("craft.charcoal").expect("a theme id")).theme(Mode::Dark, contrast).settle();
+        let color = Env::of_root(fixture.ctx()).tokens.color;
+        let (accent, drop): (Color32, Color32) = (rgba_color(color.accent.solid), rgba_color(color.line.drop));
+        assert_ne!(accent, drop, "premise: Charcoal's drop line is not its accent fill");
+        let image = fixture.by_label("Image box").expect("the image box is in the access tree").rect;
+        let on = |a: f32, b: f32| (a - b).abs() <= 2.0;
+        let sides: Vec<Color32> = fixture
+            .frame_shapes()
+            .into_iter()
+            .filter_map(|shape| match shape {
+                Shape::LineSegment { points: [from, to], stroke }
+                    if (on(from.x, to.x) && (on(from.x, image.left()) || on(from.x, image.right())) && on((from.y - to.y).abs(), image.height()))
+                        || (on(from.y, to.y)
+                            && (on(from.y, image.top()) || on(from.y, image.bottom()))
+                            && on((from.x - to.x).abs(), image.width())) =>
+                {
+                    Some(stroke.color)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sides, [accent; 4], "{contrast:?}: the four sides are in accent.solid, not line.drop {drop:?}");
+    }
+}

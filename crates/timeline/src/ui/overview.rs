@@ -176,7 +176,7 @@ impl Component for TimelineOverview<'_> {
             window: cx.color(tokens.color.overlay.line),
             // the playhead's colour of the app's timeline look
             playhead: cx.color(match cx.env::<super::view::TimelineLook>() {
-                super::view::TimelineLook::Video => tokens.color.line.focus,
+                super::view::TimelineLook::Video => tokens.color.line.playhead,
                 _ => tokens.color.accent.solid,
             }),
             radius: cx.field().radius,

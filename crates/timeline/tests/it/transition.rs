@@ -4,12 +4,13 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use craft_behavior::EditEvent;
+use craft_theme::{Contrast, Mode, ThemeId};
 use craft_timeline::clips::SnapTargets;
 use craft_timeline::ui::{TimelineView, TransitionEdit, TransitionEnds, TransitionInfo, TransitionLane};
 use craft_timeline::{ClipId, ClipInfo, FrameRate, Tick, TimeFormat, TimeRange, TimeView, TrackId};
 use craft_ui::contract::{Bind, Show as _, ShowContainer as _};
 use craft_ui::testing::{Fixture, trial};
-use egui::{Key, Modifiers, pos2, vec2};
+use egui::{Color32, Key, Modifiers, Shape, pos2, vec2};
 
 fn seconds(value: f64) -> Tick {
     Tick::from_seconds_f64(value)
@@ -348,4 +349,36 @@ fn a_tight_pair_shows_its_first_body_alone_by_the_lanes_measured_height() {
     alone.set(false);
     fixture.settle();
     assert_eq!(shown.borrow().1.len(), 2, "a pair without it keeps both bodies when tight");
+}
+
+/// The ghost of a copy marks where a dragged transition will land, so under Charcoal it is outlined in the drop line,
+/// which reads on the dark lanes. A selected transition is not a drop place and keeps its outline in the accent fill.
+#[trial]
+fn a_copy_ghost_is_outlined_in_the_drop_line_and_a_selection_is_not() {
+    let (accent, drop) = (Color32::from_rgb(0x2a, 0x63, 0xd4), Color32::from_rgb(0x4c, 0x93, 0xf5));
+    for (copy, selected, expected, other) in [(true, false, drop, accent), (true, true, drop, accent), (false, true, accent, drop)] {
+        let mut fixture = Fixture::new(move |ui| {
+            let mut view = TimeView::new(Tick::ZERO, 80.0);
+            let span = TimeRange::from_bounds(seconds(4.0), seconds(6.0));
+            let info = TransitionInfo::new(1, span, seconds(5.0)).copy(copy).selected(selected);
+            TimelineView::new("Timeline", Bind::bound(&mut view), TimeFormat::timecode(FrameRate::FPS_24), seconds(10.0)).strip().show(
+                ui,
+                |ui, _| {
+                    TransitionLane::new("Transition", &info, None, None).show(ui);
+                },
+            );
+        });
+        fixture.theme(Mode::Dark, Contrast::Standard).theme_id(ThemeId::parse("craft.charcoal").expect("a theme id"));
+        fixture.room(vec2(900.0, 160.0));
+        fixture.settle();
+        let outlines: Vec<Color32> = fixture
+            .frame_shapes()
+            .iter()
+            .filter_map(|shape| match shape {
+                Shape::Rect(rect) if rect.stroke.width > 0.0 => Some(rect.stroke.color),
+                _ => None,
+            })
+            .collect();
+        assert!(outlines.contains(&expected) && !outlines.contains(&other), "copy {copy}, selected {selected}: {outlines:?}");
+    }
 }
