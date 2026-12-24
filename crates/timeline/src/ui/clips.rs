@@ -1173,6 +1173,13 @@ impl<'a> ClipLane<'a> {
         Rect::from_min_max(pos2(lane.left(), top), lane.max)
     }
 
+    /// Whether the lane draws its pointer for `tool`'s edit. A caption track, whose edges reach only into their clip,
+    /// ripples, rolls, slips and slides nothing, so there the tools that would say so keep the resize arrows.
+    fn draws_edit_pointer(&self, tool: TimelineTool) -> bool {
+        let captions = self.edges_inside || self.fill == ClipFill::Caption;
+        !(captions && matches!(tool, TimelineTool::Selection | TimelineTool::Slip | TimelineTool::Slide))
+    }
+
     /// Registers the clips as parts of the lane cell: each visible body, and its two edges above it when the tool
     /// trims; the value lines and the transition spans above them. A locked track registers the bodies only, which a
     /// click picks and a drag is refused on.
@@ -1216,7 +1223,7 @@ impl<'a> ClipLane<'a> {
             let Some(body) = geometry.body(clip) else { continue };
             let part = cx.part(CLIP.at(clip.id.0), body).sense(sense).priority(CLIP_PRIORITY).nudges().inactive(!clip.enabled);
             let part = if self.locked { part.pointer_only("locked clips cannot be edited") } else { part.focusable() };
-            let part = match self.tool.body_cursor(self.locked, look.drawn) {
+            let part = match self.tool.body_cursor(self.locked, look.drawn && self.draws_edit_pointer(self.tool)) {
                 Some(cursor) => part.cursor(cursor),
                 None => part,
             };
@@ -1530,7 +1537,7 @@ impl<'a> ClipLane<'a> {
         // The running gesture keeps its grab's cursor over whatever the pointer crosses.
         let tool = if matches!(pressed.grab, Grab::Edge { .. }) { pressed.tool } else { self.tool };
         if phase.is_drag()
-            && let Some(cursor) = pressed.grab.cursor(tool, geometry.drawn)
+            && let Some(cursor) = pressed.grab.cursor(tool, geometry.drawn && self.draws_edit_pointer(tool))
         {
             cx.cursor(cursor, CursorPriority::Drag);
         }
@@ -1915,7 +1922,7 @@ impl<'a> ClipLane<'a> {
             T::Zoom => geometry.keys.zooms_out(mods).then_some(Cursor::System(CursorIcon::ZoomOut)),
             // the key the panel reads at the press
             T::TrackSelectForward | T::TrackSelectBackward if mods.shift => self.tool.own_pointer(None, true),
-            T::Selection => match grab()? {
+            T::Selection if self.draws_edit_pointer(self.tool) => match grab()? {
                 Grab::Edge { edge, kind, .. } => self.tool.trim_pointer(edge, kind),
                 _ => None,
             },

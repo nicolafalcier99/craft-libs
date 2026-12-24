@@ -599,6 +599,63 @@ const FAMILY: [&str; 17] = [
     "pointer_zoom_out",
 ];
 
+/// Each drawing is told from the others by where it is white, in points from the hot spot, at one and at two pixels per
+/// point: two files under each other's names, or a hot spot off the drawing, would miss these.
+#[trial]
+fn every_drawn_pointer_is_white_where_its_own_drawing_is() {
+    type Drawing = (&'static str, &'static [[f32; 2]]);
+    let table: [Drawing; 17] = [
+        ("pointer_slip", &[[-10.0, -7.0], [9.0, 7.0]]),
+        ("pointer_slide", &[[-3.0, -7.0], [2.0, 7.0]]),
+        ("pointer_ripple", &[[-4.0, -8.0], [9.0, 0.0]]),
+        ("pointer_ripple_start", &[[3.0, -8.0], [-10.0, 0.0]]),
+        ("pointer_rolling", &[[0.0, -6.0], [-3.0, -8.0], [2.0, -8.0], [-7.0, 0.0]]),
+        ("pointer_rate_stretch", &[[0.0, -6.0], [-12.0, 2.0], [5.0, 0.0]]),
+        ("pointer_rate_stretch_start", &[[0.0, -6.0], [11.0, 2.0], [-6.0, 0.0]]),
+        ("pointer_remix", &[[0.0, -6.0], [-10.0, -7.0], [-13.0, 5.0], [5.0, 0.0]]),
+        ("pointer_track_select", &[[1.0, 3.0], [14.0, 4.0], [20.0, 4.0]]),
+        ("pointer_track_select_back", &[[-2.0, 3.0], [-15.0, 4.0], [-21.0, 4.0]]),
+        ("pointer_track_select_one", &[[1.0, 3.0], [14.0, 4.0]]),
+        ("pointer_track_select_one_back", &[[-2.0, 3.0], [-15.0, 4.0]]),
+        ("pointer_hand", &[[0.0, 0.0], [2.0, 2.0], [2.0, -10.0]]),
+        ("pointer_hand_closed", &[[0.0, 0.0], [2.0, 2.0], [2.0, -5.0]]),
+        ("pointer_move", &[[0.0, -9.0], [-9.0, 0.0]]),
+        ("pointer_zoom", &[[-5.0, -3.0], [8.0, 8.0]]),
+        ("pointer_zoom_out", &[[-5.0, -3.0], [8.0, 8.0], [0.0, -3.0]]),
+    ];
+    for scale in [1.0, 2.0] {
+        let mut frames = drawn_frames(scale);
+        for (name, marks) in table {
+            let image = painted(&mut frames, tool_pointer(name)).image.unwrap_or_else(|| panic!("{name} has an image"));
+            let [w, h] = image.size.map(i32::from);
+            let [hx, hy] = image.hotspot.map(i32::from);
+            for [u, v] in marks {
+                let (x, y) = (hx + (u * scale).floor() as i32, hy + (v * scale).floor() as i32);
+                let white = x >= 0 && y >= 0 && x < w && y < h && matches!(pixel(&image, x, y), [r, _, _, a] if r > 225 && a >= 200);
+                assert!(white, "{name} at {scale}: not white at ({u}, {v}) from the hot spot");
+            }
+        }
+    }
+}
+
+/// The library's hand, drawn in the family, is open until the primary or the middle button is down.
+#[trial]
+fn the_drawn_hand_closes_for_the_primary_or_middle_button() {
+    use craft_ui::testing::pointer::{middle, press, release};
+    let mut frames = drawn_frames(1.0);
+    let open = painted(&mut frames, tool_pointer("pointer_hand")).image.unwrap();
+    let fist = painted(&mut frames, tool_pointer("pointer_hand_closed")).image.unwrap();
+    let mut hand = |event: egui::Event| {
+        frames.frame(vec![event], |ui| cursor::request(ui.ctx(), Cursor::Painted(PaintedCursor::Hand), CursorPriority::Tool));
+        frames.cursor_image().cloned().expect("a window image")
+    };
+    assert!(hand(moved(AT)) == open, "open with no button down");
+    assert!(hand(middle(AT, true)) == fist, "closed by the middle button");
+    assert!(hand(middle(AT, false)) == open, "open again");
+    assert!(hand(press(AT)) == fist, "closed by the primary button");
+    assert!(hand(release(AT)) == open, "open again");
+}
+
 /// Every pointer of the drawn family is white in a black edge: no white pixel meets the see-through ground.
 #[trial]
 fn every_drawn_tool_pointer_is_white_in_a_black_edge() {

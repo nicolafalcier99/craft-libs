@@ -3769,12 +3769,15 @@ fn a_locked_track_keeps_the_pointer_it_had() {
         (T::Hand, "Hand"),
         (T::Zoom, "zoom"),
     ];
-    for (tool, expected) in table {
+    for (pickable, (tool, expected)) in [false, true].into_iter().flat_map(|pickable| table.map(|row| (pickable, row))) {
         let mut panel = drawn_panel(tool);
+        if pickable {
+            panel.fixture.root_value(craft_timeline::ui::LockedClips::Pickable);
+        }
         panel.set(|sequence| sequence.locked = vec![V1]);
         let [mid, start, ..] = places(&panel);
-        assert_eq!(rest(&mut panel, mid), expected, "{tool:?}");
-        assert_eq!(rest(&mut panel, start), expected, "{tool:?} at the start");
+        assert_eq!(rest(&mut panel, mid), expected, "{tool:?}, pickable {pickable}");
+        assert_eq!(rest(&mut panel, start), expected, "{tool:?} at the start, pickable {pickable}");
         // nor does a key that would change the pointer of an unlocked track
         let key = match tool {
             T::TrackSelectForward | T::TrackSelectBackward => Modifiers::SHIFT,
@@ -3880,10 +3883,11 @@ fn a_drag_keeps_its_pointer_off_the_part() {
     }
     // the Selection tool's trim keys, on an end edge and on a cut
     let shift_cmd = Modifiers { shift: true, command: true, mac_cmd: true, ..Modifiers::NONE };
-    for (mods, expected) in [(Modifiers::COMMAND, "pointer_ripple"), (shift_cmd, "pointer_rolling")] {
+    let trims = [(Modifiers::COMMAND, 1, "pointer_ripple_start"), (Modifiers::COMMAND, 2, "pointer_ripple"), (shift_cmd, 2, "pointer_rolling")];
+    for (mods, from, expected) in trims {
         let mut panel = drawn_panel(T::Selection);
         panel.set(|sequence| sequence.clips.push((ClipId(3), V1, span(6.0, 9.0))));
-        let from = places(&panel)[2];
+        let from = places(&panel)[from];
         panel.fixture.hold(mods);
         panel.fixture.drag_hold_at(from, Vec2::new(DRAG_TRAVEL, 0.0));
         panel.fixture.frame(Vec::new());
@@ -3975,5 +3979,38 @@ fn the_selection_tool_shows_its_trim_on_a_clip_only_partly_in_view() {
         panel.fixture.frame(Vec::new());
         assert_eq!(pointer(&panel), expected, "{mods:?}: premise, the drag from there trims");
         assert_eq!(hover, expected, "{mods:?}: at rest");
+    }
+}
+
+/// On a caption track nothing ripples, rolls, slips or slides, so those show the resize arrows, resting and dragging; the
+/// tools a user holds show their own there.
+#[trial]
+fn a_caption_track_shows_no_pointer_of_an_edit_it_has_not() {
+    use TimelineTool as T;
+    const C1: TrackId = TrackId(9);
+    const ARROWS: &str = "System(ResizeHorizontal)";
+    let shift_cmd = Modifiers { shift: true, command: true, mac_cmd: true, ..Modifiers::NONE };
+    // the tool, the held keys, where on the caption track, and the pointer resting and dragging there
+    let table = [
+        (T::Slip, Modifiers::NONE, 4.0, 0.0, ARROWS),
+        (T::Slide, Modifiers::NONE, 4.0, 0.0, ARROWS),
+        (T::Selection, Modifiers::COMMAND, 9.0, -2.0, ARROWS),
+        (T::Selection, shift_cmd, 6.0, -2.0, ARROWS),
+        (T::Ripple, Modifiers::NONE, 9.0, -2.0, "pointer_ripple"),
+        (T::Rolling, Modifiers::NONE, 6.0, -2.0, "pointer_rolling"),
+    ];
+    for (tool, mods, seconds, into, expected) in table {
+        let mut panel = panel_with(named(&[(C1, TrackKind::Caption, "C1"), (V1, TrackKind::Video, "V1")]), None);
+        panel.fixture.root_value(craft_ui::primitives::ToolPointers::Drawn);
+        panel.set(|sequence| {
+            sequence.tool = tool;
+            sequence.clips = vec![(ClipId(1), C1, span(CLIP_START_SECONDS, 6.0)), (ClipId(3), C1, span(6.0, 9.0))];
+        });
+        let at = panel.at(C1, seconds) + Vec2::new(into, 0.0);
+        panel.fixture.hold(mods);
+        assert_eq!(rest(&mut panel, at), expected, "{tool:?} {mods:?} resting");
+        panel.fixture.drag_hold_at(at, Vec2::new(-DRAG_TRAVEL, 0.0));
+        panel.fixture.frame(Vec::new());
+        assert_eq!(pointer(&panel), expected, "{tool:?} {mods:?} dragging");
     }
 }
