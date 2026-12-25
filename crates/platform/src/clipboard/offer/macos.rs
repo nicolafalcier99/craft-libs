@@ -75,6 +75,11 @@ pub(super) fn write(handle: &mut arboard::Clipboard, state: &mut State, plan: &P
     Ok(index)
 }
 
+/// A value that moves whenever anything is copied. Cheap: no types or data are read.
+pub(super) fn change_count() -> u64 {
+    NSPasteboard::generalPasteboard().changeCount() as u64
+}
+
 /// The pasteboard's data of type `name`, at most `limit` bytes of it.
 fn read_type(name: &str, limit: u64) -> Result<Option<Vec<u8>>, ClipboardError> {
     let Some(data) = NSPasteboard::generalPasteboard().dataForType(&NSString::from_str(name)) else { return Ok(None) };

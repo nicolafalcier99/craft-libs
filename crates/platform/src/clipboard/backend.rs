@@ -116,7 +116,14 @@ pub trait ClipboardBackend: Send {
     fn read_files(&mut self, limit: usize) -> Result<Option<Vec<PathBuf>>, ClipboardError>;
     /// Does the clipboard hold one of `mimes`? Cheap enough to ask a few times a second.
     fn has(&mut self, mimes: &[&str]) -> bool;
-    /// As [`has`](Self::has), called only on the probe's worker thread.
+    /// `Some` when this clipboard may only be asked from the thread that draws the window, with a value that changes
+    /// whenever the clipboard's contents do; [`ClipboardProbe`](crate::clipboard::ClipboardProbe) then looks in line
+    /// on that thread, and only when the value moved. `None` (the default): the probe looks on its worker.
+    fn caller_thread_stamp(&mut self) -> Option<u64> {
+        None
+    }
+    /// As [`has`](Self::has), as the probe asks it: on its worker thread, or on the thread that draws when
+    /// [`caller_thread_stamp`](Self::caller_thread_stamp) is `Some`.
     fn has_in_background(&mut self, mimes: &[&str]) -> bool {
         self.has(mimes)
     }
@@ -182,6 +189,9 @@ impl<B: ClipboardBackend + ?Sized> ClipboardBackend for Box<B> {
     }
     fn has(&mut self, mimes: &[&str]) -> bool {
         (**self).has(mimes)
+    }
+    fn caller_thread_stamp(&mut self) -> Option<u64> {
+        (**self).caller_thread_stamp()
     }
     fn has_in_background(&mut self, mimes: &[&str]) -> bool {
         (**self).has_in_background(mimes)
@@ -525,6 +535,13 @@ impl ClipboardBackend for SystemClipboard {
 
     fn has_in_background(&mut self, mimes: &[&str]) -> bool {
         offer::has(&mut self.offer, mimes)
+    }
+
+    // NSPasteboard updates its cached state inside its getters with no lock: a second thread asking while the UI's
+    // (or AppKit's own code on it) does crashes the process.
+    #[cfg(target_os = "macos")]
+    fn caller_thread_stamp(&mut self) -> Option<u64> {
+        Some(offer::change_count())
     }
 
     // arboard's get_image decodes the whole bitmap and copies it, and an RTF, SVG, PDF or PNG read waits for the source

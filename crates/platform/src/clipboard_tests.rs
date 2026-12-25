@@ -334,6 +334,72 @@ fn the_probe_worker_uses_the_background_check_through_a_boxed_backend() {
     drop(probe);
 }
 
+/// A clipboard that, like macOS's, may only be asked from the thread that draws: it records who asked and offers
+/// text while its change count is odd.
+#[cfg(target_os = "macos")]
+struct CallerOnly {
+    stamp: Arc<std::sync::atomic::AtomicU64>,
+    asked: std::sync::mpsc::Sender<std::thread::ThreadId>,
+}
+
+#[cfg(target_os = "macos")]
+impl ClipboardBackend for CallerOnly {
+    fn write(&mut self, _flavors: &[Flavor]) -> Result<usize, ClipboardError> {
+        Ok(0)
+    }
+    fn read(&mut self, _mimes: &[&str], _limit: u64) -> Result<Option<Flavor>, ClipboardError> {
+        Ok(None)
+    }
+    fn read_image(&mut self, _limit: u64) -> Result<Option<ClipboardImage>, ClipboardError> {
+        Ok(None)
+    }
+    fn read_files(&mut self, _limit: usize) -> Result<Option<Vec<PathBuf>>, ClipboardError> {
+        Ok(None)
+    }
+    fn has(&mut self, _mimes: &[&str]) -> bool {
+        self.asked.send(std::thread::current().id()).unwrap();
+        self.stamp.load(std::sync::atomic::Ordering::SeqCst) % 2 == 1
+    }
+    fn caller_thread_stamp(&mut self) -> Option<u64> {
+        self.asked.send(std::thread::current().id()).unwrap();
+        Some(self.stamp.load(std::sync::atomic::Ordering::SeqCst))
+    }
+}
+
+// NSPasteboard is not safe to use from two threads: a probe asking on its worker while the app pasted crashed
+// EffectCraft. The UI's frames are stood in for by this thread, woken by the probe.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_caller_thread_clipboard_is_only_asked_by_the_caller_and_an_idle_window_still_hears_of_a_copy() {
+    let stamp = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let (asked, askers) = std::sync::mpsc::channel();
+    let backend = CallerOnly { stamp: stamp.clone(), asked };
+    let (wake, woken) = std::sync::mpsc::channel();
+    let wake = craft_host::Wake::new(move || {
+        let _ = wake.send(());
+    });
+    let mut probe = ClipboardProbe::start(Box::new(move || Box::new(backend)), vec![TEXT], wake).unwrap();
+    let here = std::thread::current().id();
+    assert_eq!(probe.pasteable(true), Some(false));
+    // Another app copies while nothing else happens in the window.
+    stamp.store(1, std::sync::atomic::Ordering::SeqCst);
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while probe.pasteable(true) != Some(true) {
+        woken.recv_timeout(limit.saturating_duration_since(std::time::Instant::now())).expect("the probe never woke the window");
+    }
+    assert_eq!(probe.pasteable(false), Some(false));
+    drop(probe);
+    let elsewhere = askers.try_iter().filter(|asker| *asker != here).count();
+    assert_eq!(elsewhere, 0, "the clipboard was asked off the calling thread");
+}
+
+// The rule above holds for the real clipboard only if it says it needs it. Reads the change count, writes nothing.
+#[cfg(all(target_os = "macos", feature = "clipboard-system"))]
+#[test]
+fn the_macos_clipboard_asks_to_be_looked_at_by_the_caller() {
+    assert!(SystemClipboard::new().caller_thread_stamp().is_some());
+}
+
 /// A backend that takes longer to drop than the probe's old 250 ms wait, as an X11 handle does
 /// while it hands the copy to the clipboard manager.
 struct SlowToDrop(Arc<std::sync::atomic::AtomicBool>);
