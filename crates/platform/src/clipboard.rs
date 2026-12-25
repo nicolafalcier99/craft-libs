@@ -11,8 +11,8 @@
 //!   ([`LateOffers`]); [`MemoryClipboard`] holds flavours in memory for tests and hosts without
 //!   a clipboard.
 //! - [`ClipboardProbe`]: asks a second clipboard handle whether Paste has something to take: on a
-//!   worker thread, so a slow clipboard owner never stalls a frame, and on macOS, whose
-//!   pasteboard is not safe across threads, on the thread that draws.
+//!   worker thread, so a slow clipboard owner never stalls a frame; on macOS, whose pasteboard is
+//!   not safe across threads, on the thread that draws.
 #![cfg_attr(
     not(target_arch = "wasm32"),
     doc = "- [`Reopen`]: a clipboard handle that, after a failure to open, is tried again only after a",

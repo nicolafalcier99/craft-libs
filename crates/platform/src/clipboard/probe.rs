@@ -1,4 +1,4 @@
-//! The paste probe: asks a second clipboard handle what it offers, on a worker thread where the clipboard allows it.
+//! The paste probe: asks a second clipboard handle what it offers, on a worker thread unless the clipboard forbids it.
 
 use craft_host::Wake;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
@@ -12,9 +12,6 @@ pub const PROBE_INTERVAL: Duration = Duration::from_millis(250);
 /// plus the worker's own stop, so on X11 the app's handle is the last one dropped and hands the copy to the clipboard
 /// manager. The wait ends as soon as the worker drops its handle.
 pub const PROBE_STOP_WAIT: Duration = Duration::from_secs(27);
-/// How often a window with nothing else to do is woken to look for itself, for a clipboard only the caller may ask.
-/// Slower than [`PROBE_INTERVAL`]: each wake draws a frame.
-const WAKE_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Whether Paste has something to take from the system clipboard.
 ///
@@ -26,28 +23,26 @@ const WAKE_INTERVAL: Duration = Duration::from_secs(1);
 /// waits up to [`PROBE_STOP_WAIT`] for it to drop its handle (on X11 the last handle hands the copy
 /// to the clipboard manager before exit).
 ///
-/// On macOS a clipboard with a [`ClipboardBackend::caller_thread_stamp`] is instead asked only
-/// inside [`pasteable`](Self::pasteable), on the caller's thread, and only when the stamp moved. The
-/// worker then never touches the clipboard: it wakes the app once a second while wanted, so a copy
-/// made in another app is seen by an idle window too.
+/// On macOS a [`ClipboardBackend::caller_thread_only`] clipboard is instead asked inside every
+/// [`pasteable`](Self::pasteable) while wanted, on the caller's thread: there is no worker and the
+/// app is never woken. A window draws a frame when it gets the focus or any input, so it looks then.
+/// The one case left: a clipboard that something else changes while the window stays in front and
+/// gets no input is only seen at its next frame.
 pub struct ClipboardProbe {
-    wants: Option<Sender<bool>>,
-    wanted: bool,
     look: Look,
-    last: bool,
 }
 
 /// Who looks at the clipboard.
 enum Look {
-    /// The worker, which sends what it found.
-    Worker(Receiver<bool>),
+    /// The worker: told whether the UI wants to know, it sends what it found.
+    Worker { wants: Option<Sender<bool>>, wanted: bool, verdicts: Receiver<bool>, last: bool },
     /// The thread calling `pasteable`.
-    Caller { backend: Box<dyn ClipboardBackend>, mimes: Vec<&'static str>, stamp: Option<u64> },
+    Caller { backend: Box<dyn ClipboardBackend>, mimes: Vec<&'static str> },
 }
 
 impl ClipboardProbe {
     /// Starts the probe with the backend `make` builds (on the worker; on macOS on the calling thread, which must be
-    /// the one that draws), asking for `mimes`. `None` on wasm or when the thread can't be spawned: the app asks
+    /// the one that draws), asking for `mimes`. `None` on wasm or when a needed worker can't be spawned: the app asks
     /// [`Clipboard::has`](crate::clipboard::Clipboard::has) in line instead.
     // vectorcraft: crates/ui-egui/src/clipboard_probe.rs:33 Probe::start
     pub fn start(make: Box<dyn FnOnce() -> Box<dyn ClipboardBackend> + Send>, mimes: Vec<&'static str>, wake: Wake) -> Option<Self> {
@@ -56,9 +51,9 @@ impl ClipboardProbe {
         }
         // Only macOS has such a clipboard; elsewhere the backend is built on the worker.
         let make = if cfg!(target_os = "macos") {
-            let mut backend = make();
-            if backend.caller_thread_stamp().is_some() {
-                return Self::on_caller(backend, mimes, wake);
+            let backend = make();
+            if backend.caller_thread_only() {
+                return Some(Self { look: Look::Caller { backend, mimes } });
             }
             Box::new(move || backend)
         } else {
@@ -98,28 +93,7 @@ impl ClipboardProbe {
                 drop(verdict_tx);
             })
             .ok()?;
-        Some(Self { wants: Some(wants), wanted: false, look: Look::Worker(verdicts), last: false })
-    }
-
-    /// A probe that looks on the caller's thread; its worker only wakes the app while wanted.
-    fn on_caller(backend: Box<dyn ClipboardBackend>, mimes: Vec<&'static str>, wake: Wake) -> Option<Self> {
-        let (wants, wanted_rx) = std::sync::mpsc::channel();
-        std::thread::Builder::new()
-            .name("craft-clipboard-probe".into())
-            .spawn(move || {
-                let mut wanted = false;
-                loop {
-                    let next =
-                        if wanted { wanted_rx.recv_timeout(WAKE_INTERVAL) } else { wanted_rx.recv().map_err(|_| RecvTimeoutError::Disconnected) };
-                    match next {
-                        Ok(w) => wanted = w,
-                        Err(RecvTimeoutError::Timeout) => wake.wake(),
-                        Err(RecvTimeoutError::Disconnected) => break,
-                    }
-                }
-            })
-            .ok()?;
-        Some(Self { wants: Some(wants), wanted: false, look: Look::Caller { backend, mimes, stamp: None }, last: false })
+        Some(Self { look: Look::Worker { wants: Some(wants), wanted: false, verdicts, last: false } })
     }
 
     /// Paste can take from the system clipboard: `wanted` (nothing copied in the app, a document
@@ -127,38 +101,33 @@ impl ClipboardProbe {
     /// gone.
     // vectorcraft: crates/ui-egui/src/clipboard_probe.rs:76 Probe::pasteable
     pub fn pasteable(&mut self, wanted: bool) -> Option<bool> {
-        if wanted != self.wanted {
-            self.wants.as_ref()?.send(wanted).ok()?;
-            self.wanted = wanted;
-        }
         match &mut self.look {
-            Look::Worker(verdicts) => loop {
-                match verdicts.try_recv() {
-                    Ok(verdict) => self.last = verdict,
-                    Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => return None,
+            Look::Worker { wants, wanted: told, verdicts, last } => {
+                if wanted != *told {
+                    wants.as_ref()?.send(wanted).ok()?;
+                    *told = wanted;
                 }
-            },
-            Look::Caller { backend, mimes, stamp } => {
-                if wanted {
-                    let now = backend.caller_thread_stamp();
-                    if now != *stamp {
-                        self.last = backend.has_in_background(mimes);
-                        *stamp = now;
+                loop {
+                    match verdicts.try_recv() {
+                        Ok(verdict) => *last = verdict,
+                        Err(TryRecvError::Empty) => return Some(wanted && *last),
+                        Err(TryRecvError::Disconnected) => return None,
                     }
                 }
             }
+            // Asked every time, never remembered against the pasteboard's change count: the count moves when the
+            // pasteboard is cleared, before the data is added, so a look between the two would be kept for good.
+            Look::Caller { backend, mimes } => Some(wanted && backend.has_in_background(mimes)),
         }
-        Some(wanted && self.last)
     }
 }
 
 impl Drop for ClipboardProbe {
     // vectorcraft: crates/ui-egui/src/clipboard_probe.rs:94 Probe::drop
     fn drop(&mut self) {
-        self.wants = None;
         // A caller's handle drops with the probe.
-        let Look::Worker(verdicts) = &self.look else { return };
+        let Look::Worker { wants, verdicts, .. } = &mut self.look else { return };
+        *wants = None;
         let end = Instant::now() + PROBE_STOP_WAIT;
         while verdicts.recv_timeout(end.saturating_duration_since(Instant::now())).is_ok() {}
     }

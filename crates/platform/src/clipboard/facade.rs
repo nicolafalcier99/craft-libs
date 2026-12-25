@@ -176,7 +176,8 @@ impl Clipboard {
     }
 
     /// Does the clipboard hold one of `mimes`? For Paste's enabled state on the web and in
-    /// tests; on the desktop a [`ClipboardProbe`](crate::clipboard::ClipboardProbe) asks off the UI thread.
+    /// tests; on the desktop a [`ClipboardProbe`](crate::clipboard::ClipboardProbe) asks: on its worker, or on macOS on
+    /// the thread that draws.
     pub fn has(&mut self, mimes: &[&str]) -> bool {
         self.backend.has(mimes)
     }

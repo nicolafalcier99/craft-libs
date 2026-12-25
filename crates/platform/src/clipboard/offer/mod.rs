@@ -514,12 +514,6 @@ pub(super) fn read_portal_files(offer: &mut Offer, limit: usize) -> Result<Optio
     platform::read_portal_files(&mut offer.state, limit)
 }
 
-/// The pasteboard's change count.
-#[cfg(target_os = "macos")]
-pub(super) fn change_count() -> u64 {
-    platform::change_count()
-}
-
 /// The MIME names of the formats on offer.
 pub(super) fn formats(offer: &mut Offer) -> Vec<String> {
     platform::formats(&mut offer.state)

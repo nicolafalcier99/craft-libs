@@ -335,10 +335,10 @@ fn the_probe_worker_uses_the_background_check_through_a_boxed_backend() {
 }
 
 /// A clipboard that, like macOS's, may only be asked from the thread that draws: it records who asked and offers
-/// text while its change count is odd.
+/// text while `offers` is set.
 #[cfg(target_os = "macos")]
 struct CallerOnly {
-    stamp: Arc<std::sync::atomic::AtomicU64>,
+    offers: Arc<std::sync::atomic::AtomicBool>,
     asked: std::sync::mpsc::Sender<std::thread::ThreadId>,
 }
 
@@ -358,46 +358,67 @@ impl ClipboardBackend for CallerOnly {
     }
     fn has(&mut self, _mimes: &[&str]) -> bool {
         self.asked.send(std::thread::current().id()).unwrap();
-        self.stamp.load(std::sync::atomic::Ordering::SeqCst) % 2 == 1
+        self.offers.load(std::sync::atomic::Ordering::SeqCst)
     }
-    fn caller_thread_stamp(&mut self) -> Option<u64> {
+    fn caller_thread_only(&self) -> bool {
         self.asked.send(std::thread::current().id()).unwrap();
-        Some(self.stamp.load(std::sync::atomic::Ordering::SeqCst))
+        true
     }
 }
 
 // NSPasteboard is not safe to use from two threads: a probe asking on its worker while the app pasted crashed
-// EffectCraft. The UI's frames are stood in for by this thread, woken by the probe.
+// EffectCraft.
 #[cfg(target_os = "macos")]
 #[test]
-fn a_caller_thread_clipboard_is_only_asked_by_the_caller_and_an_idle_window_still_hears_of_a_copy() {
-    let stamp = Arc::new(std::sync::atomic::AtomicU64::new(0));
+fn a_caller_thread_clipboard_is_only_asked_by_the_caller() {
+    let offers = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let (asked, askers) = std::sync::mpsc::channel();
-    let backend = CallerOnly { stamp: stamp.clone(), asked };
-    let (wake, woken) = std::sync::mpsc::channel();
-    let wake = craft_host::Wake::new(move || {
-        let _ = wake.send(());
-    });
-    let mut probe = ClipboardProbe::start(Box::new(move || Box::new(backend)), vec![TEXT], wake).unwrap();
-    let here = std::thread::current().id();
-    assert_eq!(probe.pasteable(true), Some(false));
-    // Another app copies while nothing else happens in the window.
-    stamp.store(1, std::sync::atomic::Ordering::SeqCst);
-    let limit = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while probe.pasteable(true) != Some(true) {
-        woken.recv_timeout(limit.saturating_duration_since(std::time::Instant::now())).expect("the probe never woke the window");
-    }
+    let backend = CallerOnly { offers, asked };
+    let mut probe = ClipboardProbe::start(Box::new(move || Box::new(backend)), vec![TEXT], craft_host::Wake::new(|| {})).unwrap();
+    assert_eq!(probe.pasteable(true), Some(true));
     assert_eq!(probe.pasteable(false), Some(false));
     drop(probe);
-    let elsewhere = askers.try_iter().filter(|asker| *asker != here).count();
-    assert_eq!(elsewhere, 0, "the clipboard was asked off the calling thread");
+    let here = std::thread::current().id();
+    let askers: Vec<_> = askers.try_iter().collect();
+    assert!(!askers.is_empty() && askers.iter().all(|asker| *asker == here), "the clipboard was asked off the calling thread");
 }
 
-// The rule above holds for the real clipboard only if it says it needs it. Reads the change count, writes nothing.
+// macOS counts a copy when the pasteboard is cleared, before its data is added: a look between the two must not be
+// kept until the next copy.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_answer_that_changes_without_a_new_copy_is_seen_at_the_next_look() {
+    let offers = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (asked, _askers) = std::sync::mpsc::channel();
+    let backend = CallerOnly { offers: offers.clone(), asked };
+    let mut probe = ClipboardProbe::start(Box::new(move || Box::new(backend)), vec![TEXT], craft_host::Wake::new(|| {})).unwrap();
+    assert_eq!(probe.pasteable(true), Some(false));
+    offers.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(probe.pasteable(true), Some(true));
+}
+
+// A wake draws a frame, and an idle window needs none: it looks in every frame it draws anyway. The probe lets go of
+// the wake at once, so nothing (no thread) is left that could call it.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_caller_thread_probe_keeps_no_wake() {
+    let held = Arc::new(());
+    let in_wake = held.clone();
+    let (asked, _askers) = std::sync::mpsc::channel();
+    let backend = CallerOnly { offers: Arc::default(), asked };
+    let wake = craft_host::Wake::new(move || {
+        let _ = &in_wake;
+    });
+    let mut probe = ClipboardProbe::start(Box::new(move || Box::new(backend)), vec![TEXT], wake).unwrap();
+    assert_eq!(probe.pasteable(true), Some(false));
+    assert_eq!(Arc::strong_count(&held), 1, "the probe can still wake the app");
+}
+
+// The rule above holds for the real clipboard only if it says it needs it. Asks no pasteboard.
 #[cfg(all(target_os = "macos", feature = "clipboard-system"))]
 #[test]
 fn the_macos_clipboard_asks_to_be_looked_at_by_the_caller() {
-    assert!(SystemClipboard::new().caller_thread_stamp().is_some());
+    assert!(SystemClipboard::new().caller_thread_only());
 }
 
 /// A backend that takes longer to drop than the probe's old 250 ms wait, as an X11 handle does
