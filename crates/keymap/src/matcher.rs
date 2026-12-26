@@ -97,7 +97,7 @@ impl Matcher {
             .last
             .as_ref()
             .is_some_and(|l| l.chord == first && !l.ran_double && l.panel.as_deref() == active.panel && now >= l.at && now - l.at < DOUBLE_PRESS);
-        let double = if again { chords.find(&m, true) } else { None };
+        let double = if again { chords.of_the_key(&m).find(&m, true) } else { None };
         self.last = Some(LastPress { chord: first, at: now, ran_double: double.is_some(), panel: active.panel.map(str::to_owned) });
         double.or_else(|| chords.single(&m))
     }
@@ -109,9 +109,10 @@ impl Matcher {
     }
 
     /// The command a hold of `input` runs: for a key that stays down past the hold time. Keeps no state.
-    // PLAN: `Keymap::hold_of` ranks without the outer panels, so `outer` has no effect yet.
-    pub fn hold(layout: &Layout, keymap: &Keymap, input: &KeyInput, active: &Active<'_>, _outer: &[&str]) -> Option<Hit> {
-        Chords::of(layout, keymap, input)?.hold(keymap, active)
+    // PLAN: `Keymap::hold_of` ranks without the outer panels: `outer` counts only for what a pad key has bound.
+    pub fn hold(layout: &Layout, keymap: &Keymap, input: &KeyInput, active: &Active<'_>, outer: &[&str]) -> Option<Hit> {
+        let m = Match { keymap, active, outer, accept: &|_| true };
+        Chords::of(layout, keymap, input)?.of_the_key(&m).hold(keymap, active)
     }
 }
 
@@ -179,10 +180,6 @@ impl Chords {
             if best.as_ref().is_none_or(|(nearest, _, _)| rank < *nearest) {
                 best = Some((rank, chord, lookup));
             }
-            // The pad's own binding wins over the typed key's wherever each is bound: it is the key pressed.
-            if chord.key.is_numpad() {
-                break;
-            }
         }
         let (_, chord, lookup) = best?;
         Hit::from_lookup(lookup, if double { Trigger::double(chord) } else { Trigger::single(chord) }, chord == first)
@@ -197,8 +194,27 @@ impl Chords {
         })
     }
 
-    /// The single press's binding, else its Alt variant.
+    /// The number pad's own chord alone, when the press has one ([`NumpadKeys::OwnFirst`](crate::NumpadKeys)).
+    fn pad(&self) -> Option<Chords> {
+        self.0.first().filter(|chord| chord.key.is_numpad()).map(|&chord| Chords(vec![chord], self.1))
+    }
+
+    /// The chords of the key the press belongs to, for a double press and a hold: the pad's own alone where anything
+    /// is bound to it (a press, a double press, a hold), so that the typed key's double press and hold are not taken
+    /// for the pad's; else all of them.
+    fn of_the_key(&self, m: &Match<'_>) -> Chords {
+        self.pad()
+            .filter(|pad| pad.find(m, true).is_some() || pad.single_of_these(m).is_some() || pad.hold(m.keymap, m.active).is_some())
+            .unwrap_or_else(|| Chords(self.0.clone(), self.1))
+    }
+
+    /// The single press's binding, else its Alt variant. The pad's own wins over the typed key's wherever each is
+    /// bound: it is the key pressed.
     fn single(&self, m: &Match<'_>) -> Option<Hit> {
+        self.pad().and_then(|pad| pad.single_of_these(m)).or_else(|| self.single_of_these(m))
+    }
+
+    fn single_of_these(&self, m: &Match<'_>) -> Option<Hit> {
         self.find(m, false).or_else(|| self.alt_variant(m))
     }
 

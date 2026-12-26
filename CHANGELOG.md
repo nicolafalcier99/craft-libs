@@ -13,6 +13,10 @@ All crates share the workspace version. See [the versioning policy](docs/version
   (`Layout::set_numpad_keys` without the runtime): a pad press then runs the binding of its own key, else that of the
   key it types, and the recorder records its own key. With Num Lock off an arrow, Home, Delete and so on stay that key.
   Without the call a pad press is the typed key, as before.
+- Where anything is bound to a pad key's own chord, the double press and the hold of the key it types are not taken
+  for it.
+- Automation's `ui.key` and `ui.release` take the pad's key names; the press is the one a real pad gives, so without the
+  call `Numpad1` runs what `1` runs.
 - A shortcut set saved by such an app may name the new keys; a build without them keeps that text and does not run it.
   Imported `Num 5` still binds `5`. Pad keys are not registered as system-wide hotkeys and are not native menu key
   equivalents.

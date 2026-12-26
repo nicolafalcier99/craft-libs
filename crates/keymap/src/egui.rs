@@ -80,7 +80,8 @@ impl Mods {
 }
 
 impl Chord {
-    /// The key and modifiers a native event reports for this chord on `platform`.
+    /// The key and modifiers a native event reports for this chord on `platform`. For a number pad key it is the
+    /// event's physical key; its logical key is the one the pad types (`1` for `Numpad1`).
     /// Use this for synthetic input, including test fixtures and menu key equivalents.
     pub fn to_egui_input(self, platform: Platform) -> (EguiKey, Modifiers) {
         (self.key.to_egui(), self.mods.to_egui(platform))

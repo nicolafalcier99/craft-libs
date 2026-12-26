@@ -83,7 +83,7 @@ pub struct KeyRelease {
 
 /// Where [`set_numpad_keys`] keeps its setting.
 fn numpad_keys_id() -> Id {
-    Id::unique("craft.keys.numpad")
+    crate::runtime::egui::memory::unique("craft.keys.numpad")
 }
 
 /// How number pad presses are read ([`craft_keymap::NumpadKeys`]) in every window of `ctx`, from the next input on:
@@ -91,12 +91,12 @@ fn numpad_keys_id() -> Id {
 /// that of the key it types, and a shortcut recorder records the pad's own key. Widgets read a pad press as the key it
 /// types either way: the pad's Enter activates and its digits type.
 pub fn set_numpad_keys(ctx: &Context, numpad: NumpadKeys) {
-    ctx.data_mut(|data| data.insert_temp(numpad_keys_id(), numpad));
+    crate::runtime::egui::memory::put(ctx, numpad_keys_id(), numpad);
 }
 
 /// The setting of [`set_numpad_keys`].
 pub(crate) fn numpad_keys(ctx: &Context) -> NumpadKeys {
-    ctx.data(|data| data.get_temp(numpad_keys_id())).unwrap_or_default()
+    crate::runtime::egui::memory::peek_copy(ctx, numpad_keys_id()).unwrap_or_default()
 }
 
 /// Reads the first recorded release of `key` in this pass, regardless of its focus target.
