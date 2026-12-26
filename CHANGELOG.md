@@ -4,11 +4,6 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
-### craft-ui-contract: the eyedropper pointer's tip is on the pixel it samples
-
-- With the Phosphor or Tabler icons the pipette's drawn tip stood up and to the right of the pixel read. The
-  `eyedropper` icon now names its tip in those sets.
-
 ### craft-suite-account, craft-atomic: a lock file is not opened through a link
 
 - A symbolic link in place of a lock file is refused, so the file it names is neither opened nor created. The account
@@ -1545,6 +1540,11 @@ These change `SystemClipboard`'s `capture_offer`, `read_paste_from` and `read_fi
 
 - An open layer that names `Anchor::Panel` or fills its panel runs its memoized view again when the panel moves or gets
   another size. Before, a view whose own room stayed the same showed the layer at the place of the earlier panel.
+
+### craft-ui-contract: the eyedropper pointer's tip is on the pixel it samples
+
+- With the Phosphor or Tabler icons the pipette's drawn tip stood up and to the right of the pixel read. The
+  `eyedropper` icon now names its tip in those sets.
 
 ### craft-ui-contract: a rename started with the pointer leaves no focus ring around its list
 
