@@ -27,8 +27,8 @@ use crate::time::{Tick, TimeRange};
 use crate::timecode::TimeFormat;
 use craft_behavior::dock::SplitSize;
 use craft_behavior::{
-    Axis, ColumnKey, ColumnWidth, CursorIcon, CursorPriority, EditEvent, EditEvents, GestureId, IconId, MarqueeSelect, Metrics, Mixed, PartKey,
-    PressPhase, PressState, Proposal, ScrollPos, SelectionChange, Sense,
+    Axis, ColumnKey, ColumnWidth, CursorIcon, CursorPriority, EditEvent, EditEvents, GestureId, IconId, MarqueeMode, MarqueeSelect, Metrics, Mixed,
+    PartKey, PressPhase, PressState, Proposal, ScrollPos, SelectionChange, Sense,
 };
 use craft_ui::buttons::{IconButton, ToggleButton};
 use craft_ui::contract::{
@@ -835,6 +835,7 @@ impl Panes<'_, '_> {
                 .selection(self.selection)
                 .track_label(track.label)
                 .edit_points(self.edit_points)
+                .transition_selected(any_selected(self.transitions))
                 .gap(self.gap.filter(|(on, _)| *on == track.id).map(|(_, range)| range))
                 .in_out(self.in_out)
                 .transitions(&self.transitions[index])
@@ -1508,7 +1509,7 @@ impl<M: TimelineModel> Timeline<'_, M> {
                 let mut marquee_rect = None;
                 match (&reports.marquee, &axis, lane_left) {
                     (Some(report), Some(axis), Some(lane_left)) => {
-                        let laid = Laid { placed: &placed, tracks: &tracks, clips: &clips };
+                        let laid = Laid { placed: &placed, tracks: &tracks, clips: &clips, transitions: &transitions };
                         let (select, shown) = laid.marquee(report, axis, lane_left, &mut held.marquee, &pane_rects, &selection);
                         edits.extend(select);
                         marquee_rect = shown;
@@ -1801,11 +1802,17 @@ fn scroll_panes(scrolls: &mut [Option<ScrollPos>; 3], steps: &[(Side, f32)], kep
     }
 }
 
+/// Whether one of the tracks' transitions is selected.
+fn any_selected(transitions: &[Vec<TransitionInfo>]) -> bool {
+    transitions.iter().flatten().any(|transition| transition.selected)
+}
+
 /// The time area's rows as this pass laid them out, with the model's tracks and their clips by place.
 struct Laid<'r, 'a> {
     placed: &'r [PlacedRow],
     tracks: &'r [TrackInfo<'a>],
     clips: &'r [Vec<ClipInfo<'a>>],
+    transitions: &'r [Vec<TransitionInfo>],
 }
 
 impl Laid<'_, '_> {
@@ -1837,7 +1844,9 @@ impl Laid<'_, '_> {
             })
         });
         let keys = marquee.selection(items);
-        let select = (keys != selection).then(|| {
+        // A box that takes nothing also lets go of a selected transition, which `selection` does not hold.
+        let lets_go = keys.is_empty() && marquee.mode() == MarqueeMode::Replace && any_selected(self.transitions);
+        let select = (lets_go || keys != selection).then(|| {
             let change = if keys.is_empty() { SelectionChange::Clear } else { SelectionChange::Set(keys) };
             TimelineEdit::Select { change, unlinked: report.unlinked }
         });

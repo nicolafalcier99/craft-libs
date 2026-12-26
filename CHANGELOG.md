@@ -4,6 +4,12 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
+### craft-timeline: empty lane space lets go of a selected transition
+
+- A click on empty lane space, or a box there that takes no clip, reports `SelectionChange::Clear` also when only a
+  transition is selected. A Shift or Cmd/Ctrl click or box reports none, as before.
+- A `ClipLane` shown on its own takes the new `transition_selected` to do the same; `Timeline` sets it.
+
 ### craft-ps: a large CIDFont no longer runs an EPS into the step limit
 
 - The reader remembers unchanged data from a TrueType CIDFont so it can reuse the data for new characters and sizes

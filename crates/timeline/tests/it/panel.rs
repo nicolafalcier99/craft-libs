@@ -2392,6 +2392,33 @@ fn a_shift_marquee_adds_to_the_selection_the_press_began_with() {
     assert_eq!(panel.selection(), vec![ClipId(3)], "the marquee adds to the selection of its press only");
 }
 
+/// A selected transition is no part of the clip selection: empty lane space, on another track too, still reports the
+/// clear for it, by a click and by a box that takes nothing. A Shift box adds, so it reports none.
+#[trial]
+fn empty_lane_space_lets_go_of_a_selected_transition() {
+    let mut panel = panel();
+    let transition = craft_timeline::ui::TransitionInfo::new(1, span(5.0, 6.0), secs(6.0)).selected(true);
+    panel.set(|sequence| sequence.transitions = vec![transition]);
+    let cleared = |panel: &Panel| panel.edits().iter().any(|edit| matches!(edit, TimelineEdit::Select { change: SelectionChange::Clear, .. }));
+    let from = panel.at(A1, 9.0) - Vec2::new(0.0, MARQUEE_RISE);
+    let by = panel.at(A1, 11.0) + Vec2::new(0.0, MARQUEE_RISE) - from;
+
+    panel.clear();
+    let empty = panel.at(A1, 9.0);
+    panel.fixture.click_at(empty);
+    assert!(cleared(&panel), "a click on empty space of another track");
+
+    panel.clear();
+    panel.fixture.drag_at(from, by);
+    assert!(cleared(&panel), "a box that takes nothing");
+
+    panel.clear();
+    panel.fixture.hold(Modifiers::SHIFT);
+    panel.fixture.drag_at(from, by);
+    panel.fixture.hold(Modifiers::NONE);
+    assert!(!cleared(&panel), "a Shift box keeps what is selected");
+}
+
 /// A compact clip body (too short for a picture under its name band) gives the picture the whole body, the name band inside it; a
 /// tall one gives the picture the part of the body below the name band.
 #[trial]
