@@ -94,33 +94,25 @@ impl Explainer {
 }
 
 #[derive(Default)]
-struct Current {
-    explainer: Option<Explainer>,
-    /// How often the explainer changed.
-    changes: u64,
-}
+struct Current(Option<Explainer>);
 
 /// Hands `ctx` the explanations its tooltips show, or takes them away with `None`.
 pub fn set_explainer(ctx: &Context, explainer: Option<Explainer>) {
-    Service::<Current>::run(ctx, |current| {
-        let kept = match (&current.explainer, &explainer) {
+    let (kept, _old) = Service::<Current>::run(ctx, |current| {
+        let kept = match (&current.0, &explainer) {
             (Some(held), Some(new)) => held.same(new),
             (held, new) => held.is_none() && new.is_none(),
         };
-        if !kept {
-            current.changes += 1;
-        }
-        current.explainer = explainer;
+        // The old lookup is the app's: it is dropped after the service's lock is let go.
+        (kept, std::mem::replace(&mut current.0, explainer))
     });
+    if !kept {
+        crate::runtime::inputs::explainer_changed(ctx);
+    }
 }
 
 /// The explainer `ctx` was handed. A tracked input (`Input::Explainer`).
 pub fn explainer(ctx: &Context) -> Option<Explainer> {
     crate::runtime::replay::note_input(ctx, Input::Explainer);
-    Service::<Current>::run(ctx, |current| current.explainer.clone())
-}
-
-/// How often the explainer of `ctx` changed: what `Input::Explainer` observes.
-pub(crate) fn changes(ctx: &Context) -> u64 {
-    Service::<Current>::run(ctx, |current| current.changes)
+    Service::<Current>::run(ctx, |current| current.0.clone())
 }

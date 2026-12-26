@@ -9,6 +9,7 @@
 //! The scroll view a nested `Lazy` child decides by is noted too, as `Scroll`; it has no generation: the record keeps
 //! the view it ran with, and a replay needs the same view. Caps Lock is compared by value too, only when read.
 
+use crate::runtime::egui::memory::Service;
 use crate::runtime::egui::pass;
 use crate::runtime::frame::PerViewport;
 use egui::Context;
@@ -154,6 +155,16 @@ pub(crate) fn observe<T: PartialEq + Send + Sync + 'static>(ctx: &Context, input
     });
 }
 
+/// How often the app handed the context another explainer, or took it away. Counted for the context, not for a viewport:
+/// `contract::explain::set_explainer` can run outside a pass, and every viewport reads the same explainer.
+#[derive(Default)]
+struct ExplainerChanges(u64);
+
+/// Notes that the context's explainer is another one now.
+pub(crate) fn explainer_changed(ctx: &Context) {
+    Service::<ExplainerChanges>::run(ctx, |changes| changes.0 += 1);
+}
+
 /// The generation `input` has now. The inputs a pass can change while views run (keys, drag, focus, open layers, toast
 /// queues) and the explainer, which the app can change in a pass, are observed here, and so are the events sent to the
 /// focus, which the key stage counts; the pointer, its presses and the modifiers by the pointer's begin hook, the window
@@ -167,7 +178,7 @@ pub(crate) fn generation(ctx: &Context, input: Input) -> u64 {
         Input::Focus => observe(ctx, input, crate::runtime::focus::focus_state(ctx)),
         Input::Overlays => observe(ctx, input, crate::runtime::overlay::open_state(ctx)),
         Input::Toasts => observe(ctx, input, crate::runtime::toast::queued(ctx)),
-        Input::Explainer => observe(ctx, input, crate::contract::explain::changes(ctx)),
+        Input::Explainer => observe(ctx, input, Service::<ExplainerChanges>::run(ctx, |changes| changes.0)),
         Input::Keymap => return crate::runtime::commands::keymap_built(ctx),
         Input::CapsOn | Input::CapsOff => return 0,
         Input::Modifiers | Input::Pointer | Input::Press | Input::Requests | Input::Scroll => {}
