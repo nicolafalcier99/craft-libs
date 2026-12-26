@@ -440,6 +440,50 @@ fn the_grip_under_a_graph_changes_its_height() {
     assert!(height() > standard * 2.0 && height() <= standard * 6.0 + 0.5, "no taller than six standard plots: {}", height());
 }
 
+/// A height that comes from elsewhere while the pointer holds the grip ends the drag: the button coming up does not
+/// write the drag's height over it. A set value that asks for the height shown is no edit to save.
+#[trial]
+fn a_drag_the_grip_lost_writes_nothing_when_the_button_comes_up() {
+    let shown = Rc::new(RefCell::new((0.0_f32, None::<f32>)));
+    let bound = shown.clone();
+    let mut fixture = Fixture::new(move |ui| {
+        let (height, saved) = &mut *bound.borrow_mut();
+        if *height == 0.0 {
+            *height = GraphResize::height(ui, GraphMode::Value, *height);
+        }
+        let done = GraphResize::new("Graph Height", Bind::bound(height)).show(ui).events.committed().copied();
+        *saved = done.or(*saved);
+    });
+    fixture.settle();
+    let start = shown.borrow().0;
+    let held = |fixture: &mut Fixture| {
+        fixture.settle();
+        *shown.borrow_mut() = (start, None);
+        fixture.settle();
+        let grip = fixture.by_label("Graph Height").expect("the grip").center();
+        fixture.drag_hold_at(grip, vec2(0.0, 40.0));
+        assert!(shown.borrow().0 > start, "the drag holds a taller graph");
+        grip + vec2(0.0, 55.0)
+    };
+    let other = start * 2.0;
+    // noticed in a frame of its own, and in the frame the button comes up in
+    for frames in [2, 0] {
+        let up = held(&mut fixture);
+        shown.borrow_mut().0 = other;
+        fixture.idle(frames).release_at(up).settle();
+        assert_eq!(shown.borrow().0, other, "the host's height stays ({frames} frames before the release)");
+    }
+    let up = held(&mut fixture);
+    let grip = fixture.by_label("Graph Height").expect("the grip");
+    fixture.access(AccessActionKind::SetValue(f64::from(other)), &grip).idle(2).release_at(up).settle();
+    assert_eq!(*shown.borrow(), (other, Some(other)), "a set height stays too");
+    held(&mut fixture);
+    let grip = fixture.by_label("Graph Height").expect("the grip");
+    let asked = f64::from(shown.borrow().0);
+    fixture.access(AccessActionKind::SetValue(asked), &grip).idle(2).key(Key::Escape, Modifiers::NONE).settle();
+    assert_eq!(*shown.borrow(), (start, None), "Escape puts the height back, and nothing was to save");
+}
+
 /// A host's stored height is kept inside the grip's range, and one that is none shows the mode's standard height.
 #[trial]
 fn a_stored_graph_height_is_kept_in_range() {

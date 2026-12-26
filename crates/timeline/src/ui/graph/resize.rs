@@ -1,6 +1,6 @@
 //! `GraphResize`: the grip under an inline graph (`GraphLayout::Inline`) that makes the graph taller or shorter.
 
-use craft_behavior::{Axis, Metrics, PartKey, PressPhase, Sense};
+use craft_behavior::{Axis, GesturePhase, Metrics, PartKey, PressPhase, Sense};
 use craft_ui::contract::{
     Access, Bind, BindMut, Common, Component, Cx, Edit as _, EditResponse, Focus as _, MeasureCx, PaintUi, PartsCx, Pointer as _, Props as _,
     Remember as _, Role,
@@ -116,7 +116,9 @@ impl Component for GraphResize<'_> {
             }
             // the button can come up further on than the last move this pass was told of
             PressPhase::Release { start, pos, click: false, .. } => {
-                if let Some(from) = *cx.press_slot::<f32>() {
+                // not for a drag that a new height from elsewhere cancelled: it would write over that height
+                let held = matches!(cx.gesture(), Some(GesturePhase::Begin | GesturePhase::Update));
+                if held && let Some(from) = *cx.press_slot::<f32>() {
                     cx.propose((from + pos.y - start.origin.y).clamp(low, high));
                 }
                 cx.commit();
@@ -124,8 +126,10 @@ impl Component for GraphResize<'_> {
             _ => {}
         }
         // a set value aimed at the grip's node does not reach `divider::keys`
-        if let Some(set) = cx.intents().take_set_value_at(GRIP.at(0)).filter(|set| set.is_finite()) {
-            cx.set((set as f32).clamp(low, high));
+        // The height shown is no edit: a host would save a drag's height that Escape can still take back.
+        let asked = cx.intents().take_set_value_at(GRIP.at(0)).filter(|set| set.is_finite()).map(|set| (set as f32).clamp(low, high));
+        if let Some(asked) = asked.filter(|&asked| asked != height) {
+            cx.set(asked);
         }
         let step = cx.style.control / 4.0;
         if let Some((_, next)) = divider::keys(cx, GRIP, &[(0, grip)], step, cx.style.control)
