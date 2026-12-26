@@ -4,6 +4,13 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
+### craft-timeline: a track header's padlocks show their state
+
+- Under `TimelineLook::Video` a sync lock that is off is a struck-out padlock, no longer the same glyph in a fainter
+  grey, and one that is on takes the text's ink. A closed track lock is a solid padlock.
+- craft-ui-contract: the icon `track_sync_lock_off`.
+- Apps change nothing.
+
 ### craft-ps: a large CIDFont no longer runs an EPS into the step limit
 
 - The reader remembers unchanged data from a TrueType CIDFont so it can reuse the data for new characters and sizes
