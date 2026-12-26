@@ -92,6 +92,7 @@ struct Sequence {
     refused: Vec<ClipId>,
     tool: TimelineTool,
     no_modifier_trims: bool,
+    move_short_clips: bool,
     /// Whether the panes take drops of items and of files, with a bin's item to drag shown over the panel.
     drops: bool,
     /// Whether an item dragged over a row previews a transition's span over its time, not a placeholder.
@@ -240,6 +241,7 @@ fn show(sequence: &RefCell<Sequence>, ui: &mut Ui) {
             .show(ui);
     }
     let (tool, no_modifier_trims, drops, faces) = (sequence.tool, sequence.no_modifier_trims, sequence.drops, sequence.faces.clone());
+    let move_short_clips = sequence.move_short_clips;
     let (switch_parts, places) = (sequence.switch_parts.clone(), sequence.places.clone());
     let (lead, span_drops, snap, snap_playhead) = (sequence.lead, sequence.span_drops, sequence.snap, sequence.snap_playhead);
     // Keyed as a host keys it, so each track row carries its track key.
@@ -249,6 +251,7 @@ fn show(sequence: &RefCell<Sequence>, ui: &mut Ui) {
         .snap_playhead(snap_playhead)
         .tool(tool)
         .no_modifier_trims(no_modifier_trims)
+        .move_short_clips(move_short_clips)
         .switch_parts(switch_parts);
     if let Some(faces) = faces {
         timeline = timeline.content(move |_, face, _, clip| faces.borrow_mut().push((clip.id, face.clone())));
@@ -340,6 +343,7 @@ fn panel_with(tracks: Vec<(TrackId, TrackKind, String)>, master: Option<f32>) ->
         refused: Vec::new(),
         tool: TimelineTool::Selection,
         no_modifier_trims: false,
+        move_short_clips: false,
         drops: false,
         span_drops: false,
         faces: None,
@@ -1115,6 +1119,57 @@ fn each_tool_starts_its_trim_at_an_edge() {
         let got = panel.clip_events().iter().find_map(|event| event.value().and_then(started));
         assert_eq!(got, Some(want), "{tool:?} with {mods:?} at {at:?}");
     }
+}
+
+/// With `move_short_clips` a drag from the edge of a clip that is short on screen moves the clip, also beside a longer
+/// one, and the longer one's edge still trims. Off, and with a trim tool, every edge trims.
+#[trial]
+fn a_clip_too_short_for_edge_handles_is_picked_up_whole_when_the_app_asks() {
+    let (long, short) = (ClipId(1), ClipId(3));
+    let first = |on: bool, tool: TimelineTool, clip: ClipId, edge: ClipEdge| {
+        let mut panel = panel();
+        // A short clip that starts where a long one ends.
+        panel.set(|sequence| {
+            sequence.clips = vec![(long, V1, span(2.0, 12.0)), (short, V1, span(12.0, 13.0))];
+            sequence.move_short_clips = on;
+            sequence.tool = tool;
+        });
+        let (_, _, range) = *panel.sequence.borrow().clips.iter().find(|(id, ..)| *id == clip).expect("the clip");
+        let at = match edge {
+            ClipEdge::In => panel.at(V1, range.start.seconds()) + Vec2::new(EDGE_INSET, 0.0),
+            ClipEdge::Out => panel.at(V1, range.end().seconds()) - Vec2::new(EDGE_INSET, 0.0),
+        };
+        panel.fixture.drag_at(at, Vec2::new(TRIM_TRAVEL, 0.0));
+        panel.clip_events().iter().find_map(|event| event.value().cloned())
+    };
+    let moves = |edit: &Option<ClipEdit>| matches!(edit, Some(ClipEdit::Move { clips, .. }) if clips.contains(&short));
+    let trims = |edit: &Option<ClipEdit>| edit.as_ref().and_then(started).is_some();
+    for edge in [ClipEdge::In, ClipEdge::Out] {
+        let got = first(true, TimelineTool::Selection, short, edge);
+        assert!(moves(&got), "the short clip is picked up at its {edge:?} edge: {got:?}");
+        let got = first(false, TimelineTool::Selection, short, edge);
+        assert!(trims(&got), "without the option its {edge:?} edge trims: {got:?}");
+        let got = first(true, TimelineTool::Ripple, short, edge);
+        assert!(trims(&got), "a trim tool still reaches its {edge:?} edge: {got:?}");
+        let got = first(true, TimelineTool::Selection, long, edge);
+        assert!(trims(&got), "the long clip keeps its {edge:?} edge: {got:?}");
+    }
+}
+
+/// A trim whose preview makes the clip too short for edge handles goes on to its release.
+#[trial]
+fn a_trim_goes_on_when_it_makes_its_clip_too_short_for_edge_handles() {
+    let mut panel = panel();
+    panel.set(|sequence| sequence.move_short_clips = true);
+    let edge = panel.at(V1, 6.0) - Vec2::new(EDGE_INSET, 0.0);
+    panel.fixture.drag_hold_at(edge, Vec2::new(-TRIM_TRAVEL, 0.0));
+    // The host's preview leaves less of the clip than its handles need.
+    panel.set(|sequence| sequence.clips[0].2 = span(CLIP_START_SECONDS, CLIP_START_SECONDS + 0.2));
+    let end = edge - Vec2::new(2.0 * TRIM_TRAVEL, 0.0);
+    panel.fixture.frame(vec![moved(end)]);
+    panel.fixture.release_at(end);
+    let last = panel.clip_events().into_iter().next_back();
+    assert!(matches!(&last, Some(EditEvent::Commit { after: ClipEdit::Trim { .. }, .. })), "the trim commits: {last:?}");
 }
 
 /// A click on an edge picks its edit point (Shift adds), a wobble inside the click threshold is still a click and

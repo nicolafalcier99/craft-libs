@@ -43,6 +43,8 @@ use crate::timecode::append_time;
 const HATCH_STEP_SHARE: f32 = 0.25;
 /// Within this share of the edge zone of a cut, the Selection tool with its no-modifier trims rolls.
 const ROLL_SHARE: f32 = 0.5;
+/// How many edge zones wide a clip is on screen before it has edge handles under [`ClipLane::move_short_clips`].
+const SHORT_CLIP_ZONES: f32 = 4.0;
 
 /// The body of a caption clip with no colour label, at rest and selected: a muted lavender under light caption text, the
 /// same in every theme and mode, since a clip body is data, not chrome. A caption track's stack badge fills with the
@@ -1157,6 +1159,11 @@ pub struct ClipLane<'a> {
     /// Premiere's Trim setting "Allow Selection tool to choose Roll and Ripple trims without modifier key".
     #[prop]
     no_modifier_trims: bool,
+    /// With the Selection tool, a clip narrower on screen than four edge zones has no edge handles, so a press anywhere
+    /// on it picks it up and a zoomed out timeline still moves clips. The trim tools keep the handles, and so does a clip
+    /// of one frame. Off by default: every clip has edge handles.
+    #[prop]
+    move_short_clips: bool,
     /// Keep gain and fade handles editable with the Mute, Delete and Razor tools. By default a sweep
     /// takes the clip even over its handles. An enabled handle reports its press in [`ClipLaneEvents::handle_press`].
     #[prop]
@@ -1329,6 +1336,7 @@ impl<'a> ClipLane<'a> {
             tool: TimelineTool::Selection,
             backdrop_cursor: None,
             no_modifier_trims: false,
+            move_short_clips: false,
             sweep_handles: false,
             live_moves: false,
             stretch_edges: None,
@@ -1450,6 +1458,7 @@ impl<'a> ClipLane<'a> {
             lane,
             zones: look.zones,
             no_modifier_trims: self.no_modifier_trims,
+            move_short_clips: self.move_short_clips,
             stretch_edges: self.stretch_edges,
             tool: self.tool,
             snap: self.snap,
@@ -1589,6 +1598,11 @@ impl<'a> ClipLane<'a> {
                 cx.part(CLIP_MENU.at(clip.id.0), arrow).sense(Sense::CLICK | Sense::TAKE_FOCUS).priority(HANDLE_PRIORITY).focusable();
             }
             if !trims || self.locked {
+                continue;
+            }
+            // A trim that makes its clip short keeps the handle its press holds.
+            let trimmed = matches!(cx.press_slot::<Pressed>(), Some(Pressed { grab: Grab::Edge { clip: held, .. }, .. }) if held == clip.id);
+            if geometry.moves_whole(clip) && !trimmed {
                 continue;
             }
             let Some(zone) = edge_zone(body.width(), &look.zones) else { continue };
@@ -2861,6 +2875,7 @@ struct Lane<'a> {
     lane: Rect,
     zones: EdgeZones,
     no_modifier_trims: bool,
+    move_short_clips: bool,
     stretch_edges: Option<&'a dyn Fn(ClipId) -> bool>,
     tool: TimelineTool,
     snap: Option<&'a SnapTargets>,
@@ -3090,9 +3105,21 @@ impl Lane<'_> {
         }
     }
 
-    /// The clip edge a pointer at `x` reaches ([`edge_at`] over the lane's clips).
+    /// Whether `clip` is too short on screen for edge handles ([`ClipLane::move_short_clips`]).
+    fn moves_whole(&self, clip: &ClipInfo<'_>) -> bool {
+        self.move_short_clips
+            && self.tool == TimelineTool::Selection
+            && clip.range.duration > self.axis.format.rate.frame_duration()
+            && self.whole(clip).width() < self.zones.edge * SHORT_CLIP_ZONES
+    }
+
+    /// The clip edge a pointer at `x` reaches ([`edge_at`] over the lane's clips). Over a clip that
+    /// [moves whole](Self::moves_whole) none does, not even a neighbour's that reaches out over it.
     fn edge_hit(&self, x: f32) -> Option<EdgeHit> {
-        let ranges: Vec<_> = self.clips.iter().map(|clip| (clip.id, clip.range)).collect();
+        if self.clip_at(x).and_then(|clip| self.info(clip)).is_some_and(|clip| self.moves_whole(clip)) {
+            return None;
+        }
+        let ranges: Vec<_> = self.clips.iter().filter(|clip| !self.moves_whole(clip)).map(|clip| (clip.id, clip.range)).collect();
         edge_at(&ranges, &self.axis.view, self.lane.left(), x, &self.zones)
     }
 

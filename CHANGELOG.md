@@ -2451,6 +2451,12 @@ These change `SystemClipboard`'s `capture_offer`, `read_paste_from` and `read_fi
 - `Select::mixed_label` sets the word a select shows while its value is mixed; without it the select keeps the
   pickers' "Mixed". A mixed select now reads that word as its accessible value instead of an empty one.
 
+### craft-timeline: a clip too short on screen for edge handles can be picked up whole
+
+- `Timeline::move_short_clips` and `ClipLane::move_short_clips` make a press anywhere on a clip narrower than four edge
+  zones pick it up with the Selection tool, so a zoomed out timeline still moves clips. The trim tools still reach its
+  edges, and a clip of one frame keeps its handles. Off by default.
+
 ### craft-text: the styles panels can select several styles for Delete alone
 
 - `TextStylesPanel::pick_several` makes Ctrl or Cmd-click, and Ctrl+Space at the keyboard, add or remove a row without
