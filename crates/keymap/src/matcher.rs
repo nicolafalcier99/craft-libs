@@ -138,10 +138,16 @@ impl Chords {
         // Rule 3's exception (`layout` docs): where the layout dropped the Shift the person held for a symbol that
         // needs it, the chord with Shift kept is tried first, so its binding wins over the dropped chord's. The press
         // still means the dropped chord (a double press, `Hit::exact`).
-        if input.mods.shift && !meant.mods.shift && meant.key.is_symbol() {
-            let kept = Chord::new(input.mods, meant.key);
+        // The pad's own chord stays first; the exception is then about the chord of the key the pad types.
+        let at = chords.iter().position(|chord| !chord.key.is_numpad()).unwrap_or(0);
+        if let Some(typed) = chords.get(at).copied()
+            && input.mods.shift
+            && !typed.mods.shift
+            && typed.key.is_symbol()
+        {
+            let kept = Chord::new(input.mods, typed.key);
             chords.retain(|chord| *chord != kept);
-            chords.insert(0, kept);
+            chords.insert(at.min(chords.len()), kept);
         }
         if keymap.delete_keys() == DeleteKeys::OneKey {
             let twins: Vec<Chord> = chords
@@ -172,6 +178,10 @@ impl Chords {
             let Some((rank, lookup)) = m.keymap.ranked_lookup(&chord, double, m.active, m.outer, m.accept) else { continue };
             if best.as_ref().is_none_or(|(nearest, _, _)| rank < *nearest) {
                 best = Some((rank, chord, lookup));
+            }
+            // The pad's own binding wins over the typed key's wherever each is bound: it is the key pressed.
+            if chord.key.is_numpad() {
+                break;
             }
         }
         let (_, chord, lookup) = best?;

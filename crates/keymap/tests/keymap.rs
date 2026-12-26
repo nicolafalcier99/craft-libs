@@ -2,7 +2,7 @@
 
 use craft_keymap::{
     Active, Binding, Chord, CommandDef, CommandRef, DeleteKeys, Dispatch, DropReason, Key, KeyInput, Keymap, Layout, Lookup, MAX_COMMANDS, Matcher,
-    Mods, Overrides, Platform, Policy, Press, Problem, Scope, Scopes, Trigger,
+    Mods, NumpadKeys, Overrides, Platform, Policy, Press, Problem, Scope, Scopes, Trigger,
 };
 use serde_json::json;
 
@@ -576,4 +576,47 @@ fn an_extra_modifier_is_another_chord() {
         assert_eq!(hit(platform, held(false, true, false, true), Key::Z), Some(cmd("edit.redo")), "{at}: Ctrl+Shift+Z meets Cmd+Shift+Z");
         assert_eq!(chord("Ctrl+Z").effective(platform), chord("Cmd+Z").effective(platform), "{at}: one key off a Mac");
     }
+}
+
+/// The command a number pad press runs where the layout reads the pad's own keys.
+fn pad_press(km: &Keymap, mods: Mods, typed: Key, pad: Key, active: &Active) -> Option<CommandRef> {
+    let mut layout = Layout::new();
+    layout.set_numpad_keys(NumpadKeys::OwnFirst);
+    let input = KeyInput::new(mods).with_typed(typed).with_pad(pad);
+    Matcher::new().press(&layout, km, &Press { input: &input, repeat: false, now: 0.0, active, outer: &[] }).map(|hit| hit.command)
+}
+
+/// The pad's own binding wins over the typed key's, also over one a nearer scope binds; a pad key with no binding runs
+/// what the key it types runs.
+#[test]
+fn a_bound_pad_key_runs_its_own_command_and_an_unbound_one_the_typed_keys() {
+    let catalog = vec![
+        app("view.angle", &["Numpad1"]),
+        in_scope("timeline.tool", "Timeline", &["1"]),
+        app("app.accept", &["Enter"]),
+        app("view.zoomIn", &["+"]),
+        app("view.fit", &["Shift+NumpadAdd"]),
+    ];
+    let km = Keymap::new(catalog, scopes(), Platform::Windows);
+    let timeline = Active::panel("Timeline");
+    assert_eq!(pad_press(&km, Mods::NONE, Key::Num1, Key::Numpad1, &timeline), Some(cmd("view.angle")));
+    assert_eq!(press(&km, "1", &timeline), run("timeline.tool"), "the number row keeps its own");
+    assert_eq!(pad_press(&km, Mods::NONE, Key::Enter, Key::NumpadEnter, &timeline), Some(cmd("app.accept")));
+    assert_eq!(pad_press(&km, Mods::NONE, Key::Plus, Key::NumpadAdd, &timeline), Some(cmd("view.zoomIn")));
+}
+
+/// Shift that typed `+` is kept first for the typed key behind an unbound pad key, as for any other press.
+#[test]
+fn a_pad_press_keeps_the_shift_binding_of_the_key_it_types_first() {
+    let km = Keymap::new(vec![app("edit.plain", &["+"]), app("edit.shifted", &["Shift++"])], scopes(), Platform::Windows);
+    assert_eq!(pad_press(&km, Mods::SHIFT, Key::Plus, Key::NumpadAdd, &Active::NONE), Some(cmd("edit.shifted")));
+}
+
+/// A hold may be bound to a pad key, as to the key it types.
+#[test]
+fn a_pad_key_takes_a_hold_binding() {
+    let mut km = Keymap::new(vec![app("edit.hand", &[])], scopes(), Platform::Windows);
+    km.set_holds(true);
+    km.assign(&cmd("edit.hand"), b("Hold Numpad0"), Policy::Steal).expect("a pad key can be held");
+    assert_eq!(km.bindings(&cmd("edit.hand")), vec![b("Hold Numpad0")]);
 }

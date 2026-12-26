@@ -50,6 +50,8 @@ egui_keys! {
     Escape, Tab, Menu, Backspace, Enter, Space, Insert, Delete, Home, End, PageUp, PageDown,
     Minus, Equals, Plus, OpenBracket, CloseBracket, Backslash, Semicolon, Quote, Backtick,
     Comma, Period, Slash, IntlBackslash, Colon, Pipe, Questionmark, Exclamationmark, OpenCurlyBracket, CloseCurlyBracket,
+    Numpad0, Numpad1, Numpad2, Numpad3, Numpad4, Numpad5, Numpad6, Numpad7, Numpad8, Numpad9, NumpadEnter, NumpadAdd,
+    NumpadSubtract, NumpadMultiply, NumpadDivide, NumpadDecimal, NumpadEqual,
 }
 
 impl Mods {
@@ -104,7 +106,10 @@ impl KeyInput {
         let Event::Key { key, physical_key, modifiers, .. } = event else { return None };
         let mut input = KeyInput::new(Mods::from_egui(modifiers, platform));
         input.typed = Key::from_egui(*key);
-        input.physical = physical_key.and_then(Key::from_egui);
+        // A number pad position goes to `pad`: whatever reads `typed` and `physical` sees the press as the key it types.
+        let physical = physical_key.and_then(Key::from_egui);
+        input.physical = physical.filter(|key| !key.is_numpad());
+        input.pad = physical.filter(|key| key.is_numpad());
         Some(input)
     }
 }
