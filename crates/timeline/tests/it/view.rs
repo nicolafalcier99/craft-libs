@@ -465,8 +465,8 @@ fn a_press_anywhere_on_a_thumb_held_at_its_drawn_minimum_never_pages() {
         let natural = f64::from(fixture.by_label(BAR).expect("the time bar").rect.width()) * page / content;
         assert!(f64::from(thumb.width()) > natural + 4.0, "the thumb ({thumb:?}) is held above its share ({natural} pt)");
         let third = thumb.width() / 3.0;
-        let mut along = 0.5;
-        while along < thumb.width() {
+        let presses = (0_u16..).map(|step| 0.5 + f32::from(step)).take_while(|along| *along < thumb.width());
+        for along in presses {
             *view.borrow_mut() = held;
             fixture.settle();
             fixture.drag_at(pos2(thumb.left() + along, thumb.center().y), vec2(8.0, 0.0));
@@ -480,7 +480,6 @@ fn a_press_anywhere_on_a_thumb_held_at_its_drawn_minimum_never_pages() {
             } else if along > third + 1.0 && along < 2.0 * third - 1.0 {
                 assert!(!zoomed && moved > 0.0, "a press {along} pt into the {width} pt thumb at {start} s pans: {after:?}");
             }
-            along += 1.0;
         }
     }
 }
