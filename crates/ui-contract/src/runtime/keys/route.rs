@@ -785,6 +785,7 @@ pub fn focus_holds(ctx: &Context, chord: Chord) -> bool {
     }
     let press = Press {
         keypad_enter: false,
+        pad: None,
         key: chord.key,
         mods: chord.mods,
         repeat: false,
@@ -1350,7 +1351,13 @@ fn apply_press(
         PressRoute::List(list, intent) => push(routed, Some(list), intent, false),
         // Repeats are no chords.
         PressRoute::Chord if press.repeat => {}
-        PressRoute::Chord => routed.entry(id).or_default().chords.push(Chord { mods: press.mods, key: press.key }),
+        // The recorder takes the pad's own key where the layout reads it; a pad key that types no other key (`*`) is
+        // no key elsewhere.
+        PressRoute::Chord => {
+            if let Some(key) = press.pad.or(Some(press.key).filter(|key| !key.is_numpad())) {
+                routed.entry(id).or_default().chords.push(Chord { mods: press.mods, key });
+            }
+        }
         PressRoute::Move(mv, mods) => {
             let horizontal = matches!(press.key, Key::Left | Key::Right);
             let caret = caret_move(mv, stop.keys.owner);
