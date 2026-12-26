@@ -606,18 +606,9 @@ fn a_clipboard_that_is_slow_to_build_does_not_hold_the_caller() {
 #[test]
 fn a_clipboard_that_fails_to_build_leaves_the_caller_running() {
     let make = || -> Box<dyn ClipboardBackend> { panic!("no clipboard: this test wants the worker to end like this") };
-    let (woken, wakes) = std::sync::mpsc::channel();
-    let wake = craft_host::Wake::new(move || {
-        let _ = woken.send(());
-    });
-    let mut probe = ClipboardProbe::start(Box::new(make), vec![TEXT], wake).unwrap();
-    // The wake is dropped as the worker ends. Its side of the answers goes with it, but not in the same instant.
-    assert_eq!(wakes.recv_timeout(LONG), Err(std::sync::mpsc::RecvTimeoutError::Disconnected));
-    let gone = (0..100_000).any(|_| {
-        std::thread::yield_now();
-        probe.pasteable(true).is_none()
-    });
-    assert!(gone, "the probe never says that its worker is gone");
+    let mut probe = ClipboardProbe::start(Box::new(make), vec![TEXT], craft_host::Wake::new(|| {})).unwrap();
+    assert!(probe.worker_gone_within(LONG), "the premise: the worker ends without an answer");
+    assert_eq!(probe.pasteable(true), None, "the probe says that its worker is gone");
 }
 
 // The rule above holds for the real clipboard only if it says it needs it. Asks no pasteboard.

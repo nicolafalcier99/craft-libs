@@ -124,6 +124,14 @@ impl ClipboardProbe {
             }
         }
     }
+
+    /// Waits up to `limit` for the worker's side of the answers to be gone, which is what `pasteable` tells it by, and
+    /// says whether it is.
+    #[cfg(test)]
+    pub(crate) fn worker_gone_within(&self, limit: Duration) -> bool {
+        let Look::Worker { answers, .. } = &self.look else { return false };
+        matches!(answers.recv_timeout(limit), Err(RecvTimeoutError::Disconnected))
+    }
 }
 
 impl Drop for ClipboardProbe {
