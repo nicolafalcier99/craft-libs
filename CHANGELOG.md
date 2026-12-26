@@ -4,6 +4,11 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
+### craft-ui-contract: the eyedropper pointer's tip is on the pixel it samples
+
+- With the Phosphor or Tabler icons the pipette's drawn tip stood up and to the right of the pixel read. The
+  `eyedropper` icon now names its tip in those sets.
+
 ### craft-suite-account, craft-atomic: a lock file is not opened through a link
 
 - A symbolic link in place of a lock file is refused, so the file it names is neither opened nor created. The account
