@@ -893,14 +893,23 @@ fn bare_tab(input: &KeyInput) -> bool {
 /// clipboard event that stood for it to the command. With `repeat`, the command fired for an auto-repeat of a press
 /// the dispatcher left (the viewport's `CommandInput::shortcut_repeats` list, else `RootEnv::shortcuts_repeat`): that repeat alone is the command's, and the press's release goes
 /// the way of the press.
+///
+/// A press the focused component left to a command is no use of that component: the focus ring it alone brought up
+/// (`Stage::ring_press`: a Space that plays, say) goes back to how it was.
 pub(crate) fn note_fired(ctx: &Context, input: &KeyInput, repeat: bool) {
     let held = input.physical.or(input.typed).filter(|_| !repeat);
-    current(ctx, |stage| {
+    let ring = current(ctx, |stage| {
         stage.fired.push((*input, repeat));
         if let Some(key) = held.filter(|key| !stage.fired_down.contains(key)) {
             stage.fired_down.push(key);
         }
+        let (_, shown) = stage.ring_press.take_if(|(press, _)| !repeat && *press == *input)?;
+        stage.ring_held = held;
+        Some(shown)
     });
+    if let Some(shown) = ring {
+        focus::put_ring_back(ctx, shown);
+    }
 }
 
 /// The key, text and clipboard events of the running pass that nothing took, whatever has keyboard focus, in the order
@@ -1321,7 +1330,7 @@ pub(super) fn undeclared_arrow(keys: &focus::KeyUse, key: Key, mods: Mods) -> bo
     is_arrow(key) && (keeps_arrow_key(keys.keep, key) || keys.moves) && !keys.keeps_arrow_mods(mods)
 }
 
-fn is_arrow(key: Key) -> bool {
+pub(super) fn is_arrow(key: Key) -> bool {
     matches!(key, Key::Left | Key::Right | Key::Up | Key::Down)
 }
 

@@ -233,6 +233,55 @@ fn a_cmd_chord_shows_focus_on_a_shortcut_recorder() {
     assert!(focus_visible(&frames.ctx, recorder), "the recorder's chord shows the ring");
 }
 
+/// A Space that the focused stop leaves to the app's command leaves the ring as it was, with its text and while it is
+/// held: hidden after a press, shown after the keyboard. An arrow, and a key that runs nothing, show the ring.
+#[trial]
+fn a_space_that_runs_a_command_leaves_the_focus_ring_as_it_was() {
+    use craft_behavior::Sense;
+    use craft_ui::runtime::commands::{AppCatalog, Binding, CommandDef, CommandInput, Scope};
+    use craft_ui::runtime::focus::KeyUse;
+    use craft_ui::runtime::frame::take_output;
+    use craft_ui::testing::focus::{Stop, focus_visible, is_focused, key_release, named_id, press_shape, register_stop, widget};
+    use craft_ui::testing::input::{key_press, text};
+    use craft_ui::testing::pointer::click;
+    use egui::{Key, Modifiers};
+
+    let play = CommandDef::new("ringTrial.play", "Play", Scope::app()).with_default(Binding::parse("Space").expect("the trial's chord parses"));
+    let divider = named_id("space_ring_divider");
+    let rect = Cell::new(Rect::NOTHING);
+    let mut show = |ui: &mut Ui| {
+        let bounds = widget(ui, divider);
+        register_stop(ui.ctx(), Stop::new(divider, KeyUse::SPLITTER));
+        press_shape(ui, bounds, Sense::CLICK | Sense::TAKE_FOCUS, divider);
+        rect.set(bounds);
+    };
+    let mut frames = Frames::new();
+    frames.commands(CommandInput::new().catalog(AppCatalog::new(vec![play], 1).expect("the trial's catalog is taken")));
+    frames.idle(2, &mut show);
+
+    for key in [Key::ArrowRight, Key::F8] {
+        click(&mut frames, rect.get().center(), &mut show);
+        assert!(is_focused(&frames.ctx, divider), "the pointer focuses the divider");
+        for (shown, before) in [(false, "after the pointer"), (true, "after the keyboard")] {
+            if shown {
+                frames.frame(vec![key_press(key, Modifiers::NONE)], &mut show);
+                frames.frame(vec![key_release(key, Modifiers::NONE)], &mut show);
+            }
+            assert_eq!(focus_visible(&frames.ctx, divider), shown, "{before}: {key:?}");
+            take_output(&frames.ctx);
+            frames.frame(vec![key_press(Key::Space, Modifiers::NONE), text(" ")], &mut show);
+            assert!(!take_output(&frames.ctx).fired.is_empty(), "{before}: Space runs the command");
+            assert_eq!(focus_visible(&frames.ctx, divider), shown, "{before}: the command's Space");
+            for _ in 0..3 {
+                frames.frame(vec![key_press(Key::Space, Modifiers::NONE), text(" ")], &mut show);
+            }
+            assert_eq!(focus_visible(&frames.ctx, divider), shown, "{before}: the held Space");
+            frames.frame(vec![key_release(Key::Space, Modifiers::NONE)], &mut show);
+            assert_eq!(focus_visible(&frames.ctx, divider), shown, "{before}: the released Space");
+        }
+    }
+}
+
 #[trial]
 fn an_ime_commit_shows_focus_after_a_modified_press() {
     use craft_behavior::{Input, Sense};

@@ -1122,6 +1122,12 @@ These change `SystemClipboard`'s `capture_offer`, `read_paste_from` and `read_fi
 - An open layer that names `Anchor::Panel` or fills its panel runs its memoized view again when the panel moves or gets
   another size. Before, a view whose own room stayed the same showed the layer at the place of the earlier panel.
 
+### craft-ui-contract: a Space that runs a command brings up no focus ring
+
+- After a click on a control, a Space, Enter, Home, End or Page key that the control leaves to a command (Space to play)
+  no longer shows the ring around that control, also while the key is held. A ring that shows already stays. Tab, the
+  arrows and a key the control uses itself show the ring, as before. Apps change nothing.
+
 ### craft-ui-contract: a rename started with the pointer leaves no focus ring around its list
 
 - In a list, a table or a tile grid that renames in place, typing the new name used to count as keyboard use of the

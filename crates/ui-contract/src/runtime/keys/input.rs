@@ -1,6 +1,6 @@
 //! The input hook's key steps (H3): what it strips from each raw key event and records.
 
-use super::route::{layout_of, undeclared_arrow};
+use super::route::{is_arrow, layout_of, undeclared_arrow};
 use super::{AltTrack, Batch, EscapePress, LastPress, LeftClip, MenuKey, NavKeys, Press, Released, Shortcut, Stage, TabPress, Typed, current, with};
 use crate::runtime::commands::{self, EditCommands, FirePhase, NavCommand, WindowShortcut};
 use crate::runtime::egui::alt_code::DigitOwner;
@@ -519,7 +519,8 @@ impl Strip<'_> {
     /// Escape act elsewhere and leave it as it is: a Cmd or Ctrl chord, and a key an enabled command is bound to
     /// when the stop reads no typing. The keys that move within a stop or activate it show it whatever is bound to them,
     /// except an arrow with modifiers the stop leaves to the shortcuts (`route::undeclared_arrow`), which counts as any
-    /// other key. A chord read by a shortcut recorder shows the ring.
+    /// other key. When the stop leaves such a key, other than an arrow, to a command and the command runs, the ring goes
+    /// back to how it was (`route::note_fired`). A chord read by a shortcut recorder shows the ring.
     fn shows_ring(&self, key: Key, input: &KeyInput) -> bool {
         let undeclared = self.stop_keys.is_some_and(|keys| undeclared_arrow(&keys, key, input.mods));
         let stop_key = !undeclared
@@ -996,6 +997,7 @@ pub(crate) fn input_hook(
             stage.textless_paste = false;
             stage.fired_before.clone_from(&stage.fired_down);
             stage.hold_ends.clear();
+            stage.ring_press = None;
         });
         return (removed || trimmed, Vec::new(), None);
     }
@@ -1028,6 +1030,7 @@ pub(crate) fn input_hook(
         && window_shortcuts.iter().any(|(key, chord)| matches!(key, WindowShortcut::Chrome(_)) && *chord == tab)
         && commands::runs_now(ctx, viewport, &tab);
     let latest_pointer = ctx.input_for(viewport, |state| state.pointer.latest_pos());
+    let ring_shown = focus::ring_shown(ctx, viewport);
     let (batch, (keyed, visible), later, split) = with(ctx, viewport, |stage| {
         let primary_drag_escape = stage
             .primary_drag_escape
@@ -1078,6 +1081,9 @@ pub(crate) fn input_hook(
         // chord is AltGr's, which is typing.
         let mut quiet_text = false;
         let mut deferred_text = false;
+        // The press that alone brought up the ring (`Stage::ring_press`), and whether the next text is what it types.
+        let mut ring_press = None;
+        let mut ring_text = false;
         let mut later = Vec::new();
         let mut split = None;
         let mut released = false;
@@ -1148,7 +1154,10 @@ pub(crate) fn input_hook(
             let quiet = match &read {
                 KeyEvent::Press { key, input, .. } => {
                     let command_mod = input.mods.cmd || input.mods.ctrl;
-                    let quiet = !(ime_next && strip.typed || deferred_text && command_mod || strip.shows_ring(*key, input));
+                    let commands_hold = stage.ring_held.is_some()
+                        && stage.ring_held == input.physical.or(input.typed)
+                        && still_held(&stage.down, input, cmd_hides_releases);
+                    let quiet = commands_hold || !(ime_next && strip.typed || deferred_text && command_mod || strip.shows_ring(*key, input));
                     quiet_text = quiet && !command_mod;
                     quiet
                 }
@@ -1177,8 +1186,19 @@ pub(crate) fn input_hook(
             if by_keys.is_some() {
                 keyed = by_keys;
                 if !quiet {
+                    ring_press = match &read {
+                        // An arrow is keyboard navigation whatever it runs.
+                        KeyEvent::Press { key, input, .. } if visible != Some(true) && !is_arrow(*key) => {
+                            Some((*input, visible.unwrap_or(ring_shown)))
+                        }
+                        KeyEvent::Text(_) if ring_text => ring_press,
+                        _ => None,
+                    };
                     visible = by_keys;
                 }
+            }
+            if matches!(read, KeyEvent::Press { .. }) {
+                ring_text = !quiet && ring_press.is_some();
             }
             if let egui::Event::PointerMoved(at) | egui::Event::PointerButton { pos: at, .. } = arrived.event {
                 pointer = Some(at);
@@ -1208,10 +1228,12 @@ pub(crate) fn input_hook(
             follow_alt_buttons(&mut stage.alt, &arrived.event, touch_end == Some(batch.place));
             let kept = strip.event(&mut batch, &mut stage.alt, &mut stage.consumed, &down, read, arrival);
             quiet_text &= batch.last_press.is_some();
+            ring_text &= batch.last_press.is_some();
             batch.egui_events += usize::from(kept);
             kept
         });
         stage.pointer = pointer;
+        stage.ring_press = ring_press;
         // `leftover_events` places each clip back and ends a fired key's hold among the events egui still holds, so a
         // pass that leaves a clip or ends a hold keeps them (`Batch::passed`).
         if !batch.left_clips.is_empty() || !stage.hold_ends.is_empty() {

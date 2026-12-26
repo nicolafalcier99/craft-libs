@@ -1860,6 +1860,17 @@ pub(crate) fn set_modality(ctx: &Context, viewport: ViewportId, keyed: bool, vis
     });
 }
 
+/// Whether the focus ring shows in `viewport`, as `set_modality` left it.
+pub(crate) fn ring_shown(ctx: &Context, viewport: ViewportId) -> bool {
+    with_viewport(ctx, viewport, |state| state.visible)
+}
+
+/// Shows or hides the ring of the running viewport as it was before a key press that ran a command. The keyboard stays
+/// what was used last, so a focus move the command makes shows the ring where it goes.
+pub(crate) fn put_ring_back(ctx: &Context, shown: bool) {
+    with(ctx, |state| state.visible = shown);
+}
+
 /// What the input hook may read: the viewport's focus record from its last end hook.
 pub(crate) fn record(ctx: &Context, viewport: ViewportId) -> FocusedRecord {
     with_viewport(ctx, viewport, |state| state.record.clone())
