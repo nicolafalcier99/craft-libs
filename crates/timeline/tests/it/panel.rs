@@ -2408,9 +2408,18 @@ fn empty_lane_space_lets_go_of_a_selected_transition() {
     panel.fixture.click_at(empty);
     assert!(cleared(&panel), "a click on empty space of another track");
 
+    // The host here keeps the transition selected, as an app that does not drop it: the clear still comes once.
+    let clears =
+        |panel: &Panel| panel.edits().iter().filter(|edit| matches!(edit, TimelineEdit::Select { change: SelectionChange::Clear, .. })).count();
     panel.clear();
     panel.fixture.drag_at(from, by);
-    assert!(cleared(&panel), "a box that takes nothing");
+    assert_eq!(clears(&panel), 1, "a box that takes nothing reports the clear once, at its release");
+
+    panel.clear();
+    panel.fixture.drag_hold_at(from, by);
+    panel.escape();
+    panel.fixture.release_at(from + by);
+    assert!(!cleared(&panel), "a box cancelled by Escape keeps what is selected");
 
     panel.clear();
     panel.fixture.hold(Modifiers::SHIFT);

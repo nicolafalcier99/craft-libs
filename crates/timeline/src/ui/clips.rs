@@ -2273,7 +2273,11 @@ impl<'a> ClipLane<'a> {
             Some(PressPhase::Cancel { .. }) => {
                 if let Some(Sweep(marquee, _)) = cx.press_slot::<Sweep>().take() {
                     let base = marquee.cancel();
-                    events.select = Some(if base.is_empty() { SelectionChange::Clear } else { SelectionChange::Set(base) });
+                    // With no clip selected before or now, there is nothing to put back: a `Clear` here would also let
+                    // go of the transitions and edit points that the box left alone.
+                    if !(base.is_empty() && self.selection.is_empty()) {
+                        events.select = Some(if base.is_empty() { SelectionChange::Clear } else { SelectionChange::Set(base) });
+                    }
                 }
             }
             _ => {}

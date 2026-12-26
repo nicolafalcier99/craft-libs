@@ -124,7 +124,8 @@ pub enum TimelineEdit {
     /// A click on a clip or empty track space, a marquee or a Track Select press: Premiere's picks (a click replaces,
     /// Shift+click toggles the clip, a Shift marquee adds; a click on empty space clears). `unlinked` with Cmd or Ctrl,
     /// and for an Alt marquee: the app leaves the clips' linked partners out. The app expands linked partners when
-    /// Linked Selection is on, and keeps the selection ([`TimelineModel::selection`]).
+    /// Linked Selection is on, and keeps the selection ([`TimelineModel::selection`]). On
+    /// [`SelectionChange::Clear`] the app also drops its selected transitions and edit points.
     #[non_exhaustive]
     Select {
         /// The change of the clip selection.
@@ -1844,8 +1845,9 @@ impl Laid<'_, '_> {
             })
         });
         let keys = marquee.selection(items);
-        // A box that takes nothing also lets go of a selected transition, which `selection` does not hold.
-        let lets_go = keys.is_empty() && marquee.mode() == MarqueeMode::Replace && any_selected(self.transitions);
+        // A box that takes nothing also lets go of a selected transition, which `selection` does not hold: once, at the
+        // release, so that a box cancelled by Escape keeps it.
+        let lets_go = report.ended && keys.is_empty() && marquee.mode() == MarqueeMode::Replace && any_selected(self.transitions);
         let select = (lets_go || keys != selection).then(|| {
             let change = if keys.is_empty() { SelectionChange::Clear } else { SelectionChange::Set(keys) };
             TimelineEdit::Select { change, unlinked: report.unlinked }
