@@ -100,7 +100,7 @@ impl ClipboardProbe {
 
     /// Paste can take from the system clipboard: `wanted` (nothing copied in the app, a document
     /// open) and the latest look says so. Never waits for the worker. `None` once the worker is
-    /// gone.
+    /// gone without having handed its clipboard over.
     // vectorcraft: crates/ui-egui/src/clipboard_probe.rs:76 Probe::pasteable
     pub fn pasteable(&mut self, wanted: bool) -> Option<bool> {
         loop {
