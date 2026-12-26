@@ -2451,6 +2451,11 @@ These change `SystemClipboard`'s `capture_offer`, `read_paste_from` and `read_fi
 - `Select::mixed_label` sets the word a select shows while its value is mixed; without it the select keeps the
   pickers' "Mixed". A mixed select now reads that word as its accessible value instead of an empty one.
 
+### craft-ui-contract: icons at the pointer during a drag
+
+- `drag::set_pointer_icons` shows a row of icons at the lower left of the pointer while a drag runs, for what a drop
+  would take of the payload while held keys change it. Without a call a drag looks as before.
+
 ### craft-text: the styles panels can select several styles for Delete alone
 
 - `TextStylesPanel::pick_several` makes Ctrl or Cmd-click, and Ctrl+Space at the keyboard, add or remove a row without
