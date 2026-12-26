@@ -4,6 +4,19 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
+### craft-keymap, craft-ui-contract: number pad keys can have shortcuts of their own
+
+- `Key` has the number pad's keys, `Numpad0` to `Numpad9`, `NumpadEnter`, `NumpadAdd`, `NumpadSubtract`,
+  `NumpadMultiply`, `NumpadDivide`, `NumpadDecimal` and `NumpadEqual`, shown as "Numpad 1". `KeyInput::pad` carries
+  the pad key a press is at.
+- An app opts in with `craft_ui::runtime::keys::set_numpad_keys(ctx, NumpadKeys::OwnFirst)`
+  (`Layout::set_numpad_keys` without the runtime): a pad press then runs the binding of its own key, else that of the
+  key it types, and the recorder records its own key. With Num Lock off an arrow, Home, Delete and so on stay that key.
+  Without the call a pad press is the typed key, as before.
+- A shortcut set saved by such an app may name the new keys; a build without them keeps that text and does not run it.
+  Imported `Num 5` still binds `5`. Pad keys are not registered as system-wide hotkeys and are not native menu key
+  equivalents.
+
 ### craft-xfl: fill regions and stroke groups built in one pass over the edges
 
 - `edges::Edge` holds an `<Edge>`'s fill styles, stroke style and segments. `collect_fill_segments` gathers every fill
