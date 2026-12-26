@@ -1123,3 +1123,50 @@ fn the_menu_arrow_stands_clear_of_the_boxes() {
         }
     }
 }
+
+/// Where only one end of a long clip is in view, the menu arrow stays in view and clear of the box at that end, which
+/// gives way to it.
+#[trial]
+fn the_menu_arrow_stays_in_view_beside_a_box_at_either_end() {
+    const WIDE: f32 = 900.0;
+    // The view's start, the clip's start and end, and the counts.
+    let shown = Rc::new(std::cell::Cell::new((0.0, 0.0, 1.0, (0, 0))));
+    let read = shown.clone();
+    let mut fixture = Fixture::new(move |ui| {
+        let (from, start, end, hidden) = read.get();
+        let clip = ClipInfo {
+            id: ALPHA,
+            track: A1,
+            range: TimeRange::from_bounds(seconds(start), seconds(end)),
+            name: "alpha",
+            enabled: true,
+            ..Default::default()
+        };
+        let of = move |_| hidden;
+        let time = Bind::given(TimeView::new(seconds(from), POINTS_PER_SECOND));
+        TimelineView::new("Timeline", time, TimeFormat::timecode(FrameRate::FPS_24), seconds(100.0)).show(ui, |ui, _| {
+            ClipLane::new(std::slice::from_ref(&clip)).track(A1).clip_menu(ClipMenu::NameBand).hidden_keys(&of).sizing(Sizing::Fill).show(ui);
+        });
+    });
+    fixture.room(vec2(WIDE, 200.0));
+    fixture.record_paint();
+    let span = f64::from(WIDE) / POINTS_PER_SECOND;
+    let points = |width: f32| f64::from(width) / POINTS_PER_SECOND;
+    for in_view in [30.0_f32, 40.0, 60.0, 200.0] {
+        // Only the clip's end is in view, then only its start.
+        for (from, start, end, hidden) in [(20.0, 1.0, 20.0 + points(in_view), (0, 2)), (0.0, span - points(in_view), 60.0, (2, 0))] {
+            shown.set((from, start, end, (0, 0)));
+            fixture.settle();
+            let bare = fixture.by_label("alpha menu").map(|node| node.rect);
+            shown.set((from, start, end, hidden));
+            fixture.settle();
+            let arrow = fixture.by_label("alpha menu").map(|node| node.rect);
+            assert_eq!(arrow.is_some(), bare.is_some(), "{in_view} points of {hidden:?}: the arrow is as present as without a box");
+            let arrow = arrow.expect("the arrow");
+            assert!(arrow.left() >= 0.0 && arrow.right() <= WIDE, "{in_view} points of {hidden:?}: in view, {arrow:?}");
+            let boxes = painted_marks(&mut fixture).0;
+            assert_eq!(boxes.len(), 1, "{in_view} points of {hidden:?}: the end stays marked, {boxes:?}");
+            assert!(!boxes[0].intersects(arrow.shrink(0.5)), "{in_view} points of {hidden:?}: arrow {arrow:?}, box {boxes:?}");
+        }
+    }
+}

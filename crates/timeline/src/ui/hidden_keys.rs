@@ -48,8 +48,8 @@ fn label(count: u32) -> String {
 
 /// The boxes at the start and the end of a clip `width` wide in a row `height` high, whose boxes are `band` high, with
 /// `hidden` keys past each end: none where nothing is hidden or the row is too low, black strips where the full boxes
-/// do not fit side by side in the clip, none where those do not either.
-pub(super) fn marks(width: f32, height: f32, band: f32, hidden: [u32; 2]) -> [Option<Mark>; 2] {
+/// do not fit side by side in the clip or `allowed` refuses them, none where the strips do not do either.
+pub(super) fn marks(width: f32, height: f32, band: f32, hidden: [u32; 2], allowed: impl Fn([Option<Mark>; 2]) -> bool) -> [Option<Mark>; 2] {
     if height < band {
         return [None, None];
     }
@@ -59,7 +59,8 @@ pub(super) fn marks(width: f32, height: f32, band: f32, hidden: [u32; 2]) -> [Op
             (count > 0).then_some(Mark { width: if numbered { full } else { STRIP }, count, numbered })
         })
     };
-    [of(true), of(false)].into_iter().find(|marks| marks.iter().flatten().map(|mark| mark.width).sum::<f32>() <= width).unwrap_or([None, None])
+    let fits = |marks: &[Option<Mark>; 2]| marks.iter().flatten().map(|mark| mark.width).sum::<f32>() <= width;
+    [of(true), of(false)].into_iter().find(|marks| fits(marks) && allowed(*marks)).unwrap_or([None, None])
 }
 
 /// `band` without what the boxes of `clip` take from its two ends.
@@ -136,7 +137,7 @@ fn hidden_key_counts_read_as_a_digit_and_above_nine_as_plus_nine() {
 #[cfg(test)]
 #[craft_ui::testing::trial]
 fn each_end_marks_its_own_side_and_shrinks_then_leaves_with_the_room() {
-    let marks = |width: f32, height: f32, hidden| marks(width, height, 17.0, hidden);
+    let marks = |width: f32, height: f32, hidden| marks(width, height, 17.0, hidden, |_| true);
     let [start, end] = marks(300.0, 65.0, [0, 2]);
     assert!(start.is_none(), "nothing is hidden before the start");
     let end = end.expect("two keys are hidden past the end");
@@ -163,7 +164,7 @@ fn the_chevron_points_out_and_the_diamond_and_number_follow_in_order() {
     // a digit and "+9" in the caption role
     for (count, text) in [(2, vec2(7.0, 14.0)), (12, vec2(15.0, 14.0))] {
         for at_end in [false, true] {
-            let mark = marks(clip.width(), clip.height(), 17.0, [count, count])[usize::from(at_end)].expect("a box");
+            let mark = marks(clip.width(), clip.height(), 17.0, [count, count], |_| true)[usize::from(at_end)].expect("a box");
             let boxed = boxed(clip, at_end, mark, 17.0);
             assert!(clip.contains_rect(boxed), "inside its clip");
             assert_eq!(if at_end { boxed.right_top() } else { boxed.left_top() }, if at_end { clip.right_top() } else { clip.left_top() });
@@ -187,7 +188,7 @@ fn the_chevron_points_out_and_the_diamond_and_number_follow_in_order() {
 fn a_name_band_the_boxes_fill_is_empty_and_no_narrower() {
     // a low row's band stands a hairline inside the clip the boxes are measured from
     let clip = Rect::from_min_size(pos2(0.0, 0.0), vec2(WIDTH, 24.0));
-    let one = marks(WIDTH, 24.0, 17.0, [1, 0]);
+    let one = marks(WIDTH, 24.0, 17.0, [1, 0], |_| true);
     assert!(clear(clip.shrink(1.0), clip, one).width() >= 0.0);
 }
 
@@ -196,7 +197,7 @@ fn a_name_band_the_boxes_fill_is_empty_and_no_narrower() {
 fn the_clear_part_of_a_name_band_ends_where_the_boxes_begin() {
     let band = Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, 17.0));
     assert_eq!(clear(band, band, [None, None]), band);
-    let both = marks(200.0, 65.0, 17.0, [1, 2]);
+    let both = marks(200.0, 65.0, 17.0, [1, 2], |_| true);
     let free = clear(band, band, both);
     assert!(!free.intersects(boxed(band, false, both[0].unwrap_or_else(|| panic!("a box")), 17.0).shrink(0.1)));
     assert!(!free.intersects(boxed(band, true, both[1].unwrap_or_else(|| panic!("a box")), 17.0).shrink(0.1)));

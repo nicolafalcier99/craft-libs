@@ -8,9 +8,10 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 - A clip with keys hidden before its start or past its end shows a black box in that top corner, as high as the name
   band: the keyframe diamond, the count (`+9` above nine) and a chevron pointing out. The name and the menu arrow stand
-  clear of it. A narrow clip has a thin black strip in its place, a narrower one nothing. The box takes no press, and
-  the clip's accessible description says both counts, after its hint.
-- Additive, and nothing changes for a host that sets no count: `ValueLineInfo::hidden_keys` (and its `hidden_before` /
+  clear of it. A narrow clip has a thin black strip in its place, a narrower one nothing; so has a clip of which too
+  little is in view for the arrow beside a full box. The box takes no press, and the clip's accessible description says
+  both counts, after its hint.
+- Additive, and the look of a lane is the same for a host that sets no count: `ValueLineInfo::hidden_keys` (and its `hidden_before` /
   `hidden_after`) for a clip that shows a line; `TimelineModel::clip_hidden_keys` and `ClipLane::hidden_keys` for one
   that shows none; `ClipFace::clear_band`, the name band without the boxes, for a host that draws its own badges there;
   `TimelineWords::hidden_keys_before` and `hidden_keys_after`.

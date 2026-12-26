@@ -1524,42 +1524,47 @@ impl<'a> ClipLane<'a> {
             .collect()
     }
 
-    /// The keys `clip`'s trim hides before its start and past its end: its line's counts where it shows one, else the
-    /// host's.
-    fn hidden_counts(&self, clip: ClipId, line: Option<&ValueLine<'_>>, look: &ClipLook) -> [u32; 2] {
-        match line {
-            Some(line) => line.hidden_keys(&look.lines),
-            None => self.hidden_keys.map_or([0, 0], |counts| {
-                let (before, after) = counts(clip);
-                [before, after]
-            }),
-        }
+    /// The hidden-key counts of the clip lines among `lines` ([`value_lines`](Self::value_lines)), so that a pass asks
+    /// the host for each line once.
+    fn line_counts(lines: &[(LineOwner, ValueLineInfo<'a>, Rect)], look: &ClipLook) -> HashMap<ClipId, [u32; 2]> {
+        let counts = |(owner, info, band): &(LineOwner, ValueLineInfo<'a>, Rect)| match owner {
+            LineOwner::Clip(clip) => Some((*clip, ValueLine::new(*owner, info.clone(), *band).hidden_keys(&look.lines))),
+            LineOwner::Track(_) | LineOwner::Strip => None,
+        };
+        lines.iter().filter_map(counts).collect()
     }
 
-    /// `clip`'s line, asked of the host, for a pass that has not built the lane's lines.
-    fn asked_line(&self, geometry: &Lane<'_>, clip: &ClipInfo<'_>) -> Option<ValueLine<'a>> {
-        let info = self.clip_line.filter(|_| self.track_line.is_none())?(clip.id)?;
-        Some(ValueLine::new(LineOwner::Clip(clip.id), info, geometry.line_band(geometry.body(clip)?)))
+    /// The host's counts of the keys `clip`'s trim hides before its start and past its end, for a clip that shows no
+    /// line.
+    fn host_counts(&self, clip: ClipId) -> [u32; 2] {
+        self.hidden_keys.map_or([0, 0], |counts| {
+            let (before, after) = counts(clip);
+            [before, after]
+        })
     }
 
-    /// The boxes in the corners of `clip` for the keys its trim hides. On a lane whose clips carry a menu arrow, the
-    /// boxes share what the arrow and its title reserve leave of the clip.
-    fn corners(&self, geometry: &Lane<'_>, clip: &ClipInfo<'_>, line: Option<&ValueLine<'_>>, look: &ClipLook) -> [Option<hidden_keys::Mark>; 2] {
+    /// The boxes in the corners of `clip` for the `counts` of the keys its trim hides, and its menu arrow's square
+    /// ([`Lane::menu_arrow`]; `None` on a lane whose clips carry none). On such a lane the boxes share what the arrow's
+    /// title reserve leaves of the clip, and where the part of the clip in view has no place for the arrow beside them
+    /// they turn into strips or leave: a box never costs a clip its arrow.
+    fn corners(
+        &self,
+        geometry: &Lane<'_>,
+        clip: &ClipInfo<'_>,
+        visible: Rect,
+        counts: [u32; 2],
+        look: &ClipLook,
+    ) -> ([Option<hidden_keys::Mark>; 2], Option<Rect>) {
         let whole = geometry.whole(clip);
-        hidden_keys::marks(whole.width() - geometry.arrow_room(whole), whole.height(), look.name_band, self.hidden_counts(clip.id, line, look))
-    }
-
-    /// The menu arrow's square in `clip`'s name band, inside the clip's corner box at its end
-    /// ([`Lane::menu_arrow`]); `None` on a lane whose clips carry none.
-    fn menu_arrow(&self, geometry: &Lane<'_>, clip: &ClipInfo<'_>, visible: Rect, look: &ClipLook) -> Option<Rect> {
-        geometry.arrow?;
-        let [_, end] = self.corners(geometry, clip, self.asked_line(geometry, clip).as_ref(), look);
-        geometry.menu_arrow(clip, visible, end.map_or(0.0, |mark| mark.width))
+        let arrow = |marks: [Option<hidden_keys::Mark>; 2]| geometry.menu_arrow(clip, visible, marks.map(|mark| mark.map_or(0.0, |mark| mark.width)));
+        let bare = arrow([None, None]);
+        let width = whole.width() - geometry.arrow_room(whole);
+        let marks = hidden_keys::marks(width, whole.height(), look.name_band, counts, |marks| bare.is_none() || arrow(marks).is_some());
+        (marks, bare.and_then(|_| arrow(marks)))
     }
 
     /// What `clip` says of itself: the host's hint, then the keys its trim hides before its start and past its end.
-    fn description(&self, geometry: &Lane<'_>, clip: &ClipInfo<'_>, look: &ClipLook, words: &TimelineWords) -> Option<String> {
-        let counts = self.hidden_counts(clip.id, self.asked_line(geometry, clip).as_ref(), look);
+    fn description(&self, clip: &ClipInfo<'_>, counts: [u32; 2], words: &TimelineWords) -> Option<String> {
         let hint = self.hints.and_then(|hints| hints(clip.id)).map(|hint| hint.as_str().to_owned());
         let hidden = counts
             .into_iter()
@@ -1631,6 +1636,10 @@ impl<'a> ClipLane<'a> {
                 .pointer_only("the active body drag belongs to the original lane until release");
         }
         let cuts = (trims && !self.locked && !self.edges_inside).then(|| CutOwners::new(&self.clips));
+        // Asked once for the menu arrows and the lines' parts.
+        let works_lines = !self.locked && self.tool.works_lines();
+        let lines = if works_lines || geometry.arrow.is_some() { self.value_lines(&geometry) } else { Vec::new() };
+        let counts = Self::line_counts(&lines, look);
         for clip in &self.clips {
             let Some(body) = geometry.body(clip) else { continue };
             let part = cx.part(CLIP.at(clip.id.0), body).sense(sense).priority(CLIP_PRIORITY).nudges().inactive(!clip.enabled);
@@ -1646,7 +1655,8 @@ impl<'a> ClipLane<'a> {
             if self.selection.contains(&clip.id) {
                 part.selected();
             }
-            if let Some(arrow) = self.menu_arrow(&geometry, clip, cx.clip, look) {
+            let counts = counts.get(&clip.id).copied().unwrap_or_else(|| self.host_counts(clip.id));
+            if let (_, Some(arrow)) = self.corners(&geometry, clip, cx.clip, counts, look) {
                 cx.part(CLIP_MENU.at(clip.id.0), arrow).sense(Sense::CLICK | Sense::TAKE_FOCUS).priority(HANDLE_PRIORITY).focusable();
             }
             if !trims || self.locked {
@@ -1710,8 +1720,8 @@ impl<'a> ClipLane<'a> {
                 }
             }
         }
-        if self.tool.works_lines() {
-            for (owner, info, band) in self.value_lines(&geometry) {
+        if works_lines {
+            for (owner, info, band) in lines {
                 // A clip's line shows the clip's hint, as production's hint showed anywhere over the clip.
                 let hint = match owner {
                     LineOwner::Clip(clip) => self.hints.and_then(|hints| hints(clip)),
@@ -1730,6 +1740,10 @@ impl<'a> ClipLane<'a> {
     // PLAN: editors-w5 passes the row's `cx.words::<TimelineWords>()` at its call in `ui/stack.rs`.
     pub(super) fn lane_access(&self, access: &mut Access, lane: Rect, visible: Rect, axis: &TimeAxis, look: &ClipLook, words: &TimelineWords) {
         let geometry = self.geometry(axis, lane, look);
+        // Asked once for the descriptions, the lines' nodes and the menu arrows.
+        let lines = self.value_lines(&geometry);
+        let counts = Self::line_counts(&lines, look);
+        let counts_of = |clip: ClipId| counts.get(&clip).copied().unwrap_or_else(|| self.host_counts(clip));
         for clip in self.clips.iter().filter(|clip| geometry.body(clip).is_some()) {
             let node = access.node(CLIP.at(clip.id.0), craft_ui::contract::Role::BUTTON);
             if let Some(key) = self.panel_key {
@@ -1742,7 +1756,7 @@ impl<'a> ClipLane<'a> {
             value.push(' ');
             append_time(&mut value, clip.range.duration, &axis.format);
             node.value(value);
-            if let Some(said) = self.description(&geometry, clip, look, words) {
+            if let Some(said) = self.description(clip, counts_of(clip.id), words) {
                 node.description = Some(said);
             }
         }
@@ -1776,14 +1790,14 @@ impl<'a> ClipLane<'a> {
             self.spans().access(access, Self::transition_row(lane, look), axis, look, self.panel_key);
         }
         if !self.locked && self.tool.works_lines() {
-            for (owner, info, band) in self.value_lines(&geometry) {
+            for (owner, info, band) in lines {
                 ValueLine::new(owner, info, band).tool(self.line_tool).access(access, axis, &look.lines);
             }
         }
         // The menu arrows and the handles have the nodes of the parts `lane_parts` declares, keyed after their clip's.
         let clip_key = |clip: &ClipInfo<'_>, suffix: &str| self.panel_key.map(|key| format!("{key}.{}.{}.{suffix}", self.clip_word, clip.id.0));
         for clip in &self.clips {
-            if self.menu_arrow(&geometry, clip, visible, look).is_none() {
+            if geometry.body(clip).is_none() || self.corners(&geometry, clip, visible, counts_of(clip.id), look).1.is_none() {
                 continue;
             }
             let node = access.node(CLIP_MENU.at(clip.id.0), Role::BUTTON);
@@ -1989,8 +2003,13 @@ impl<'a> ClipLane<'a> {
             return;
         }
         for clip in &self.clips {
-            let Some(arrow) = self.menu_arrow(geometry, clip, cx.visible, look) else { continue };
-            if cx.part_activated(CLIP_MENU.at(clip.id.0)).is_some() {
+            // Only an activated arrow needs its place, and with it the lines.
+            if cx.part_activated(CLIP_MENU.at(clip.id.0)).is_none() {
+                continue;
+            }
+            let counts = Self::line_counts(&self.value_lines(geometry), look);
+            let counts = counts.get(&clip.id).copied().unwrap_or_else(|| self.host_counts(clip.id));
+            if let (_, Some(arrow)) = self.corners(geometry, clip, cx.visible, counts, look) {
                 events.context = Some((ContextTarget::Clip(clip.id), arrow, None));
                 return;
             }
@@ -2464,18 +2483,19 @@ impl<'a> ClipLane<'a> {
             .map(|(clip, ghost, _, _)| clip_lines.next_if(|(owner, _)| !*ghost && *owner == LineOwner::Clip(clip.id)).map(|(_, line)| line))
             .collect();
         // The corners of the keys each clip's trim hides; a copy's ghost has none.
-        let corners: Vec<[Option<hidden_keys::Mark>; 2]> = faces
+        let (corners, arrows): (Vec<[Option<hidden_keys::Mark>; 2]>, Vec<Option<Rect>>) = faces
             .iter_mut()
             .zip(&face_lines)
             .map(|((clip, ghost, _, face), line)| {
                 if *ghost {
-                    return [None, None];
+                    return ([None, None], None);
                 }
-                let marks = self.corners(&geometry, clip, *line, look);
+                let counts = line.map_or_else(|| self.host_counts(clip.id), |line| line.hidden_keys(&look.lines));
+                let (marks, arrow) = self.corners(&geometry, clip, cx.visible, counts, look);
                 face.clear_band = hidden_keys::clear(face.name_band, geometry.whole(clip), marks);
-                marks
+                (marks, arrow)
             })
-            .collect();
+            .unzip();
         let ranges: Vec<TimeRange> = faces.iter().map(|(clip, ..)| clip.range).collect();
         let has_line: Vec<bool> = face_lines.iter().map(Option::is_some).collect();
         let paint_clip_line = |(line, fill): (&ValueLine<'_>, Option<DataColor>)| {
@@ -2499,9 +2519,7 @@ impl<'a> ClipLane<'a> {
                 }
                 // Keep the name and its menu in the same band, even when the clip starts outside the view.
                 let whole = geometry.whole(clip);
-                let [_, end] = corners[i];
-                let end_width = end.map_or(0.0, |mark| mark.width);
-                let arrow = geometry.menu_arrow(clip, cx.visible, end_width).filter(|_| !*ghost);
+                let arrow = arrows[i];
                 let room = if look.video || music {
                     let band = face.name_band;
                     let inset = if music && arrow.is_none() { look.compact_title_pad } else { look.pad };
@@ -3084,9 +3102,9 @@ impl Lane<'_> {
     /// The menu arrow's square in `clip`'s name band, at the band's end edge a pad in from the clip's end in view: for
     /// a lane whose clips carry it, on a body that [`splits`](Self::splits) (its band is shown) and is wide enough
     /// for the title reserve and arrow. A wide clip can scroll partly out of view and keep its arrow if the
-    /// entire target still fits between the visible edges. It stands clear of the `corner` points that the clip's
-    /// hidden-keys box takes from the clip's end.
-    fn menu_arrow(&self, clip: &ClipInfo<'_>, visible: Rect, corner: f32) -> Option<Rect> {
+    /// entire target still fits between the visible edges. It stands clear of the `corners`, the points that the clip's
+    /// hidden-keys boxes take from its start and its end, and is `None` where that leaves it no place in view.
+    fn menu_arrow(&self, clip: &ClipInfo<'_>, visible: Rect, corners: [f32; 2]) -> Option<Rect> {
         let side = self.arrow?;
         let whole = self.whole(clip);
         if !self.splits(whole.height()) {
@@ -3105,16 +3123,19 @@ impl Lane<'_> {
         if !(side > 0.0 && whole.width() >= self.title_room + target && body.width() >= target) {
             return None;
         }
-        let inside = whole.right() - corner;
+        let (after, inside) = (whole.left() + corners[0], whole.right() - corners[1]);
         let mut end = (band.right() - self.pad).min(inside);
         if body.width() < self.title_room + target {
             let edge = edge_zone(whole.width(), &self.zones)?;
-            let start = body.left().max(whole.left() + edge);
+            let start = body.left().max(whole.left() + edge).max(after);
             let stop = body.right().min(whole.right() - edge).min(inside);
             if stop - start < side {
                 return None;
             }
             end = end.max(start + side).min(stop);
+        } else if end - side < body.left().max(after) {
+            // The boxes leave the arrow no room in view.
+            return None;
         }
         Some(Rect::from_center_size(pos2(end - side / 2.0, band.center().y), vec2(side, side)))
     }
