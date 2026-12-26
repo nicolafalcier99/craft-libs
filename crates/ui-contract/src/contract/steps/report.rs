@@ -24,6 +24,8 @@ pub(crate) struct ReportIn<'a> {
     pub sense: Sense,
     /// The component's text part is declared enabled (`TextOptions::enabled`), or it has none.
     pub text_enabled: bool,
+    /// The component was shown with rich tooltip content.
+    pub rich: bool,
     /// The container's `ContainerProps.live`.
     pub live: Option<Politeness>,
     /// The axes the container's body scrolls on.
@@ -233,7 +235,9 @@ fn report_access(p: &dyn ErasedPass<'_>, facts: &TypeFacts, input: &ReportIn<'_>
     // Only the focused control is looked up: a screen reader hears its explanation as soon as it arrives, with no wait.
     let explained = flags.contains(Flags::FOCUSED)
         && !crate::contract::tooltip::is_menu_row(facts.role)
-        && !crate::contract::tooltip::keyboard_on_part(core, input.decls);
+        && !crate::contract::tooltip::is_item_row(core)
+        && !crate::contract::tooltip::keyboard_on_part(core, input.decls)
+        && !(input.rich && crate::contract::tooltip::keyed_box_is_rich(core, input.decls));
     let explanation = explained.then(|| {
         let command = core.command.as_deref().map(|command| command.command.id.as_ref());
         let control = explain::Explained { key: resolved.automation_key, command, enabled: resolved.enabled };

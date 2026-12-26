@@ -2,14 +2,16 @@
 //!
 //! An app hands a context an [`Explainer`]: a lookup from a control's facts to a text, and the seconds the pointer or
 //! the keyboard rests on the control before the text joins the box. The control's tooltip, where it has one, still
-//! shows after its own delay; the same box then grows, the explanation on the lines under the name. A control with no
-//! tooltip shows the explanation alone. A box with rich content keeps its content and takes no explanation. A press hides
-//! the box until the pointer leaves the control. Where only the keyboard is on the control, each key starts the wait
-//! again: typing in a field is not a rest.
+//! shows after its own delay; the same box then grows, the explanation on the lines under the name. A wait shorter
+//! than that delay does not bring the name early: the box then opens after the delay with both. A control with no tooltip
+//! shows the explanation alone. A box with rich content keeps its content and takes no explanation, and the explanation
+//! is then no part of the accessible description either. A press hides the box until the pointer leaves the control.
+//! Where only the keyboard is on the control, each key starts the wait again: typing in a field is not a rest.
 //!
 //! What is explained is a component. While the pointer or the keyboard is on a part of it with an action of its own (a
-//! tab, a segment, a split button's arrow), or the pointer on a list's row, nothing is explained. Menu rows are not
-//! explained.
+//! tab, a segment, a split button's arrow), or the pointer on a list's row that can be picked, nothing is explained. A
+//! list that has the keyboard is explained as the list, also with the keyboard on one of its rows. Menu rows and a
+//! collection's item rows are not explained as controls of their own.
 //!
 //! With no explainer no explanation is looked up or shown. For the box, the lookup runs once when the pointer or the
 //! keyboard comes to a control and once when the control's enabled state or the explainer changes: an app whose texts
@@ -67,7 +69,8 @@ const LONGEST_WAIT: f64 = 3600.0;
 
 impl Explainer {
     /// Explanations from `lookup`, shown after `wait` seconds of rest. A wait below 0 counts as 0, one above an hour
-    /// (infinity too) as an hour, and one that is not a number as an hour, so a broken setting shows no box early.
+    /// (infinity too) as an hour, and one that is not a number as an hour, so a broken setting shows no box early. A
+    /// control with a tooltip is explained no sooner than that tooltip shows, whatever the wait.
     pub fn new(wait: f64, lookup: impl Fn(&Explained<'_>) -> Option<String> + Send + Sync + 'static) -> Self {
         let wait = if wait.is_nan() { LONGEST_WAIT } else { wait.clamp(0.0, LONGEST_WAIT) };
         Explainer { wait, lookup: Arc::new(lookup) }

@@ -29,7 +29,7 @@
 //! (`Component::tooltip_anchor`).
 //! An app's explanation of a component ([`super::explain`]) joins the same box after its own, longer rest, counted from
 //! the pointer's or the keyboard's arrival on the component: the grace that shows a neighbour's name at once never brings
-//! an explanation early.
+//! an explanation early. Nor does it bring the box early: a component with a tooltip is explained once that shows.
 
 use super::cx::{Decls, PartExtras};
 use super::explain::{self, Explained, Explainer};
@@ -170,6 +170,16 @@ fn on_own_part(core: &super::CxCore<'_>, parts: &Decls, pointed: bool) -> bool {
         let part = PartRef { key: decl.key, index: decl.index };
         core.results.get(&(part.key, part.index)).is_some_and(|result| result.hovered) && acts_alone(core, parts, part)
     })
+}
+
+/// Whether the box the keyboard opens on a component with rich content holds that content, not the tooltip of a part.
+pub(crate) fn keyed_box_is_rich(core: &super::CxCore<'_>, parts: &Decls) -> bool {
+    core.member_tip.is_none() && part_tip(core, parts).is_none()
+}
+
+/// Whether the component is an item of a collection (a list's row), which is not explained.
+pub(crate) fn is_item_row(core: &super::CxCore<'_>) -> bool {
+    core.env.facts_of(core.id).is_some()
 }
 
 /// Whether a component of the role `role` is a row of a menu, whose name says what it does.
@@ -416,7 +426,8 @@ pub(crate) fn run(core: &super::CxCore<'_>, input: TipIn<'_>) {
         None => core.press.phase.is_press() || core.results.values().any(|result| result.press.phase.is_press()),
     };
     let plain = part.is_some() || input.rich.is_none();
-    let explainer = if hovered && input.env.tooltips && plain && !input.menu_row { explain::explainer(&core.ctx) } else { None };
+    let row = input.menu_row || is_item_row(core);
+    let explainer = if hovered && input.env.tooltips && plain && !row { explain::explainer(&core.ctx) } else { None };
     let explain = explainer.map(|explainer| {
         Explain {
             explainer,
@@ -633,7 +644,6 @@ fn show_tip(call: TipCall<'_>) {
         rest.since = now;
     }
     let coming = state.rest.as_ref().filter(|_| explain.as_ref().is_some_and(|explain| !explain.on_part)).and_then(Rest::due);
-    let grown = !suppressed && coming.is_some_and(|(_, due)| now >= due);
     if wants {
         state.since.get_or_insert(now);
     } else {
@@ -643,7 +653,10 @@ fn show_tip(call: TipCall<'_>) {
     let due = state.since.map(|since| since + if when_now { 0.0 } else { delay });
     let in_grace = !state.scrolled_in && pass_state::with::<Grace, _>(ctx, |grace| grace.0.is_some_and(|hid| now - hid < GRACE));
     // A tooltip the grace showed early stays when the grace ends before its own delay does.
-    let show = grown || (wants && !suppressed && due.is_some_and(|due| state.shown || now >= due || in_grace));
+    let named = wants && !suppressed && due.is_some_and(|due| state.shown || now >= due || in_grace);
+    // With a wait shorter than the tooltip's own delay, the explanation waits for the tooltip.
+    let grown = !suppressed && (named || !wants) && coming.is_some_and(|(_, due)| now >= due);
+    let show = named || grown;
     // One request, for the next moment the box changes.
     let name = due.filter(|_| wants && !show);
     let next = [name, coming.map(|(_, due)| due)].into_iter().flatten().filter(|due| *due > now).reduce(f64::min);
@@ -654,7 +667,6 @@ fn show_tip(call: TipCall<'_>) {
     if show {
         state.explanation = coming.filter(|_| grown).map(|(text, _)| Arc::clone(text));
     }
-    let (explanation, opened_at) = (state.explanation.clone(), state.opened_at);
     if state.shown && !show {
         note_hidden(ctx, now);
     }
@@ -662,6 +674,7 @@ fn show_tip(call: TipCall<'_>) {
         state.opened_at = if pointer_on { areas::pointer_pos(ctx) } else { None };
     }
     state.shown = show;
+    let (explanation, opened_at) = (state.explanation.clone(), state.opened_at);
     let tip_id = tip_layer(id, subject);
     let policy = overlay::layer_motion(ctx, &Overlay::tooltip(), env.motion);
     let presence = motion::layer_presence(ctx, tip_id, owner, policy, show, overlay_motion());

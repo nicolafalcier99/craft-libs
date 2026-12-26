@@ -1700,6 +1700,7 @@ fn report_steps(p: &mut Pass<'_, '_, '_>, ui: &mut Ui, env: &Env, h: &HostStep) 
             decls: &h.parts.decls,
             sense: h.report_sense,
             text_enabled: h.parts.text.decl.as_ref().is_none_or(|decl| decl.part.options.enabled),
+            rich: p.tip.is_some(),
             live: e.live(),
             scrolls: e.scrolls(),
             expanded: e.expanded(),

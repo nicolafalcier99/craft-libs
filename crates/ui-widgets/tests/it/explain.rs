@@ -239,6 +239,41 @@ fn without_a_text_and_with_rich_content_the_box_is_what_it_was() {
     assert_eq!(asked.load(Ordering::Relaxed), 0);
 }
 
+#[trial]
+fn a_wait_shorter_than_the_names_delay_does_not_bring_the_name_early() {
+    for keyboard in [false, true] {
+        let (mut fixture, rects, _) = fixture();
+        set_explainer(fixture.ctx(), Some(Explainer::new(0.0, |_| Some(SPLIT.to_owned()))));
+        fixture.settle();
+        if keyboard {
+            fixture.key(Key::Tab, Modifiers::NONE);
+            fixture.idle(2);
+        } else {
+            hover(&mut fixture, rects[0].get().center());
+        }
+        assert!(shown(&fixture, "Razor").is_none() && shown(&fixture, SPLIT).is_none(), "keyboard {keyboard}: the name keeps its delay");
+        wait(&mut fixture, 1.0);
+        let text = shown(&fixture, SPLIT).map(|(text, _)| text);
+        assert_eq!(text, Some(format!("Razor (R)\n{SPLIT}")), "keyboard {keyboard}: one box with both");
+    }
+}
+
+/// A control with rich content is not explained to a screen reader either: nobody can see the text.
+#[trial]
+fn a_focused_control_with_rich_content_is_not_described_by_the_explanation() {
+    let mut fixture = Fixture::new(|ui| {
+        let _ = Button::new("Cut").tooltip("Razor (R)").automation_key("split").show_with_tip(ui, |ui| drop(ui.label("A card of its own")));
+    });
+    explain_all(&mut fixture);
+    fixture.key(Key::Tab, Modifiers::NONE);
+    fixture.idle(2);
+    wait(&mut fixture, 8.0);
+    assert!(shown(&fixture, "A card of its own").is_some(), "the premise: the keyboard is on the button");
+    let tree = fixture.tree();
+    let read: Vec<&str> = tree.keys().into_iter().filter_map(|key| tree.description_of(key)).collect();
+    assert!(read.iter().all(|description| !description.contains(SPLIT)), "{read:?}");
+}
+
 /// An app that answers every lookup with one text.
 fn explain_all(fixture: &mut Fixture) {
     set_explainer(fixture.ctx(), Some(Explainer::new(5.0, |_: &Explained<'_>| Some(SPLIT.to_owned()))));
@@ -364,18 +399,30 @@ fn a_menu_row_is_not_explained() {
     assert!(shown(&fixture, SPLIT).is_none());
 }
 
-/// A list's row under the pointer is not explained as its list.
+/// A list's row under the pointer is explained neither as its list nor as a control of its own, greyed out or not; a
+/// list that has the keyboard is explained.
 #[trial]
 fn a_row_is_not_explained_as_its_list() {
     let mut fixture = Fixture::new(|ui| {
-        let _ = List::new("Tracks").automation_key("tracks").show_items(ui, &TwoTabs, &mut |at, _| ListRow::new(format!("Track {at}")));
+        let _ =
+            List::new("Tracks").automation_key("tracks").show_items(ui, &TwoTabs, &mut |at, _| ListRow::new(format!("Track {at}")).enabled(*at == 1));
     });
-    set_explainer(fixture.ctx(), Some(Explainer::new(5.0, |control| (control.key == Some("tracks")).then(|| SPLIT.to_owned()))));
-    fixture.settle();
+    explain_all(&mut fixture);
     let row = fixture.by_label("Track 1").expect("the row").center();
     hover(&mut fixture, row);
     wait(&mut fixture, 8.0);
-    assert!(shown(&fixture, SPLIT).is_none());
+    assert!(shown(&fixture, SPLIT).is_none(), "nothing on a row");
+    let greyed = fixture.by_label("Track 0").expect("the greyed-out row").center();
+    hover(&mut fixture, greyed);
+    wait(&mut fixture, 8.0);
+    assert!(shown(&fixture, SPLIT).is_none(), "nor on a greyed-out one");
+    hover(&mut fixture, Pos2::new(row.x, 280.0));
+    fixture.key(Key::Tab, Modifiers::NONE);
+    fixture.idle(2);
+    fixture.key(Key::ArrowDown, Modifiers::NONE);
+    fixture.idle(2);
+    wait(&mut fixture, 8.0);
+    assert!(shown(&fixture, SPLIT).is_some(), "the keyboard is on the list, also after an arrow moved it to a row");
 }
 
 /// Typing is no rest: the box of a field the keyboard is on waits from the last key.
