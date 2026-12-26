@@ -107,8 +107,8 @@ pub enum TimelineEdit {
         /// The new label, or `None` to clear it.
         label: Option<MarkerColor>,
     },
-    /// A row's edge dragged, or a double click on its header: the new height in points, within the least and most
-    /// of the track sizes, as one gesture (Esc cancels).
+    /// A row's edge dragged, a double click on its header, or the Alt wheel turned over the headers: the new height in
+    /// points, within the least and most of the track sizes. A drag is one gesture (Esc cancels).
     #[non_exhaustive]
     TrackHeight {
         /// The track that is resized.
@@ -717,6 +717,9 @@ fn pane_index(side: Side) -> usize {
 /// What a Zoom tool click multiplies the zoom by, or divides it by with Alt (FilmCraft `interact.rs:456-459`).
 const ZOOM_TOOL_FACTOR: f64 = 2.0;
 
+/// How much of an Alt wheel turn over the headers goes into the track's height, so that one notch is a small step.
+const HEIGHT_PER_WHEEL_POINT: f32 = 0.25;
+
 /// A track's row in the time area.
 struct PlacedRow {
     /// The track's position in the model's tracks.
@@ -1196,6 +1199,7 @@ impl<M: TimelineModel> Timeline<'_, M> {
         let mut zoom: Option<(Tick, bool)> = None;
         let mut pan = Vec2::ZERO;
         let mut shown_rows: Vec<TimelineRow> = Vec::new();
+        let mut shown_panes: Vec<(Side, Rect)> = Vec::new();
         let mut shown_axis: Option<TimeAxis> = None;
         let (output, header_extent) = {
             let model: &M = &*model;
@@ -1236,6 +1240,7 @@ impl<M: TimelineModel> Timeline<'_, M> {
             let area = TimelineView::new(label, Bind::given(view), format, duration)
                 .default_stop()
                 .capture_clip_moves()
+                .hand_header_wheel()
                 .header_extent(header.extent())
                 .follow(follow, playing, playhead)
                 .playhead_scope(playhead_scope)
@@ -1556,6 +1561,7 @@ impl<M: TimelineModel> Timeline<'_, M> {
                     show_bands(&gesture_bands, pointer, area, &shown_rows, &axis, targets, &overlay);
                 }
                 shown_axis = axis;
+                shown_panes = pane_rects;
                 zoom = reports.zoom;
                 pan = reports.pan;
                 scroll_panes(&mut scrolls, &reports.scroll, &mut memory.pane_scrolls, model_keeps);
@@ -1597,6 +1603,9 @@ impl<M: TimelineModel> Timeline<'_, M> {
                 *kept = scroll.y as f32;
             }
         }
+        if let Some((at, scroll)) = output.header_wheel {
+            edits.extend(wheeled_height(&model.tracks(), &shown_rows, &shown_panes, &TrackSizes::of(&env.tokens), at, scroll));
+        }
         if output.context_menu {
             let tracks = model.tracks();
             let clip = model.selection().last().copied();
@@ -1620,6 +1629,25 @@ impl<M: TimelineModel> Timeline<'_, M> {
             drop_parts: output.drop_parts,
         }
     }
+}
+
+/// The height an Alt wheel turn of `scroll` points over the headers at `at` gives the track there, or in the empty part
+/// of a pane the one nearest to it: taller for a turn that would zoom in over the clips. Caption tracks keep their
+/// height.
+fn wheeled_height(
+    tracks: &[TrackInfo<'_>],
+    rows: &[TimelineRow],
+    panes: &[(Side, Rect)],
+    sizes: &TrackSizes,
+    at: Pos2,
+    scroll: f32,
+) -> Option<TimelineEdit> {
+    let side = panes.iter().find(|(_, pane)| pane.is_positive() && pane.y_range().contains(at.y)).map(|(side, _)| *side)?;
+    let away = |row: &TimelineRow| (row.rect.top() - at.y).max(at.y - row.rect.bottom()).max(0.0);
+    let row = rows.iter().filter(|row| side != Side::Caption && Side::of(row.kind) == side).min_by(|a, b| away(a).total_cmp(&away(b)))?;
+    let from = sizes.height_of(tracks.iter().find(|track| track.id == row.track)?);
+    let height = (from + scroll * HEIGHT_PER_WHEEL_POINT).clamp(sizes.least, sizes.most);
+    (height != from).then_some(TimelineEdit::TrackHeight { track: row.track, height: DragEvent::Set(height), from })
 }
 
 /// Where each pane's rows are, as the collections laid them out, cut to their pane (`pane_rects`): the part of a row

@@ -22,7 +22,7 @@ use craft_ui::primitives::IconSpec;
 use craft_ui::runtime::env::with_env;
 use craft_ui::testing::pointer::{middle, moved, secondary, wheel};
 use craft_ui::testing::{Fixture, Frames, Target, trial};
-use egui::{CursorIcon, Key, Modifiers, Pos2, Rect, Ui, Vec2};
+use egui::{CursorIcon, Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, Pos2, Rect, TouchPhase, Ui, Vec2};
 
 const RATE: FrameRate = FrameRate::FPS_29_97;
 
@@ -711,6 +711,50 @@ fn the_last_audio_rows_bottom_edge_grabs_from_either_side_of_its_line() {
     assert!(below.is_some_and(|(_, height)| height > from + SLACK), "dragging down from below the line makes it taller: {below:?} from {from}");
     let (from, inside) = heights_after(|row| Pos2::new(row.center().x, row.bottom() - 1.0), -RESIZE_TRAVEL);
     assert!(inside.is_some_and(|(_, height)| height < from - SLACK), "dragging up from inside the line makes it shorter: {inside:?} from {from}");
+}
+
+/// The Alt wheel over the headers sizes the track there, taller for a turn that zooms in over the clips, and leaves the
+/// zoom; over the clips it still zooms and sizes nothing. The plain wheel over the headers sizes nothing.
+#[trial]
+fn the_alt_wheel_over_the_headers_sizes_the_track_there() {
+    // The heights a wheel turn over A1 gives, over its header or its lane, with the zoom before and after it.
+    let turned = |over_header: bool, mods: Modifiers, by: f32| {
+        let mut panel = panel();
+        // Room to shrink as well as to grow.
+        let tall = panel.row("A1").height() * 1.5;
+        panel.set(|sequence| {
+            sequence.sizes_tracks = true;
+            sequence.height = Some(tall);
+        });
+        let zoom = |panel: &Panel| panel.sequence.borrow().view.points_per_second;
+        let (before, a1, lane_left) = (zoom(&panel), panel.row("A1"), panel.shown_row(A1).lane_left);
+        let at = if over_header { Pos2::new(a1.left().midpoint(lane_left), a1.center().y) } else { panel.at(A1, 1.0) };
+        let turn = Event::MouseWheel {
+            unit: MouseWheelUnit::Point,
+            delta: Vec2::new(0.0, by),
+            phase: TouchPhase::Move,
+            modifiers: mods,
+            source: MouseWheelSource::Wheel,
+        };
+        panel.fixture.hold(mods);
+        panel.fixture.frame(vec![moved(at)]);
+        panel.fixture.frame(vec![turn]);
+        panel.fixture.settle();
+        panel.fixture.hold(Modifiers::NONE);
+        (a1.height(), panel.heights(), before, zoom(&panel))
+    };
+    for (by, taller) in [(WHEEL_STEP, true), (-WHEEL_STEP, false)] {
+        let (from, heights, before, after) = turned(true, Modifiers::ALT, by);
+        assert!(!heights.is_empty() && heights.iter().all(|(track, _)| *track == A1), "a turn of {by} sizes A1 alone: {heights:?}");
+        let last = heights.last().map_or(from, |(_, height)| *height);
+        assert!(if taller { last > from + SLACK } else { last < from - SLACK }, "a turn of {by} from {from}: {heights:?}");
+        assert_eq!(before, after, "a turn of {by} over the header keeps the zoom");
+    }
+    let (_, heights, before, after) = turned(false, Modifiers::ALT, WHEEL_STEP);
+    assert!(heights.is_empty(), "over the clips no track changes its height: {heights:?}");
+    assert!(after > before, "over the clips the turn still zooms in: {before} to {after}");
+    let (_, heights, ..) = turned(true, Modifiers::NONE, WHEEL_STEP);
+    assert!(heights.is_empty(), "the plain wheel changes no height: {heights:?}");
 }
 
 /// The distance a height edge is dragged in the resize trial.

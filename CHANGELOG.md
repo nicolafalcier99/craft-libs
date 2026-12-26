@@ -2451,6 +2451,13 @@ These change `SystemClipboard`'s `capture_offer`, `read_paste_from` and `read_fi
 - `Select::mixed_label` sets the word a select shows while its value is mixed; without it the select keeps the
   pickers' "Mixed". A mixed select now reads that word as its accessible value instead of an empty one.
 
+### craft-timeline: Alt + wheel over the track headers changes a track's height
+
+- In a `Timeline` an Alt wheel turn over the track headers makes the track there taller or shorter and reports
+  `TimelineEdit::TrackHeight`, as a drag of its edge does. In the empty part of a pane it sizes the nearest track, and
+  caption tracks keep their height. Over the timecode and the toolbar it does nothing now. Over the clips and the
+  ruler the Alt wheel still zooms, and so does a pinch everywhere.
+
 ### craft-text: the styles panels can select several styles for Delete alone
 
 - `TextStylesPanel::pick_several` makes Ctrl or Cmd-click, and Ctrl+Space at the keyboard, add or remove a row without
