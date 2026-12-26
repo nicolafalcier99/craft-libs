@@ -3,7 +3,7 @@
 use craft_behavior::{DisplayOrder, ItemSource};
 use craft_ui::buttons::{Button, SplitButton};
 use craft_ui::choice::Segmented;
-use craft_ui::contract::explain::{Explained, Explainer, set_explainer};
+use craft_ui::contract::explain::{Explained, Explainer, explainer, set_explainer};
 use craft_ui::contract::{Bind, Entry, MemoView, Props as _, Show as _, ShowCollection as _, ShowContainer as _};
 use craft_ui::display::Text;
 use craft_ui::layout_components::Stack;
@@ -108,6 +108,10 @@ fn a_press_hides_the_box_until_the_pointer_leaves() {
     fixture.click_at(at);
     wait(&mut fixture, 6.0);
     assert!(shown(&fixture, SPLIT).is_none() && shown(&fixture, "Razor").is_none(), "a press hides it");
+    hover(&mut fixture, at + egui::vec2(0.0, 300.0));
+    hover(&mut fixture, at);
+    wait(&mut fixture, 6.0);
+    assert!(shown(&fixture, SPLIT).is_some(), "the pointer left and came back");
 }
 
 #[trial]
@@ -258,6 +262,63 @@ fn a_wait_shorter_than_the_names_delay_does_not_bring_the_name_early() {
         let text = shown(&fixture, SPLIT).map(|(text, _)| text);
         assert_eq!(text, Some(format!("Razor (R)\n{SPLIT}")), "keyboard {keyboard}: one box with both");
     }
+}
+
+/// A control can get its name while its explanation shows alone. The box stays, and the name joins it when it is due.
+#[trial]
+fn a_name_given_while_the_explanation_shows_alone_keeps_its_delay() {
+    let named = Rc::new(Cell::new(false));
+    let give = named.clone();
+    let mut fixture = Fixture::new(move |ui| {
+        let button = Button::new("Cut").automation_key("split");
+        let _ = if give.get() { button.tooltip("Razor (R)").show(ui) } else { button.show(ui) };
+    });
+    set_explainer(fixture.ctx(), Some(Explainer::new(0.0, |_| Some(SPLIT.to_owned()))));
+    fixture.settle();
+    let at = fixture.by_label("Cut").expect("the button").center();
+    hover(&mut fixture, at);
+    let text = |fixture: &Fixture| shown(fixture, SPLIT).map(|(text, _)| text);
+    assert_eq!(text(&fixture).as_deref(), Some(SPLIT), "the premise: the explanation alone");
+    named.set(true);
+    fixture.idle(2);
+    assert_eq!(text(&fixture).as_deref(), Some(SPLIT), "the name is not due yet");
+    wait(&mut fixture, 1.0);
+    assert_eq!(text(&fixture), Some(format!("Razor (R)\n{SPLIT}")), "one box with both");
+}
+
+/// A greyed-out button is explained; while the pointer rests there the app enables it and gives it a tooltip. The app is
+/// asked again, so the box goes, and the name comes after its own delay, not at once as beside a box that just hid.
+#[trial]
+fn a_button_enabled_and_named_under_its_explanation_shows_its_name_after_the_delay() {
+    let named = Rc::new(Cell::new(false));
+    let give = named.clone();
+    let mut fixture = Fixture::new(move |ui| {
+        let button = Button::new("Cut").automation_key("split");
+        let _ = if give.get() { button.tooltip("Razor (R)").show(ui) } else { button.enabled(false).show(ui) };
+    });
+    set_explainer(fixture.ctx(), Some(Explainer::new(5.0, |control| (!control.enabled).then(|| OFF.to_owned()))));
+    fixture.settle();
+    let at = fixture.by_label("Cut").expect("the button").center();
+    hover(&mut fixture, at);
+    wait(&mut fixture, 6.0);
+    assert!(shown(&fixture, OFF).is_some(), "the premise: the explanation alone");
+    named.set(true);
+    for _ in 0..4 {
+        fixture.idle(1);
+        assert!(shown(&fixture, "Razor").is_none(), "the name is not due yet");
+    }
+    wait(&mut fixture, 1.0);
+    assert!(shown(&fixture, "Razor").is_some(), "it comes after its delay");
+}
+
+#[trial]
+fn a_neighbour_of_a_box_with_an_explanation_alone_shows_its_name_at_once() {
+    let (mut fixture, rects, _) = fixture();
+    hover(&mut fixture, rects[2].get().center());
+    wait(&mut fixture, 6.0);
+    assert!(shown(&fixture, OFF).is_some(), "the premise: the explanation alone");
+    hover(&mut fixture, rects[1].get().center());
+    assert!(shown(&fixture, "Join (J)").is_some());
 }
 
 /// A control with rich content is not explained to a screen reader either: nobody can see the text.
@@ -512,6 +573,43 @@ fn a_control_in_a_view_that_is_measured_again_keeps_its_explanation() {
         label.set("A much longer label than before");
         fixture.idle(3);
         assert_eq!(shown(&fixture, "Razor").map(|(now, _)| now), grown, "keyboard {keyboard}");
+    }
+}
+
+/// An app can read the explainer in content that its container measures.
+#[trial]
+fn measured_content_can_read_the_explainer() {
+    for given in [false, true] {
+        let read = Rc::new(Cell::new(None));
+        let seen = read.clone();
+        let mut fixture = Fixture::new(move |ui| {
+            Stack::new().fill().show(ui, |ui, _| {
+                seen.set(Some(explainer(ui.ctx()).is_some()));
+                Text::new("Short").show(ui);
+            });
+        });
+        if given {
+            set_explainer(fixture.ctx(), Some(Explainer::new(1.0, |_| None)));
+        }
+        fixture.settle();
+        assert_eq!(read.get(), Some(given));
+    }
+}
+
+/// An app can change its explanations while every window rests: each one is drawn again, so none keeps the old text.
+#[trial]
+fn another_explainer_draws_every_window_again() {
+    let (mut fixture, _, _) = fixture();
+    let one = Explainer::new(5.0, |_| None);
+    for (case, (next, asks)) in [(Some(one.clone()), true), (Some(one), false), (None, true), (None, false)].into_iter().enumerate() {
+        // (another window each time: the fixture draws only its own, so a request for another one stays open)
+        let other = egui::ViewportId::from_hash_of(("another window", case));
+        fixture.settle();
+        fixture.ctx().input_mut(|input| input.raw.viewports.insert(other, egui::ViewportInfo::default()));
+        assert!(!fixture.repaint_requested() && !fixture.ctx().has_requested_repaint_for(&other), "the premise: at rest");
+        set_explainer(fixture.ctx(), next);
+        assert_eq!(fixture.repaint_requested(), asks);
+        assert_eq!(fixture.ctx().has_requested_repaint_for(&other), asks, "the other window, case {case}");
     }
 }
 

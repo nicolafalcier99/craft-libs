@@ -83,6 +83,8 @@ struct TipState {
     /// The rest on a component the app may explain; `None` while the pointer and the keyboard are off it. It stays while
     /// the subject changes within the component.
     rest: Option<Rest>,
+    /// The box holds the component's own tooltip, not an explanation alone; kept for its fade.
+    named: bool,
     /// The explanation the box holds, kept for its fade.
     explanation: Option<Arc<str>>,
 }
@@ -653,28 +655,32 @@ fn show_tip(call: TipCall<'_>) {
     let due = state.since.map(|since| since + if when_now { 0.0 } else { delay });
     let in_grace = !state.scrolled_in && pass_state::with::<Grace, _>(ctx, |grace| grace.0.is_some_and(|hid| now - hid < GRACE));
     // A tooltip the grace showed early stays when the grace ends before its own delay does.
-    let named = wants && !suppressed && due.is_some_and(|due| state.shown || now >= due || in_grace);
-    // With a wait shorter than the tooltip's own delay, the explanation waits for the tooltip.
-    let grown = !suppressed && (named || !wants) && coming.is_some_and(|(_, due)| now >= due);
+    let named = wants && !suppressed && due.is_some_and(|due| (state.shown && state.named) || now >= due || in_grace);
+    // With a wait shorter than the tooltip's own delay, the explanation waits for the tooltip, unless it already showed
+    // alone when the component got one.
+    let alone = state.shown && !state.named;
+    let grown = !suppressed && (named || !wants || alone) && coming.is_some_and(|(_, due)| now >= due);
     let show = named || grown;
     // One request, for the next moment the box changes.
-    let name = due.filter(|_| wants && !show);
+    let name = due.filter(|_| wants && !named);
     let next = [name, coming.map(|(_, due)| due)].into_iter().flatten().filter(|due| *due > now).reduce(f64::min);
     if let Some(next) = next.filter(|_| !suppressed) {
         repaint::request_after(ctx, pass::current_viewport(ctx), next - now);
     }
     // A box that fades out keeps what it showed.
     if show {
+        state.named = named;
         state.explanation = coming.filter(|_| grown).map(|(text, _)| Arc::clone(text));
     }
-    if state.shown && !show {
+    // An explanation alone that goes while the pointer or the keyboard stays gives its own component no grace.
+    if state.shown && !show && (state.named || !wants_input) {
         note_hidden(ctx, now);
     }
     if show && !state.shown {
         state.opened_at = if pointer_on { areas::pointer_pos(ctx) } else { None };
     }
     state.shown = show;
-    let (explanation, opened_at) = (state.explanation.clone(), state.opened_at);
+    let (explanation, holds_name, opened_at) = (state.explanation.clone(), state.named, state.opened_at);
     let tip_id = tip_layer(id, subject);
     let policy = overlay::layer_motion(ctx, &Overlay::tooltip(), env.motion);
     let presence = motion::layer_presence(ctx, tip_id, owner, policy, show, overlay_motion());
@@ -718,7 +724,7 @@ fn show_tip(call: TipCall<'_>) {
         // control takes back must not show in its layer.
         None if !env.tooltips => {}
         None => {
-            let grown = explanation.as_deref().map(|more| match text() {
+            let grown = explanation.as_deref().map(|more| match text().filter(|_| holds_name) {
                 Some(name) => format!("{name}\n{more}"),
                 None => more.to_owned(),
             });

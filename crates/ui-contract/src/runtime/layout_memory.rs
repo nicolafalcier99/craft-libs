@@ -2628,6 +2628,7 @@ pub(crate) mod guard {
             "runtime::inputs::Generations",
             "framework input generations: a replay decided in a measuring run compares them; observing syncs the values a real run of the pass sees",
         ),
+        ("contract::explain::Current", "the app's explainer: read; handed over by the app, outside the content that is measured"),
         ("runtime::inputs::ExplainerChanges", "explainer changes: read; counted where the app hands over another explainer"),
         ("runtime::overlay::", "overlays: read; opens and closes are effects skipped in measuring runs"),
         ("contract::overlay::popups::Popups", "popups: read"),

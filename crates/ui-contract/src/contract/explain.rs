@@ -19,6 +19,7 @@
 //! node, for its accessible description, so a lookup is quick and gives the same answer every time.
 
 use crate::runtime::egui::memory::Service;
+use crate::runtime::egui::{pass, repaint};
 use crate::runtime::inputs::Input;
 use egui::Context;
 use std::sync::Arc;
@@ -96,7 +97,9 @@ impl Explainer {
 #[derive(Default)]
 struct Current(Option<Explainer>);
 
-/// Hands `ctx` the explanations its tooltips show, or takes them away with `None`.
+/// Hands `ctx` the explanations its tooltips show, or takes them away with `None`. Another explainer than the one held
+/// asks for a pass of every window, so a box at rest follows; handing over the same one, or a clone of it, asks for
+/// nothing. An app that builds a new one in each pass never comes to rest.
 pub fn set_explainer(ctx: &Context, explainer: Option<Explainer>) {
     let (kept, _old) = Service::<Current>::run(ctx, |current| {
         let kept = match (&current.0, &explainer) {
@@ -108,6 +111,9 @@ pub fn set_explainer(ctx: &Context, explainer: Option<Explainer>) {
     });
     if !kept {
         crate::runtime::inputs::explainer_changed(ctx);
+        for viewport in pass::live_viewports(ctx) {
+            repaint::request_of(ctx, viewport);
+        }
     }
 }
 
