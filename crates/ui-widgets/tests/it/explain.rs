@@ -347,6 +347,9 @@ fn a_tab_is_not_explained_as_its_strip() {
     fixture.idle(2);
     wait(&mut fixture, 8.0);
     assert!(shown(&fixture, SPLIT).is_none(), "nothing on the tab the keyboard is on");
+    let tree = fixture.tree();
+    let read: Vec<&str> = tree.keys().into_iter().filter_map(|key| tree.description_of(key)).collect();
+    assert!(read.iter().all(|description| !description.contains(SPLIT)), "nor read as a description: {read:?}");
 }
 
 #[trial]
