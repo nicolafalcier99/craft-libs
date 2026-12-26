@@ -170,7 +170,7 @@ pub enum Written {
 /// `Send` so a [`ClipboardProbe`](crate::clipboard::ClipboardProbe) can own one on its worker thread. Every method may block on a
 /// slow clipboard owner (an X11 client that never answers); the UI thread calls only
 /// [`Clipboard`](crate::clipboard::Clipboard)'s reads and writes, on a user's copy or paste, except for a
-/// [`caller_thread_only`](Self::caller_thread_only) clipboard on macOS.
+/// [`caller_thread_only`](Self::caller_thread_only) clipboard.
 pub trait ClipboardBackend: Send {
     /// Replaces the clipboard's contents with `flavors`, best first, as one offer; none empties
     /// it. A backend may hold fewer flavours than an app offers, so it answers the index in
@@ -192,14 +192,15 @@ pub trait ClipboardBackend: Send {
     /// Does the clipboard hold one of `mimes`? Cheap enough to ask a few times a second, and in every frame where it
     /// is [`caller_thread_only`](Self::caller_thread_only).
     fn has(&mut self, mimes: &[&str]) -> bool;
-    /// Whether this clipboard may only be asked from the thread that draws the window. On macOS
+    /// Whether this clipboard may only be asked from the thread that draws the window.
     /// [`ClipboardProbe`](crate::clipboard::ClipboardProbe) then asks it there, in every look, so the answer has to be
-    /// cheap; elsewhere the probe does not ask and looks on its worker. `false` by default.
+    /// cheap. The probe calls this on its worker, before it hands the backend over: it must not ask the clipboard.
+    /// `false` by default.
     fn caller_thread_only(&self) -> bool {
         false
     }
     /// As [`has`](Self::has), as the probe asks it: on its worker thread, or on the thread that draws for a
-    /// [`caller_thread_only`](Self::caller_thread_only) clipboard on macOS.
+    /// [`caller_thread_only`](Self::caller_thread_only) clipboard.
     fn has_in_background(&mut self, mimes: &[&str]) -> bool {
         self.has(mimes)
     }

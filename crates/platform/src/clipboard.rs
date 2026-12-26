@@ -67,7 +67,7 @@ pub use probe::*;
 pub use reopen::*;
 pub use types::*;
 
-// The probe's backend lives on its worker, where it has one.
+// The probe builds its backend on a worker, where it stays unless only the caller may ask it.
 const _: () = {
     const fn sendable<T: Send>() {}
     sendable::<EventClipboard>();

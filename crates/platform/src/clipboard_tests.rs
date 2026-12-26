@@ -488,13 +488,13 @@ fn the_probe_worker_uses_the_background_check_through_a_boxed_backend() {
 
 /// A clipboard that, like macOS's, may only be asked from the thread that draws: it records who asked and offers
 /// text while `offers` is set.
-#[cfg(target_os = "macos")]
+#[cfg(not(target_arch = "wasm32"))]
 struct CallerOnly {
     offers: Arc<std::sync::atomic::AtomicBool>,
     asked: std::sync::mpsc::Sender<std::thread::ThreadId>,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(not(target_arch = "wasm32"))]
 impl ClipboardBackend for CallerOnly {
     fn write(&mut self, _flavors: &[Flavor]) -> Result<usize, ClipboardError> {
         Ok(0)
@@ -513,22 +513,32 @@ impl ClipboardBackend for CallerOnly {
         self.offers.load(std::sync::atomic::Ordering::SeqCst)
     }
     fn caller_thread_only(&self) -> bool {
-        self.asked.send(std::thread::current().id()).unwrap();
         true
     }
 }
 
+/// A probe for `backend`, and where its wakes arrive.
+#[cfg(not(target_arch = "wasm32"))]
+fn woken_probe(backend: CallerOnly) -> (ClipboardProbe, std::sync::mpsc::Receiver<()>) {
+    let (woken, wakes) = std::sync::mpsc::channel();
+    // Boxed, as a host that picks its backend at run time hands it over.
+    let backend: Box<dyn ClipboardBackend> = Box::new(backend);
+    let wake = craft_host::Wake::new(move || {
+        let _ = woken.send(());
+    });
+    (ClipboardProbe::start(Box::new(move || Box::new(backend)), vec![TEXT], wake).unwrap(), wakes)
+}
+
 // NSPasteboard is not safe to use from two threads, so a backend that says only its caller may ask it must never be
 // asked on a thread of the probe's own.
-#[cfg(target_os = "macos")]
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_caller_thread_clipboard_is_only_asked_by_the_caller() {
     let offers = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let (asked, askers) = std::sync::mpsc::channel();
-    let backend = CallerOnly { offers, asked };
-    // Boxed, as a host that picks its backend at run time hands it over.
-    let backend: Box<dyn ClipboardBackend> = Box::new(backend);
-    let mut probe = ClipboardProbe::start(Box::new(move || Box::new(backend)), vec![TEXT], craft_host::Wake::new(|| {})).unwrap();
+    let (mut probe, wakes) = woken_probe(CallerOnly { offers, asked });
+    assert!(probe.pasteable(true).is_some(), "the probe is there before it has the clipboard");
+    wakes.recv().expect("the app is woken to look");
     assert_eq!(probe.pasteable(true), Some(true));
     assert_eq!(probe.pasteable(false), Some(false));
     drop(probe);
@@ -539,33 +549,52 @@ fn a_caller_thread_clipboard_is_only_asked_by_the_caller() {
 
 // macOS counts a copy when the pasteboard is cleared, before its data is added: a look between the two must not be
 // kept until the next copy.
-#[cfg(target_os = "macos")]
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn an_answer_that_changes_without_a_new_copy_is_seen_at_the_next_look() {
     let offers = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (asked, _askers) = std::sync::mpsc::channel();
-    let backend = CallerOnly { offers: offers.clone(), asked };
-    let mut probe = ClipboardProbe::start(Box::new(move || Box::new(backend)), vec![TEXT], craft_host::Wake::new(|| {})).unwrap();
+    let (mut probe, wakes) = woken_probe(CallerOnly { offers: offers.clone(), asked });
+    wakes.recv().unwrap();
     assert_eq!(probe.pasteable(true), Some(false));
     offers.store(true, std::sync::atomic::Ordering::SeqCst);
     assert_eq!(probe.pasteable(true), Some(true));
 }
 
-// A wake draws a frame, and an idle window needs none: it looks in every frame it draws anyway. The probe lets go of
-// the wake at once, so nothing (no thread) is left that could call it.
-#[cfg(target_os = "macos")]
+// A wake draws a frame, and an idle window needs none: the probe looks in every frame drawn anyway. After the one wake
+// that hands the clipboard over, nothing is left that could call it.
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn a_caller_thread_probe_keeps_no_wake() {
-    let held = Arc::new(());
-    let in_wake = held.clone();
+fn a_caller_thread_probe_wakes_the_app_once() {
     let (asked, _askers) = std::sync::mpsc::channel();
-    let backend = CallerOnly { offers: Arc::default(), asked };
-    let wake = craft_host::Wake::new(move || {
-        let _ = &in_wake;
-    });
-    let mut probe = ClipboardProbe::start(Box::new(move || Box::new(backend)), vec![TEXT], wake).unwrap();
+    let (mut probe, wakes) = woken_probe(CallerOnly { offers: Arc::default(), asked });
+    wakes.recv().unwrap();
     assert_eq!(probe.pasteable(true), Some(false));
-    assert_eq!(Arc::strong_count(&held), 1, "the probe can still wake the app");
+    // The wake is dropped with the worker, which ends the wait.
+    assert_eq!(wakes.recv_timeout(std::time::Duration::from_secs(20)), Err(std::sync::mpsc::RecvTimeoutError::Disconnected));
+    assert_eq!(probe.pasteable(true), Some(false), "the probe goes on without its worker");
+}
+
+// A backend can take long to build, or fail to: that is the worker's, and the window goes on drawing.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_clipboard_that_is_slow_to_build_does_not_hold_the_caller() {
+    let (asked, _askers) = std::sync::mpsc::channel();
+    let (go, gone) = std::sync::mpsc::channel();
+    let (woken, wakes) = std::sync::mpsc::channel();
+    let make = move || -> Box<dyn ClipboardBackend> {
+        // Set once the caller went on after `start`.
+        let went_on = gone.recv_timeout(std::time::Duration::from_secs(5)).is_ok();
+        Box::new(CallerOnly { offers: Arc::new(went_on.into()), asked })
+    };
+    let wake = craft_host::Wake::new(move || {
+        let _ = woken.send(());
+    });
+    let mut probe = ClipboardProbe::start(Box::new(make), vec![TEXT], wake).unwrap();
+    let _ = go.send(());
+    assert!(probe.pasteable(true).is_some());
+    let _ = wakes.recv();
+    assert_eq!(probe.pasteable(true), Some(true), "`start` waited for the clipboard to be built");
 }
 
 // The rule above holds for the real clipboard only if it says it needs it. Asks no pasteboard.
