@@ -4,6 +4,17 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
+### craft-timeline: a clip's corners count the keys its trim hides
+
+- A clip with keys hidden before its start or past its end shows a black box in that top corner, as high as the name
+  band: the keyframe diamond, the count (`+9` above nine) and a chevron pointing out. The name and the menu arrow stand
+  clear of it. A narrow clip has a thin black strip in its place, a narrower one nothing. The box takes no press, and
+  the clip's accessible description says both counts, after its hint.
+- Additive, and nothing changes for a host that sets no count: `ValueLineInfo::hidden_keys` (and its `hidden_before` /
+  `hidden_after`) for a clip that shows a line; `TimelineModel::clip_hidden_keys` and `ClipLane::hidden_keys` for one
+  that shows none; `ClipFace::clear_band`, the name band without the boxes, for a host that draws its own badges there;
+  `TimelineWords::hidden_keys_before` and `hidden_keys_after`.
+
 ### craft-suite-account, craft-atomic: a lock file is not opened through a link
 
 - A symbolic link in place of a lock file is refused, so the file it names is neither opened nor created. The account
