@@ -2340,6 +2340,19 @@ fn a_switch_column_the_host_names_keys_its_switches_by_the_hosts_part() {
     assert_eq!(tree.key_of(target.node), Some(format!("{track_key}.targeted").as_str()), "the switch is keyed by the host's part");
 }
 
+/// A host may name a switch column's part `name`: that key stays the switch's alone, and the header gives up its own.
+#[trial]
+fn a_switch_part_the_host_names_name_keeps_the_key_to_itself() {
+    let mut panel = panel();
+    panel.set(|sequence| sequence.switch_parts = vec![(stack::TARGET, "name")]);
+    let v1 = panel.row("V1");
+    let target = panel.in_row("Toggle track targeting", v1);
+    let tree = panel.fixture.tree();
+    let key = tree.key_of(target.node).map(str::to_owned).expect("the switch has a key");
+    assert!(key.ends_with(".name"), "premise: the host's part keys the switch: {key}");
+    assert_eq!(tree.find_key(&key), [target.node]);
+}
+
 /// Escape cancels a lane move, a trim and a marquee: the gestures report their cancel, the release after it commits
 /// nothing, and the marquee puts back the selection it began with.
 #[trial]
