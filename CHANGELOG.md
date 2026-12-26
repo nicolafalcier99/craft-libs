@@ -1777,7 +1777,8 @@ All crates share the workspace version. See [the versioning policy](docs/version
 - Docking: a group's tab strip is `<tab key>.strip`, after the host's `source_key` for the tab of the panel that names
   the group, and its overflow button is `<tab key>.strip.more`.
 - Timeline: a track header's name in its own column is `<track key>.name`, as the name above the switches already was.
-  Where the host's `switch_parts` names a shown switch `name`, the switch keeps that key and the header gets none.
+  Where the host's `switch_parts` names a switch column of the header `name`, that column's cells keep the key, also on
+  a track without that switch, and the header gets none.
 
 ### craft-ui-widgets
 

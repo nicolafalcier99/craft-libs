@@ -1036,7 +1036,12 @@ impl<'a> TrackStack<'a> {
             scroll: None,
             cursor: None,
             alt_wheel: AltWheel::Zoom,
-            name_switches: header.switch_parts.iter().filter(|(_, part)| *part == "name").map(|(column, _)| column.clone()).collect(),
+            name_switches: header
+                .switch_parts
+                .iter()
+                .filter(|(column, part)| *part == "name" && header.switches.contains(column))
+                .map(|(column, _)| column.clone())
+                .collect(),
             shown: None,
             ringed: false,
             activated: None,
@@ -1287,7 +1292,8 @@ impl Collection for TrackStack<'_> {
     /// when it is the cursor's row and the stack shows its focus ring.
     fn dress<'r>(&self, row: Self::Item<'r>, _: &craft_ui::contract::RowState) -> Self::Item<'r> {
         let cursor = self.shown.filter(|(_, track)| self.ringed && *track == row.track.id).map(|(at, _)| at);
-        let name_taken = self.name_switches.iter().any(|column| row.cell(column).is_some() && row.switch(column).is_some());
+        // The collection keys every toggle cell of a row, also one whose track has no such switch.
+        let name_taken = self.name_switches.iter().any(|column| row.cell(column).is_some());
         TrackRow { alt_pane: self.alt_wheel == AltWheel::Pane, cursor, name_taken, ..row }
     }
 }
@@ -1366,7 +1372,7 @@ pub struct TrackRow<'r> {
     alt_pane: bool,
     /// The time of the cell cursor when it stands on this row; the stack sets it (`dress`).
     cursor: Option<Tick>,
-    /// A switch this row shows is keyed `<track key>.name` by the host's part; the stack sets it (`dress`).
+    /// A switch column's cell in this row is keyed `<track key>.name` by the host's part; the stack sets it (`dress`).
     name_taken: bool,
     /// The group whose header row this is ([`TrackRow::group`]); `track` is then its header as a track.
     group: Option<&'r TrackGroup<'r>>,
@@ -1699,8 +1705,8 @@ impl Component for TrackRow<'_> {
         if self.cell(&NAME).is_some() {
             let node = access.node(HEADER, Role::BUTTON);
             node.name = Name::Text(self.track.name.to_owned());
-            // A key names one node: under `HeaderLayout::NameAbove` the name part below takes this one instead, and a
-            // switch the host's part keys `name` keeps it.
+            // The header gives the key up to the name part below under `HeaderLayout::NameAbove`, and to a switch
+            // column's cell that the host's part keys `name`.
             if self.name_above.is_none() && !self.name_taken {
                 node.automation_key("name");
             }
