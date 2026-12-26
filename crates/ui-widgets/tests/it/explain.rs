@@ -4,7 +4,9 @@ use craft_behavior::{DisplayOrder, ItemSource};
 use craft_ui::buttons::{Button, SplitButton};
 use craft_ui::choice::Segmented;
 use craft_ui::contract::explain::{Explained, Explainer, set_explainer};
-use craft_ui::contract::{Bind, Entry, MemoView, Props as _, Show as _, ShowCollection as _};
+use craft_ui::contract::{Bind, Entry, MemoView, Props as _, Show as _, ShowCollection as _, ShowContainer as _};
+use craft_ui::display::Text;
+use craft_ui::layout_components::Stack;
 use craft_ui::list::{List, ListRow};
 use craft_ui::menu::MenuItem;
 use craft_ui::pickers::Select;
@@ -477,6 +479,39 @@ fn a_new_or_removed_explainer_reaches_a_control_in_a_memoized_view() {
                 }
             }
         }
+    }
+}
+
+/// A container measures its content again after a sibling changed size, and decides there whether the view replays: the
+/// explainer is one of the inputs it compares.
+#[trial]
+fn a_control_in_a_view_that_is_measured_again_keeps_its_explanation() {
+    for keyboard in [false, true] {
+        let label = Rc::new(Cell::new("Short"));
+        let text = label.clone();
+        let mut fixture = Fixture::new(move |ui| {
+            Stack::new().fill().show(ui, |ui, _| {
+                let _ = MemoView::new("tools", (), |_: &mut (), ui: &mut egui::Ui| {
+                    let _ = Button::new("Cut").tooltip("Razor (R)").automation_key("split").show(ui);
+                })
+                .show(ui);
+                Text::new(text.get()).show(ui);
+            });
+        });
+        explain_all(&mut fixture);
+        if keyboard {
+            fixture.key(Key::Tab, Modifiers::NONE);
+            fixture.idle(2);
+        } else {
+            let at = fixture.by_label("Cut").expect("the button").center();
+            hover(&mut fixture, at);
+        }
+        wait(&mut fixture, 6.0);
+        let grown = shown(&fixture, "Razor").map(|(now, _)| now);
+        assert!(grown.as_ref().is_some_and(|now| now.contains(SPLIT)), "{grown:?}, keyboard {keyboard}");
+        label.set("A much longer label than before");
+        fixture.idle(3);
+        assert_eq!(shown(&fixture, "Razor").map(|(now, _)| now), grown, "keyboard {keyboard}");
     }
 }
 
