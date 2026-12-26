@@ -12,7 +12,8 @@ All crates share the workspace version. See [the versioning policy](docs/version
 - An app opts in with `craft_ui::runtime::keys::set_numpad_keys(ctx, NumpadKeys::OwnFirst)`
   (`Layout::set_numpad_keys` without the runtime): a pad press then runs the binding of its own key, else that of the
   key it types, and the recorder records its own key. With Num Lock off an arrow, Home, Delete and so on stay that key.
-  Without the call a pad press is the typed key, as before.
+  Without the call a pad press is the typed key, as before. On Windows and Linux Alt with a pad digit stays an Alt
+  code and runs no binding.
 - Where anything is bound to a pad key's own chord, the double press and the hold of the key it types are not taken
   for it.
 - Automation's `ui.key` and `ui.release` take the pad's key names; the press is the one a real pad gives, so without the
