@@ -4,14 +4,6 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
-### craft-timeline: empty lane space lets go of a selected transition
-
-- A click on empty lane space, or a box there that takes no clip, reports `SelectionChange::Clear` also when only a
-  transition is selected; the box reports it at its release. A Shift or Cmd/Ctrl click or box reports none, as before.
-  On `Clear` the app also drops its selected transitions and edit points.
-- A box cancelled by Escape reports no `Clear` when no clip was selected before it and none is now.
-- A `ClipLane` shown on its own takes the new `transition_selected` to do the same; `Timeline` sets it.
-
 ### craft-ps: a large CIDFont no longer runs an EPS into the step limit
 
 - The reader remembers unchanged data from a TrueType CIDFont so it can reuse the data for new characters and sizes
@@ -849,6 +841,14 @@ These change `SystemClipboard`'s `capture_offer`, `read_paste_from` and `read_fi
 
 - A row with `Row::least_height` and `Row::center_line` sets its children in the middle of that height. Without
   `center_line` they stay at the top.
+
+### craft-timeline: empty lane space lets go of a selected transition
+
+- A click on empty lane space, or a box there that takes no clip, reports `SelectionChange::Clear` also when only a
+  transition is selected; the box reports it at its release. A Shift or Cmd/Ctrl click or box reports none, as before.
+  On `Clear` the app also drops its selected transitions and edit points.
+- A box cancelled by Escape reports no `Clear` when no clip was selected before it and none is now.
+- A `ClipLane` shown on its own takes the new `transition_selected` to do the same; `Timeline` sets it.
 
 ### craft-ui-widgets: `DetailText::spoken`, `DetailText::wraps` and `DetailText::align`
 
