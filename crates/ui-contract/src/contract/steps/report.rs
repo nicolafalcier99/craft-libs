@@ -3,6 +3,7 @@
 use super::ShapeKind;
 use super::stops::takes_focus;
 use crate::contract::cx::{CxCore, Decls, PartExtras};
+use crate::contract::explain;
 use crate::contract::run::{ErasedPass, TypeFacts};
 use crate::contract::{Resolved, Tooltip, Validity};
 use crate::primitives::FaceRecord;
@@ -229,8 +230,19 @@ fn report_access(p: &dyn ErasedPass<'_>, facts: &TypeFacts, input: &ReportIn<'_>
         _ => None,
     };
     let live_state = flags.contains(Flags::RECORDING).then(|| core.env.words::<crate::runtime::words::CommonWords>().recording.clone());
+    // Only the focused control is looked up: a screen reader hears its explanation as soon as it arrives, with no wait.
+    let explained = flags.contains(Flags::FOCUSED)
+        && !crate::contract::tooltip::is_menu_row(facts.role)
+        && !crate::contract::tooltip::keyboard_on_part(core, input.decls);
+    let explanation = explained.then(|| {
+        let command = core.command.as_deref().map(|command| command.command.id.as_ref());
+        let control = explain::Explained { key: resolved.automation_key, command, enabled: resolved.enabled };
+        explain::explainer(ctx).and_then(|explainer| explainer.explain(&control))
+    });
+    let explanation = explanation.flatten();
     let own = Own {
         id,
+        explanation: explanation.as_deref(),
         component: facts.name,
         state: live_state.as_ref().map(Label::as_str),
         role,
@@ -514,6 +526,7 @@ pub(crate) fn report_inert(core: &CxCore<'_>, facts: &TypeFacts) {
             automation_key: None,
             names_nothing: false,
             tooltip: None,
+            explanation: None,
             field_tooltip: None,
             elided: None,
             description: None,

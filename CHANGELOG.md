@@ -4,6 +4,16 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
+### craft-ui-contract: an app can explain a control after a longer rest
+
+- `contract::explain::set_explainer` hands a context a lookup from a control's automation key, command and enabled
+  state to a text, with the seconds of rest before it shows. The tooltip box that shows the control's name grows by
+  that text; a control without a tooltip gets a box with the text alone, a greyed-out one included. The control the
+  keyboard is on is explained too, and the text joins its accessible description.
+- Nothing is explained while the pointer or the keyboard is on a part with an action of its own (a tab, a segment, a
+  split button's arrow) or on a list's row, on a menu row, or in a box with rich content. With no explainer,
+  tooltips are as before.
+
 ### craft-xfl: fill regions and stroke groups built in one pass over the edges
 
 - `edges::Edge` holds an `<Edge>`'s fill styles, stroke style and segments. `collect_fill_segments` gathers every fill

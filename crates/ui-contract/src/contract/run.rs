@@ -435,6 +435,8 @@ fn blank_core<'a>(
         reveal: None,
         forwarded_reveal: None,
         member_tip: None,
+        item_hovered: false,
+        member_lead: false,
         header_stops: Vec::new(),
         roving_member: false,
         focus_request: None,
@@ -1715,6 +1717,7 @@ fn report_steps(p: &mut Pass<'_, '_, '_>, ui: &mut Ui, env: &Env, h: &HostStep) 
         canvas_control: facts.canvas_control,
         anchor: e.tooltip_anchor(),
         message,
+        menu_row: tooltip::is_menu_row(facts.role),
     };
     tooltip::run(e.core_ref(), tip_in);
     // Activations accumulate across the passes of a viewport mount; step 17 fires the bound command once, with the
