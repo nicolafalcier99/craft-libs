@@ -4,13 +4,6 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
-### craft-timeline: a track header's padlocks show their state
-
-- Under `TimelineLook::Video` a sync lock that is off is a struck-out padlock, no longer the same glyph in a fainter
-  grey, and one that is on takes the text's ink. A closed track lock is a solid padlock.
-- craft-ui-contract: the icon `track_sync_lock_off`.
-- Apps change nothing.
-
 ### craft-ps: a large CIDFont no longer runs an EPS into the step limit
 
 - The reader remembers unchanged data from a TrueType CIDFont so it can reuse the data for new characters and sizes
@@ -1684,6 +1677,13 @@ These change `SystemClipboard`'s `capture_offer`, `read_paste_from` and `read_fi
   hidden run drew the widget disabled and egui dropped its focus, for example in a resizable dialog whose least size
   changed. While a widget holds the focus, the hidden run sees none of the frame's input events, so a key acts once, in
   the run that shows the widget. A widget that is drawn disabled, or only in a hidden run, still loses the focus.
+
+### craft-timeline: a track header's padlocks show their state
+
+- Under `TimelineLook::Video` a sync lock that is off is a struck-out padlock, no longer the same glyph in a fainter
+  grey, and one that is on takes the text's ink. A closed track lock is a solid padlock.
+- craft-ui-contract: the icon `track_sync_lock_off`.
+- Apps change nothing.
 
 ### craft-behavior, craft-imaging: a Fixed Ratio marquee keeps its ratio at the canvas edge
 
