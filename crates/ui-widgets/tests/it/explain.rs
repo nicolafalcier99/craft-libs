@@ -4,7 +4,7 @@ use craft_behavior::{DisplayOrder, ItemSource};
 use craft_ui::buttons::{Button, SplitButton};
 use craft_ui::choice::Segmented;
 use craft_ui::contract::explain::{Explained, Explainer, set_explainer};
-use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowCollection as _};
+use craft_ui::contract::{Bind, Entry, MemoView, Props as _, Show as _, ShowCollection as _};
 use craft_ui::list::{List, ListRow};
 use craft_ui::menu::MenuItem;
 use craft_ui::pickers::Select;
@@ -441,6 +441,43 @@ fn typing_in_a_field_keeps_its_explanation_away() {
     }
     wait(&mut fixture, 5.5);
     assert!(shown(&fixture, SPLIT).is_some(), "after a rest");
+}
+
+/// A memoized view (a panel) replays its last run while nothing it read changed: a new or removed explainer is a change.
+#[trial]
+fn a_new_or_removed_explainer_reaches_a_control_in_a_memoized_view() {
+    for keyboard in [false, true] {
+        let mut fixture = Fixture::new(|ui| {
+            let _ = MemoView::new("tools", (), |_: &mut (), ui: &mut egui::Ui| {
+                let _ = Button::new("Cut").tooltip("Razor (R)").automation_key("split").show(ui);
+            })
+            .show(ui);
+        });
+        fixture.settle();
+        if keyboard {
+            fixture.key(Key::Tab, Modifiers::NONE);
+            fixture.idle(2);
+        } else {
+            let at = fixture.by_label("Cut").expect("the button").center();
+            hover(&mut fixture, at);
+        }
+        for text in [Some(SPLIT), Some(JOIN), None, Some(SPLIT)] {
+            let explainer = text.map(|text| Explainer::new(5.0, move |_: &Explained<'_>| Some(text.to_owned())));
+            set_explainer(fixture.ctx(), explainer);
+            fixture.idle(2);
+            wait(&mut fixture, 6.0);
+            let expected = text.map_or_else(|| "Razor (R)".to_owned(), |text| format!("Razor (R)\n{text}"));
+            assert_eq!(shown(&fixture, "Razor").map(|(now, _)| now), Some(expected), "the box, keyboard {keyboard}");
+            if keyboard {
+                let tree = fixture.tree();
+                let button = tree.keys().into_iter().find(|key| tree.key_of(*key) == Some("split")).expect("the focused button's node");
+                let description = tree.description_of(button).unwrap_or_default();
+                for other in [SPLIT, JOIN] {
+                    assert_eq!(description.contains(other), text == Some(other), "{text:?} is what is read: {description}");
+                }
+            }
+        }
+    }
 }
 
 #[trial]

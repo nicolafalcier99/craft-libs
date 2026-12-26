@@ -1,6 +1,6 @@
 //! Tracked inputs: the framework inputs a view can read outside its props (the modifiers, the pointer, its presses, the
 //! window's facts, the keyboard layout, the caret blink, the keymap, a drag, the focus, the open layers, the toast queues, the keys held,
-//! the events sent to the focus, the requests to collections), each with a generation that moves when its value
+//! the events sent to the focus, the requests to collections, the app's explainer), each with a generation that moves when its value
 //! changes. The accessor that reads one notes it into the records open around the running
 //! code (`replay::note_input`); a memoized view's replay is refused when an input its run read has another generation
 //! now (`runtime::lazy::settled`), so a change runs only the views that read it, and a view absent while it changed
@@ -52,6 +52,9 @@ pub(crate) enum Input {
     /// The requests to collections from outside them (`items::request_rename`), read by the item step that takes
     /// them, so a pending request runs the view that takes it.
     Requests,
+    /// The app's explainer (`explain::explainer`), which the tooltip and report steps read: a new or removed one runs
+    /// the views whose controls read it.
+    Explainer,
     /// The view of the scroll area a nested `Lazy` child decides by. No generation: compared by value.
     Scroll,
     /// The lock value actually read. Like scroll it is compared by value. Taking a snapshot of
@@ -61,7 +64,7 @@ pub(crate) enum Input {
 }
 
 impl Input {
-    pub(crate) const ALL: [Input; 17] = [
+    pub(crate) const ALL: [Input; 18] = [
         Input::Modifiers,
         Input::Pointer,
         Input::Press,
@@ -76,6 +79,7 @@ impl Input {
         Input::Overlays,
         Input::Toasts,
         Input::Requests,
+        Input::Explainer,
         Input::Scroll,
         Input::CapsOn,
         Input::CapsOff,
@@ -151,9 +155,10 @@ pub(crate) fn observe<T: PartialEq + Send + Sync + 'static>(ctx: &Context, input
 }
 
 /// The generation `input` has now. The inputs a pass can change while views run (keys, drag, focus, open layers, toast
-/// queues) are observed here, and so are the events sent to the focus, which the key stage counts; the pointer, its
-/// presses and the modifiers by the pointer's begin hook, the window facts, the layout and the caret blink where the frame's
-/// root env is built, the keymap by the command board, the requests by each request.
+/// queues) and the explainer, which the app can change in a pass, are observed here, and so are the events sent to the
+/// focus, which the key stage counts; the pointer, its presses and the modifiers by the pointer's begin hook, the window
+/// facts, the layout and the caret blink where the frame's root env is built, the keymap by the command board, the
+/// requests by each request.
 pub(crate) fn generation(ctx: &Context, input: Input) -> u64 {
     match input {
         Input::Keys => observe(ctx, input, crate::runtime::keys::keys_state(ctx)),
@@ -162,6 +167,7 @@ pub(crate) fn generation(ctx: &Context, input: Input) -> u64 {
         Input::Focus => observe(ctx, input, crate::runtime::focus::focus_state(ctx)),
         Input::Overlays => observe(ctx, input, crate::runtime::overlay::open_state(ctx)),
         Input::Toasts => observe(ctx, input, crate::runtime::toast::queued(ctx)),
+        Input::Explainer => observe(ctx, input, crate::contract::explain::changes(ctx)),
         Input::Keymap => return crate::runtime::commands::keymap_built(ctx),
         Input::CapsOn | Input::CapsOff => return 0,
         Input::Modifiers | Input::Pointer | Input::Press | Input::Requests | Input::Scroll => {}

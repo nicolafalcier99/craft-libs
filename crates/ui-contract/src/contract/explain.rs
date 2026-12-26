@@ -19,6 +19,7 @@
 //! node, for its accessible description, so a lookup is quick and gives the same answer every time.
 
 use crate::runtime::egui::memory::Service;
+use crate::runtime::inputs::Input;
 use egui::Context;
 use std::sync::Arc;
 
@@ -93,14 +94,33 @@ impl Explainer {
 }
 
 #[derive(Default)]
-struct Current(Option<Explainer>);
+struct Current {
+    explainer: Option<Explainer>,
+    /// How often the explainer changed.
+    changes: u64,
+}
 
 /// Hands `ctx` the explanations its tooltips show, or takes them away with `None`.
 pub fn set_explainer(ctx: &Context, explainer: Option<Explainer>) {
-    Service::<Current>::run(ctx, |current| current.0 = explainer);
+    Service::<Current>::run(ctx, |current| {
+        let kept = match (&current.explainer, &explainer) {
+            (Some(held), Some(new)) => held.same(new),
+            (held, new) => held.is_none() && new.is_none(),
+        };
+        if !kept {
+            current.changes += 1;
+        }
+        current.explainer = explainer;
+    });
 }
 
-/// The explainer `ctx` was handed.
+/// The explainer `ctx` was handed. A tracked input (`Input::Explainer`).
 pub fn explainer(ctx: &Context) -> Option<Explainer> {
-    Service::<Current>::run(ctx, |current| current.0.clone())
+    crate::runtime::replay::note_input(ctx, Input::Explainer);
+    Service::<Current>::run(ctx, |current| current.explainer.clone())
+}
+
+/// How often the explainer of `ctx` changed: what `Input::Explainer` observes.
+pub(crate) fn changes(ctx: &Context) -> u64 {
+    Service::<Current>::run(ctx, |current| current.changes)
 }
