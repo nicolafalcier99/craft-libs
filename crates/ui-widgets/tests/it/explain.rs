@@ -286,6 +286,34 @@ fn a_name_given_while_the_explanation_shows_alone_keeps_its_delay() {
     assert_eq!(text(&fixture), Some(format!("Razor (R)\n{SPLIT}")), "one box with both");
 }
 
+/// So does a name given right after another button's box hid, when a neighbour's name would show at once.
+#[trial]
+fn a_name_given_under_an_explanation_alone_keeps_its_delay_beside_a_box_that_just_hid() {
+    let named = Rc::new(Cell::new(false));
+    let give = named.clone();
+    let mut fixture = Fixture::new(move |ui| {
+        ui.horizontal(|ui| {
+            Button::new("Glue").tooltip("Join (J)").automation_key("join").show(ui);
+            let button = Button::new("Cut").automation_key("split");
+            let _ = if give.get() { button.tooltip("Razor (R)").show(ui) } else { button.show(ui) };
+        });
+    });
+    set_explainer(fixture.ctx(), Some(Explainer::new(0.0, |control| (control.key? == "split").then(|| SPLIT.to_owned()))));
+    fixture.settle();
+    let [join, split] = ["Glue", "Cut"].map(|label| fixture.by_label(label).expect("the button").center());
+    hover(&mut fixture, join);
+    wait(&mut fixture, 1.0);
+    assert!(shown(&fixture, "Join (J)").is_some(), "the premise: the neighbour's name shows");
+    hover(&mut fixture, split);
+    let text = |fixture: &Fixture| shown(fixture, SPLIT).map(|(text, _)| text);
+    assert_eq!(text(&fixture).as_deref(), Some(SPLIT), "the premise: the explanation alone");
+    named.set(true);
+    fixture.idle(2);
+    assert_eq!(text(&fixture).as_deref(), Some(SPLIT), "the name is not due yet");
+    wait(&mut fixture, 1.0);
+    assert_eq!(text(&fixture), Some(format!("Razor (R)\n{SPLIT}")), "one box with both");
+}
+
 /// A greyed-out button is explained; while the pointer rests there the app enables it and gives it a tooltip. The app is
 /// asked again, so the box goes, and the name comes after its own delay, not at once as beside a box that just hid.
 #[trial]

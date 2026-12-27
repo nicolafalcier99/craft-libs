@@ -654,11 +654,12 @@ fn show_tip(call: TipCall<'_>) {
     let delay = spec.and_then(|spec| spec.delay).unwrap_or(DELAY);
     let due = state.since.map(|since| since + if when_now { 0.0 } else { delay });
     let in_grace = !state.scrolled_in && pass_state::with::<Grace, _>(ctx, |grace| grace.0.is_some_and(|hid| now - hid < GRACE));
-    // A tooltip the grace showed early stays when the grace ends before its own delay does.
-    let named = wants && !suppressed && due.is_some_and(|due| (state.shown && state.named) || now >= due || in_grace);
-    // With a wait shorter than the tooltip's own delay, the explanation waits for the tooltip, unless it already showed
-    // alone when the component got one.
+    // An explanation that already shows alone: a name the component gets now joins it after its own delay, also in the
+    // grace.
     let alone = state.shown && !state.named;
+    // A tooltip the grace showed early stays when the grace ends before its own delay does.
+    let named = wants && !suppressed && due.is_some_and(|due| (state.shown && state.named) || now >= due || (in_grace && !alone));
+    // With a wait shorter than the tooltip's own delay, the explanation waits for the tooltip, unless it shows alone.
     let grown = !suppressed && (named || !wants || alone) && coming.is_some_and(|(_, due)| now >= due);
     let show = named || grown;
     // One request, for the next moment the box changes.
