@@ -8512,11 +8512,14 @@ Breaking (migrate as shown):
 - A photo whose `clap` has a zero denominator is still refused with `Error::Malformed`, as an AVIF file is. A thumbnail
   with such a box is still passed over.
 
-### craft-video: ask which HEVC or AV1 level frames need, and whether AV1 takes a size
+### craft-timeline: render queue rows say how they ended, and a button that is off says why
 
-- `hevc::lowest_level` and `av1::lowest_level` (new) give the level an encoder with none set writes,
-  and `level_limits` what a level allows, so an app can grey out levels that would label a stream falsely.
-- `av1::size_fits` (new) says whether the AV1 encoder takes a picture size. The encoders' output is unchanged.
+- `RenderQueueItem::with_result` and `needing_attention`: an ended row shows the app's own words for how it ended, in
+  the warning tone when it wants a look. An ended row of the queue that is `revealable` has the Reveal button.
+- Up, Down, Retry, Remove, Start Queue, Stop and Clear Finished say on hover and to a screen reader why they are off.
+  `RenderQueueList::blocked` and `stopping` and `RenderQueueItem::refusing_retry` give the app's reasons.
+- Down is off on the running row. In the stacked look a row's line reads state first, then preset, and a failed row's
+  line wraps to two lines. The three queue buttons go on further lines in a narrow queue.
 
 ## v0.1.0 — 2026-10-12
 
