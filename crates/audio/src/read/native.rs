@@ -476,11 +476,13 @@ impl<'a> Native<'a> {
                 self.check_decoded()?;
                 return Ok(None);
             };
-            let failed_before = self.errors;
+            // whether this block stands for sound that could not be decoded
+            let mut concealed = false;
             let (block, trim_end) = match next {
                 // the place of a frame that a damaged stretch of a raw stream held
                 Ok(p) if p.data.is_empty() && matches!(self.packets, Packets::Raw { .. }) => {
                     self.error(AudioError::Malformed("a stretch of the stream holds no frame".into()))?;
+                    concealed = true;
                     (self.dec.conceal(None)?, p.trim_end)
                 }
                 Ok(p) => {
@@ -500,6 +502,7 @@ impl<'a> Native<'a> {
                         }
                         Err(e) => {
                             self.error(e)?;
+                            concealed = true;
                             (self.dec.conceal(Some(&p.data))?, p.trim_end)
                         }
                     }
@@ -508,11 +511,12 @@ impl<'a> Native<'a> {
                 Err(e @ AudioError::Io(_)) => return Err(e),
                 Err(e) => {
                     self.error(e)?;
+                    concealed = true;
                     (self.dec.conceal(None)?, 0)
                 }
             };
             if let Some(out) = self.present(block, trim_end) {
-                if self.errors > failed_before {
+                if concealed {
                     self.note_damaged(out.frames() as u64);
                 }
                 return Ok(Some(out));
@@ -617,6 +621,33 @@ impl<'a> Native<'a> {
 
 /// The bytes of an ID3v1 tag.
 const ID3V1_LEN: u64 = 128;
+
+/// The bytes of an APE tag's header, and of its footer.
+const APE_FOOTER_LEN: usize = 32;
+/// The longest APE tag without a header that is looked for.
+const APE_SEARCH_LEN: usize = 1 << 22;
+
+/// The tag size an APE header or footer states (its items and footer, not the header).
+fn ape_size(b: &[u8]) -> Option<u64> {
+    if !b.starts_with(b"APETAGEX") {
+        return None;
+    }
+    b.get(12..16)?.try_into().ok().map(|n| u64::from(u32::from_le_bytes(n))).filter(|&n| n >= APE_FOOTER_LEN as u64)
+}
+
+/// The bytes of the APE tag whose header starts `b`.
+fn ape_header_len(b: &[u8]) -> Option<u64> {
+    let is_header = b.get(23)? & 0x20 != 0;
+    ape_size(b).filter(|_| is_header).map(|n| n + APE_FOOTER_LEN as u64)
+}
+
+/// The bytes of an APE tag without a header (APEv1) that starts at `from`: it is known by its footer, which lies before
+/// `to`.
+fn ape_footer_len(src: &Src<'_>, from: u64, to: u64) -> Result<Option<u64>> {
+    let gap = src.read_upto(from, usize::try_from(to - from).map_or(APE_SEARCH_LEN, |n| n.min(APE_SEARCH_LEN)))?;
+    let end_of = |i: usize| i as u64 + APE_FOOTER_LEN as u64;
+    Ok(gap.windows(APE_FOOTER_LEN).enumerate().find(|&(i, w)| ape_size(w) == Some(end_of(i))).map(|(i, _)| end_of(i)))
+}
 
 /// Where a stream starts: after any ID3v2 tags, which may be longer than the head of the file.
 fn after_id3(src: &Src<'_>) -> u64 {
@@ -805,11 +836,14 @@ fn keep_lost_time(src: &Src<'_>, frames: &mut Vec<(u64, u32, u32)>) -> Result<()
         if let Some(&(before, before_len, unit)) = i.checked_sub(1).and_then(|i| frames.get(i)) {
             let mut from = before + u64::from(before_len);
             while from < at {
-                let head = src.read_upto(from, 10)?;
-                match id3v2_len(&head) {
-                    Some(tag) => from = from.saturating_add(tag as u64),
+                let head = src.read_upto(from, APE_FOOTER_LEN)?;
+                match id3v2_len(&head).map(|n| n as u64).or_else(|| ape_header_len(&head)) {
+                    Some(tag) => from = from.saturating_add(tag),
                     None if head.starts_with(b"TAG") && at - from >= ID3V1_LEN => from += ID3V1_LEN,
-                    None => break,
+                    None => match ape_footer_len(src, from, at)? {
+                        Some(tag) => from += tag,
+                        None => break,
+                    },
                 }
             }
             if from < at {
@@ -1595,6 +1629,38 @@ mod adts_tests {
         let tag = [&b"ID3\x04\x00\x00\x00\x00\x00\x40"[..], &[0; 0x40]].concat();
         let (info, buf) = decode(&[&good[..], &tag, &good].concat(), None).unwrap();
         assert_eq!((info.damaged, buf.frames()), (0, 8 * 1024));
+    }
+
+    /// An APE tag as taggers write it at the end of a file: with a header (APEv2) or with a footer only (APEv1).
+    fn ape_tag(header: bool) -> Vec<u8> {
+        let items = [0x12; 300];
+        let part = |is_header: bool| {
+            let flags = if header { 0x8000_0000 | u32::from(is_header) << 29 } else { 0 };
+            let version = if header { 2000u32 } else { 1000 };
+            let words = [version, items.len() as u32 + 32, 1, flags, 0, 0];
+            [&b"APETAGEX"[..], &words.map(u32::to_le_bytes).concat()].concat()
+        };
+        [if header { part(true) } else { Vec::new() }, items.to_vec(), part(false)].concat()
+    }
+
+    #[test]
+    fn an_ape_tag_between_joined_files_is_not_damage() {
+        let good = frame(3).repeat(4);
+        for header in [true, false] {
+            let (info, buf) = decode(&[&good[..], &ape_tag(header), &good].concat(), None).unwrap();
+            assert_eq!((info.damaged, buf.frames()), (0, 8 * 1024), "header {header}");
+        }
+    }
+
+    /// A silent MPEG-1 Layer III frame: 128 kbit/s, 44.1 kHz, mono.
+    #[cfg(feature = "mp3-decode")]
+    #[test]
+    fn a_stretch_lost_from_an_mp3_stream_keeps_its_time() {
+        let mut silent = vec![0; 417];
+        silent[..4].copy_from_slice(&[0xFF, 0xFB, 0x90, 0xC4]);
+        let good = silent.repeat(4);
+        let (info, buf) = decode(&[&good[..], &[0x12; 417], &good].concat(), None).unwrap();
+        assert_eq!((info.damaged, buf.frames()), (1, 9 * 1152));
     }
 
     #[test]
