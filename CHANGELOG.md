@@ -8512,11 +8512,11 @@ Breaking (migrate as shown):
 - A photo whose `clap` has a zero denominator is still refused with `Error::Malformed`, as an AVIF file is. A thumbnail
   with such a box is still passed over.
 
-### craft-atomic: follow_links, and a chain of forty symbolic links is followed
+### craft-media: the Matroska writer takes a display size
 
-- `follow_links` gives the file that a write to a path replaces, for a caller that stages the file itself. A link to
-  nothing is an error.
-- A chain of exactly forty symbolic links is written through. Before, the save said that there were too many links.
+- `matroska::TrackSpec` has two new public fields, `display_size` and `display_unit`, for pixels that are not square.
+  They write `DisplayWidth`, `DisplayHeight` and `DisplayUnit`. `TrackSpec::new` leaves them unset, and the file is
+  then written as before. A `TrackSpec` built field by field needs the two fields added; no Craft app builds it so.
 
 ## v0.1.0 — 2026-10-12
 
