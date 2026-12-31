@@ -309,6 +309,22 @@ fn pair_p(p: &Value, k: &str) -> Option<[f64; 2]> {
     Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?]).filter(|v| v.iter().all(|x| x.is_finite()))
 }
 
+/// The centre and size, in layer pixels, of the comp box of `size` around `pos`, through `inv`
+/// (comp → layer). `None` when a corner is at or past the horizon of a tilted 3D layer. Under
+/// perspective the layer point below `pos` is not halfway between the sides, so the centre comes
+/// from the same mapped sides as the size.
+fn box_on_layer(inv: &effectcraft_geom::Mat3, pos: [f64; 2], size: [f64; 2]) -> Option<([f64; 2], [f64; 2])> {
+    let [_, _, [a, b, w]] = inv.0;
+    let at = |x: f64, y: f64| (a * x + b * y + w > 1e-12).then(|| inv.apply(vec2(x, y)));
+    let (x0, x1) = (pos[0] - size[0] / 2.0, pos[0] + size[0] / 2.0);
+    let (y0, y1) = (pos[1] - size[1] / 2.0, pos[1] + size[1] / 2.0);
+    for (x, y) in [(x0, y0), (x1, y0), (x1, y1), (x0, y1)] {
+        at(x, y)?;
+    }
+    let (left, right, top, bottom) = (at(x0, pos[1])?, at(x1, pos[1])?, at(pos[0], y0)?, at(pos[0], y1)?);
+    Some(([(left.x + right.x) / 2.0, (top.y + bottom.y) / 2.0], [(right - left).length(), (bottom - top).length()]))
+}
+
 /// The shape tools: a rectangle, rounded rectangle, ellipse, polygon or star of `size`, centred
 /// at `position`, painted with the Tools bar's Fill and Stroke unless given. With a shape layer
 /// given or selected it goes on top of that layer's Contents as a new group ("Rectangle 2"…)
@@ -330,14 +346,14 @@ fn new_shape(s: &mut Session, p: &Value) -> Result<Value> {
     let pos = position_p(p, c)?.unwrap_or([comp.width as f64 / 2.0, comp.height as f64 / 2.0]);
     let paint = paint_p(p, &s.state.shape_tool, c)?;
     let target = draw_target(s, &comp, p, c)?;
-    // In the target layer's space: the centre maps through the layer's transform, the size by
-    // its scale.
+    // In the target layer's space: the centre maps through the layer's transform, the size is
+    // measured across the box.
     let (centre, size) = match target.and_then(|l| comp.layer(l)) {
         Some(l) if str_p(p, "space") != Some("layer") => {
-            let ctx = effectcraft_render::EvalCtx::new(&s.project, cid, &comp, s.time_of(cid));
-            let inv = ctx.layer_to_comp(l).0.inverse().ok_or_else(|| bad(c, "the layer is scaled to nothing"))?;
-            let q = inv.apply(vec2(pos[0], pos[1]));
-            ([q.x, q.y], [inv.apply_vec(vec2(size[0], 0.0)).length(), inv.apply_vec(vec2(0.0, size[1])).length()])
+            // With expressions, as the layer is drawn and as a drag of the tool sees it.
+            let ctx = super::expr_tools::eval_ctx(s, cid, &comp, s.time_of(cid));
+            let inv = crate::viewer::drag_inverse(&ctx.layer_to_comp(l).0).ok_or_else(|| bad(c, "the layer is seen edge-on or scaled to nothing"))?;
+            box_on_layer(&inv, pos, size).ok_or_else(|| bad(c, "the box goes past the horizon of the tilted layer"))?
         }
         Some(_) => (pos, size),
         None => ([0.0, 0.0], size),

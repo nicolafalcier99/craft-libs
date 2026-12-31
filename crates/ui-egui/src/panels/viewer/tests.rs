@@ -671,3 +671,35 @@ fn a_point_of_a_layer_scaled_to_nothing_has_no_tangent_to_drag() {
     assert_eq!(drags(Mat3::IDENTITY), [true, true]);
     assert_eq!(drags(Mat3::scale(gv2(0.0, 1.0))), [false, false], "no pointer position maps back to the path");
 }
+
+/// A tilted layer's horizon can cut off one corner of a drag and none of the other points looked at.
+#[test]
+fn a_shape_drag_with_one_corner_past_the_horizon_makes_nothing() {
+    let mut session = effectcraft_engine::Session::default();
+    session.execute("comp.new", json!({"name": "Horizon", "width": 640, "height": 360, "duration": 4})).unwrap();
+    let lid = session.execute("layer.newShape", json!({"kind": "none"})).unwrap()["layer"].as_u64().unwrap();
+    session.execute("layer.setSwitch", json!({"layers": [lid], "switch": "threeD", "value": true})).unwrap();
+    session.execute("prop.set", json!({"layer": lid, "path": "transform/anchor", "value": [0, 0, 0]})).unwrap();
+    session.execute("prop.set", json!({"layer": lid, "path": "transform/position", "value": [320, 180, 0]})).unwrap();
+    for axis in ["transform/rotationX", "transform/rotationY"] {
+        session.execute("prop.set", json!({"layer": lid, "path": axis, "value": 60})).unwrap();
+    }
+    session.execute("layer.select", json!({"layers": [lid]})).unwrap();
+    let mut app = EffectcraftApp::new(session);
+    let project = app.session.project.clone();
+    let cid = app.session.active_comp_id().unwrap();
+    let comp = project.comp(cid).unwrap();
+    let ectx = EvalCtx::new(&project, cid, comp, app.session.time());
+    // A drag whose first corner alone is past the horizon: its other corners and the middles of its sides are not.
+    let inv = geometry::drag_inverse(&geometry::l2c(&ectx, comp.layers.first().unwrap()).0).unwrap();
+    let past = |x: i32, y: i32| geometry::unproject(&inv, [f64::from(x), f64::from(y)]).is_none();
+    let boxes = (-100..100).flat_map(|i| (-100..100).map(move |j| (i * 10, j * 10)));
+    let (x, y) = boxes
+        .filter(|&(x, y)| past(x, y) && ![(80, 0), (80, 80), (0, 80), (40, 0), (0, 40), (80, 40), (40, 80)].iter().any(|&(dx, dy)| past(x + dx, y + dy)))
+        .min_by_key(|&(x, y)| x.abs() + y.abs())
+        .expect("a box with one corner past the horizon");
+    let (a, b) = ([f64::from(x), f64::from(y)], [f64::from(x + 80), f64::from(y + 80)]);
+    shapes::create_shape(&mut app, &ectx, Tool::Rectangle, a, b, egui::Modifiers::NONE);
+    let layer = app.session.active_comp().unwrap().layers.first().unwrap();
+    assert!(layer.props.sub("contents").unwrap().groups().next().is_none(), "{}", app.ui.status);
+}
