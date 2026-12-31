@@ -660,6 +660,7 @@ fn avcc_rejects_a_valid_picture_slice_without_starting_a_picture() {
             poc_delta: None,
             wt: None,
             first_mb: 0,
+            field: None,
         },
         false,
     );
