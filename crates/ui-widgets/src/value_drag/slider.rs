@@ -68,9 +68,10 @@ pub struct SliderStyle {
     band: f32,
     /// The length a slider asks for along its axis. A horizontal one is shorter where a row shrinks it.
     pub length: f32,
-    /// The reference line, and the rule beside it that keeps it apart from a light track.
-    reference: StyleColor,
-    reference_edge: StyleColor,
+    /// The reference line.
+    pub reference: StyleColor,
+    /// The rule beside the reference line, which keeps it apart from a light track.
+    pub reference_edge: StyleColor,
     /// The lines at the ends of a trimmed span.
     pub trim: StyleColor,
     /// The knob of a `SliderThumb::Cap` or `SliderThumb::Tab`, filled in the accent while pressed.
@@ -163,7 +164,9 @@ pub struct Slider<'a> {
     thumb: SliderThumb,
     /// A slider of no one value reads "Mixed" to assistive technology.
     says_mixed: bool,
-    /// A value shown for comparison: a line across the track.
+    /// A line across the track at this value, for a value to compare with (a camera's own): under the thumb, ruled off
+    /// the track on both sides. The thumb does not snap to it. A value outside the range is not shown.
+    #[prop(quantity = "value")]
     reference: Option<f64>,
     /// The range's end and its start are the same value (a hue): a host that writes the end back as the start has not
     /// changed the value under a drag.
@@ -374,13 +377,6 @@ impl<'a> Slider<'a> {
 
     pub(crate) fn says_mixed(mut self) -> Self {
         self.says_mixed = true;
-        self
-    }
-
-    /// A line across the track at `value`, for a value to compare with (a camera's own): under the thumb, ruled off
-    /// the track on both sides. The thumb does not snap to it. A value outside the range is not shown.
-    pub fn reference(mut self, value: f64) -> Self {
-        self.reference = Some(value);
         self
     }
 

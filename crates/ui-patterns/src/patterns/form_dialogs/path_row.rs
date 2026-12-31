@@ -154,7 +154,8 @@ pub struct PathRow<'a> {
     entry: PathEntry,
     /// The target of the text field's edit ([`TextField::edit_target`]), set by [`edit_target`](Self::edit_target).
     edit_target: Option<egui::IdSalt>,
-    /// Asks for focus on the text field, set by [`request_focus`](Self::request_focus).
+    /// Asks for focus on the text field in this pass, once ([`Props::request_focus`](crate::contract::Props::request_focus)).
+    #[prop(name = "request_focus")]
     focus_request: Option<FocusRequest>,
     /// Optional UTF-16 budget for edits to the text field. Defaults remain unbounded; picker answers stay whole paths.
     #[prop]
@@ -201,12 +202,6 @@ impl<'a> PathRow<'a> {
     /// typed and not yet committed, with the field's editor Undo history.
     pub fn edit_target(mut self, key: impl egui::AsIdSalt) -> Self {
         self.edit_target = Some(egui::IdSalt::new(key));
-        self
-    }
-
-    /// Asks for focus on the text field in this pass, once ([`Props::request_focus`](crate::contract::Props::request_focus)).
-    pub fn request_focus(mut self, request: FocusRequest) -> Self {
-        self.focus_request = Some(request);
         self
     }
 

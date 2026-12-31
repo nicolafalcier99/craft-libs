@@ -44,7 +44,10 @@ pub struct Checkbox<'a> {
     #[style_key]
     #[prop]
     quiet: bool,
-    /// The accessible name, where the label alone does not tell two boxes of a panel apart.
+    /// Names the box for assistive technology in place of its label, which is still the text shown, where the label
+    /// alone does not tell two boxes of a panel apart. The name starts with the label, so it can be asked for by what
+    /// is read on screen.
+    #[prop(into)]
     spoken: Option<Label>,
 }
 
@@ -52,13 +55,6 @@ impl<'a> Checkbox<'a> {
     /// A check box of `value`.
     pub fn new(value: Bind<'a, bool>) -> Self {
         Checkbox { common: Common::new(), value, quiet: false, spoken: None }
-    }
-
-    /// Names the box `name` for assistive technology in place of its label, which is still the text shown. `name`
-    /// starts with the label, so it can be asked for by what is read on screen.
-    pub fn spoken(mut self, name: impl Into<Label>) -> Self {
-        self.spoken = Some(name.into());
-        self
     }
 }
 

@@ -55,7 +55,7 @@ pub struct ListRowStyle {
     #[style(text)]
     pub detail: TextLook,
     /// The ink of `lines` that stay readable on a disabled row (`ListRow::lines_readable`).
-    pub(super) reason: Stateful<StyleColor>,
+    pub reason: Stateful<StyleColor>,
     /// A text cell and a status cell's text.
     #[style(text)]
     pub cell: TextLook,

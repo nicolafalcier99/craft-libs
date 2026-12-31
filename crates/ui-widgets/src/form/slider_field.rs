@@ -232,12 +232,8 @@ pub struct SliderField<'a> {
     /// A mixed number field shows the word "Mixed", not the dash ([`NumberField::mixed_word`]).
     #[prop]
     mixed_word: bool,
-    /// The width the number field takes on the `Inline` line, whatever it shows: a column of rows whose values differ
-    /// in length or unit then ends every track at one place, and no track moves under a drag.
-    #[prop]
-    field_width: Option<f32>,
     /// A value shown for comparison, as a line across the track ([`Slider::reference`]).
-    #[prop]
+    #[prop(quantity = "value")]
     reference: Option<f64>,
     /// The change of one wheel notch over the slider where it is coarser than the step.
     #[prop(quantity = "step")]
@@ -460,7 +456,6 @@ impl<'a> SliderField<'a> {
             typed_range: None,
             select_on_focus: false,
             mixed_word: false,
-            field_width: None,
             reference: None,
             after_slider: AfterSlider::Stay,
             explicit_plus: false,
@@ -959,7 +954,6 @@ impl Component for SliderField<'_> {
         let field = cx.built_child("field", look.field(&name, shown, None, look.length_scale(&cx.env)), Proposal::Ideal);
         // The field is measured at its ideal under any proposal (a label after the control measures it at its least),
         // so every measure records the size `paint` gives it.
-        let field = Vec2::new(self.field_width.unwrap_or(field.x), field.y);
         self.field_size = field;
         match self.layout {
             SliderFieldLayout::Inline => Vec2::new(slider.x + cx.style.inline_gap + field.x, slider.y.max(field.y)),
