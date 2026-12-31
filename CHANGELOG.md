@@ -8512,12 +8512,10 @@ Breaking (migrate as shown):
 - A photo whose `clap` has a zero denominator is still refused with `Error::Malformed`, as an AVIF file is. A thumbnail
   with such a box is still passed over.
 
-### craft-ui-contract: Space after a click runs the window's command
+### craft-timeline: a timecode field's drag step
 
-- A control that a pointer press focused leaves a plain Space to the command the window's keymap runs with it (a video
-  editor's Play), instead of being pressed a second time. A control the keyboard or a request focused keeps its Space,
-  and so do collections, text fields, recorders, modal layers and menus.
-- `craft-timeline`: property rows leave Space to the app.
+- `TimecodeField::drag_step` sets how many frames a point of drag moves, for a format counted in frames too fine to
+  pick one by one, such as audio samples.
 
 ## v0.1.0 — 2026-10-12
 
