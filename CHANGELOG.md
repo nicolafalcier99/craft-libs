@@ -8512,11 +8512,9 @@ Breaking (migrate as shown):
 - A photo whose `clap` has a zero denominator is still refused with `Error::Malformed`, as an AVIF file is. A thumbnail
   with such a box is still passed over.
 
-### craft-audio: MP3 and ADTS frames lost to damage keep their time
+### craft-ui-widgets: a slider field can say Mixed to a screen reader
 
-- A stretch of a raw MPEG audio or ADTS stream with no frame header is now concealed for as long as its bytes held,
-  and counted in `info().damaged`, so what follows keeps its time. An ID3 tag between frames adds nothing.
-- `read::Decoder::take_damaged` (new) says which stretches were concealed.
+- With `SliderField::mixed_word`, the slider and its number field read "Mixed" to assistive technology.
 
 ## v0.1.0 — 2026-10-12
 
