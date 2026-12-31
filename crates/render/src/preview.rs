@@ -48,6 +48,11 @@ use serde::Serialize;
 /// Bump when the hash layout or the preview format changes (invalidates every preview).
 pub const HASH_VERSION: &str = "filmcraft-preview-v1";
 
+/// Bump when the pictures of video that the CPU decodes for the GPU compositor change. It goes only
+/// into the hash of a segment that may show such video ([`cpu_may_decode`]). 2: its chroma is filtered
+/// as the GPU's shader does ([`crate::RenderOptions::smooth_chroma`]).
+const CPU_VIDEO_VERSION: u32 = 2;
+
 /// Multiple of the frame duration a frame may take before a segment is marked red. Playback
 /// renders ahead on several worker threads (2–6), so a frame can take somewhat longer than its
 /// display duration and still keep up.
@@ -316,7 +321,22 @@ fn hash_item(h: &mut Fnv128, project: &Project, it: &TrackItem, origin: Tick, ki
         c.name.clear();
     }
     h.json(&c);
+    if kind == TrackKind::Video && cpu_may_decode(project, it) {
+        h.json(&("cpu video", CPU_VIDEO_VERSION));
+    }
     hash_source(h, project, it.item, kind, depth);
+}
+
+/// Whether the GPU compositor may get `it`'s picture from the CPU ([`crate::plan`]) and it is a file's, whose chroma
+/// can be subsampled: with a standard effect or an opacity mask, between two source frames, or of log footage. Some of these the GPU draws after all, depending on the effect's values: those count too.
+fn cpu_may_decode(project: &Project, it: &TrackItem) -> bool {
+    let Some((_, media, _)) = project.resolve_media(it.item) else { return false };
+    let log = || {
+        let space = media.interpret.color_space.or_else(|| media.info.video.as_ref().map(|v| filmcraft_color::ColorSpace::from_info(&v.color)));
+        space.is_some_and(filmcraft_color::ColorSpace::is_log)
+    };
+    matches!(media.media, filmcraft_project::MediaRef::File { .. })
+        && (it.has_standard_effects() || it.has_opacity_masks() || it.time_interpolation != filmcraft_project::TimeInterpolation::FrameSampling || log())
 }
 
 fn hash_source(h: &mut Fnv128, project: &Project, id: ItemId, kind: TrackKind, depth: u32) {
