@@ -2485,3 +2485,31 @@ fn the_clip_mixer_fader_changes_the_key_between_that_frame_and_the_next() {
     let keys = clip(&s, id).effect("volume").unwrap().param("level").unwrap().keyframes.clone();
     assert_eq!(keys.iter().map(|k| (k.time, k.value.as_f64())).collect::<Vec<_>>(), [(clip(&s, id).source_time_at(frame), Some(-9.0))]);
 }
+
+/// On a slowed or reversed clip the media time of a frame's last tick can round to the next frame's
+/// start: the key of the next frame is not this frame's and stays where it is.
+#[test]
+fn an_edit_on_a_slowed_or_reversed_clip_leaves_the_next_frames_key() {
+    for (speed, reverse) in [(0.5, false), (0.25, false), (1.0, true), (0.5, true)] {
+        let case = format!("speed {speed} reverse {reverse}");
+        let mut s = demo();
+        let id = v1(&s)[0].id.0;
+        s.edit_sequence("test speed", |q, _, _| {
+            let it = q.find_item_mut(ClipId(id)).unwrap().1;
+            (it.speed, it.reverse) = (speed, reverse);
+            Ok(())
+        })
+        .unwrap();
+        let rate = s.sequence_rate();
+        let start = v1(&s)[0].start;
+        let frame = |n: i64| Tick(rate.snap(start).0 + n * rate.frame_duration().0);
+        let scale = |s: &Session| clip(s, id).effect("motion").unwrap().param("scale").unwrap().clone();
+        let value_on = |s: &Session, n: i64| scale(s).value_at(clip(s, id).effect_time_at(frame(n))).as_f64();
+        s.execute("effects.setParam", json!({"clip": id, "effect": "motion", "param": "scale", "value": 100.0, "keyframe": true, "time": frame(11).0}))
+            .unwrap();
+        s.execute("playhead.set", json!({"time": frame(10).0})).unwrap();
+        s.execute("effects.setParam", json!({"clip": id, "effect": "motion", "param": "scale", "value": 150.0})).unwrap();
+        assert_eq!(scale(&s).keyframes.len(), 2, "{case}: frame 10 gets a key of its own");
+        assert_eq!((value_on(&s, 10), value_on(&s, 11)), (Some(150.0), Some(100.0)), "{case}");
+    }
+}
