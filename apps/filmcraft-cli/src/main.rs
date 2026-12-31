@@ -912,6 +912,9 @@ mod format_tests {
         assert_eq!(super::written_paths(&direct, "out-apv.mp4"), ["out-apv.mp4.mov"]);
         let queued = json!({"added": [1, 2], "items": [{"id": 1, "path": "a.mp4.mov"}, {"id": 2, "path": "b.wav"}]});
         assert_eq!(super::written_paths(&queued, "a.mp4"), ["a.mp4.mov", "b.wav"]);
+        // a queued image sequence has the name of its first still in its report
+        let stills = json!({"added": [1], "items": [{"id": 1, "path": "f.png", "result": {"path": "f000.png"}}]});
+        assert_eq!(super::written_paths(&stills, "f.png"), ["f000.png"]);
         // `export.queue.add` answers with the whole queue: an item queued earlier wrote its own file
         let after_older = json!({"added": [2], "items": [{"id": 1, "path": "older.wav"}, {"id": 2, "path": "b.wav"}]});
         assert_eq!(super::written_paths(&after_older, "b.wav"), ["b.wav"]);
