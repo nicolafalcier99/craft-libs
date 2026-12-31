@@ -20,6 +20,8 @@ use crate::{Dialog, EffectcraftApp, a11y, widgets};
 #[derive(Clone, Debug, Default)]
 pub struct SaveDraft {
     pub name: String,
+    /// Why the last Save was refused; shown until the name is edited.
+    pub error: String,
 }
 
 /// The name a 3D view goes by in the viewer: a preset's own name, followed by " •" once its view
@@ -124,7 +126,7 @@ fn default_name(app: &EffectcraftApp) -> String {
 
 /// Open the name dialog of Save Current View as Preset for the active comp's current 3D view.
 pub(crate) fn open_save(app: &mut EffectcraftApp) {
-    app.dialog_state.save_preset = SaveDraft { name: default_name(app) };
+    app.dialog_state.save_preset = SaveDraft { name: default_name(app), error: String::new() };
     app.dialog = Some(Dialog::SavePreset);
 }
 
@@ -134,13 +136,17 @@ pub(crate) fn save_dialog(app: &mut EffectcraftApp, ctx: &egui::Context, t: &Tok
     let mut d = app.dialog_state.save_preset.clone();
     let (mut ok, mut cancel) = (false, false);
     let (mut name, mut exists) = (String::new(), false);
-    super::dialogs::modal(ctx, "Save Current View as Preset", vec2(420.0, 130.0), t, |ui| {
+    let height = if d.error.is_empty() { 130.0 } else { 170.0 };
+    super::dialogs::modal(ctx, "Save Current View as Preset", vec2(420.0, height), t, |ui| {
         ui.horizontal(|ui| {
             ui.label(tr("Name:"));
             let r = ui.add(egui::TextEdit::singleline(&mut d.name).desired_width(300.0));
             a11y::text_input(&r, tr("Name"), &d.name);
             widgets::focus_on_open(ui.ctx(), &r, &d.name);
             app.auto.add("dialog.savePreset.name", r.rect, &d.name);
+            if r.changed() {
+                d.error.clear();
+            }
             // Enter in the field saves.
             if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 ok = true;
@@ -152,6 +158,11 @@ pub(crate) fn save_dialog(app: &mut EffectcraftApp, ctx: &egui::Context, t: &Tok
         ui.add_space(4.0);
         let note = if exists { tr("Replaces your preset with this name") } else { "" };
         ui.label(RichText::new(note).color(t.text_dim));
+        if !d.error.is_empty() {
+            let r = ui.label(RichText::new(&d.error).color(t.warning));
+            ui.ctx().accesskit_node_builder(r.id, |node| node.set_live(egui::accesskit::Live::Polite));
+            app.auto.add("dialog.savePreset.error", r.rect, &d.error);
+        }
         ui.add_space(8.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let text = if exists { tr("Replace") } else { tr("Save") };
@@ -167,10 +178,11 @@ pub(crate) fn save_dialog(app: &mut EffectcraftApp, ctx: &egui::Context, t: &Tok
     app.dialog_state.save_preset = d;
     // An empty name is not saved: the button is off and Enter does nothing.
     if ok && !name.is_empty() {
-        if let Err(e) = app.session.execute("view.savePreset", json!({"name": name, "replace": exists})) {
-            app.ui.status = e.to_string();
+        // A refused save keeps the dialog open with the typed name and says why.
+        match app.session.execute("view.savePreset", json!({"name": name, "replace": exists})) {
+            Ok(_) => cancel = true,
+            Err(e) => app.dialog_state.save_preset.error = e.to_string(),
         }
-        cancel = true;
     }
     if cancel {
         app.dialog = None;

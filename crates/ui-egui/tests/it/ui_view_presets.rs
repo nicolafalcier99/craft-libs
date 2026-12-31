@@ -190,6 +190,26 @@ fn the_name_dialog_offers_a_name_replaces_and_refuses_an_empty_one() {
     assert_eq!(h.state().session.prefs.view_presets, before);
 }
 
+/// A Save the engine refuses (a name past its limit) keeps the dialog open with the typed name
+/// and says why; editing the name takes the message away.
+#[test]
+fn a_refused_save_keeps_the_name_dialog_open_and_says_why() {
+    let mut h = harness();
+    run(&mut h, "view.3d.default", json!({}));
+    click_id(&mut h, "viewer.view3d");
+    click_id(&mut h, "viewer.view3dItem.savePreset");
+    let long = "x".repeat(200);
+    type_text(&mut h, &long);
+    click_id(&mut h, "dialog.savePreset.ok");
+    assert_eq!(h.state().dialog, Some(Dialog::SavePreset));
+    assert_eq!(label_of(&h, "dialog.savePreset.name"), long, "the typed name is kept");
+    assert!(label_of(&h, "dialog.savePreset.error").contains("characters"));
+    assert!(preset_names(&h).is_empty());
+    click_id(&mut h, "dialog.savePreset.name");
+    key(&mut h, Key::Backspace, Modifiers::NONE);
+    assert!(!has(&h, "dialog.savePreset.error"));
+}
+
 /// Settings ▸ 3D ▸ View Presets renames a preset (the field follows a rename made elsewhere) and
 /// deletes one; the view showing a deleted preset goes to Default. The settings file gets the
 /// presets but not the dialog's other changes, which are not confirmed. Cancel, the button or
