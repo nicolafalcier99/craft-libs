@@ -134,6 +134,9 @@ edit reports the value written at the requested time, rather than the static fal
 For example, setting opacity `blend` to `"Screen"` returns
 `{"keyframes": 0, "param": "blend", "value": 8}`.
 
+A clip's own `motion` effect also takes `motion_blur` (bool, off) and `shutter_angle` (degrees, 0–360, 180 when unset):
+its keyframed position, scale, rotation and anchor point are then motion blurred. Neither is saved until it is set.
+
 `effects.addKeyframe` toggles: it returns `{"added": true, "mediaTime": t}` when it added a keyframe and
 `{"added": false, "mediaTime": t}` when it removed the one already there; `mediaTime` is where the keyframe
 is, to find it again. An explicit `time` keeps its place, outside the clip too, as in `effects.setParam`;

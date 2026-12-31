@@ -370,12 +370,12 @@ pub fn grow(img: &mut Image, e: &EffectInstance, cx: &FxCtx) {
 }
 
 /// A batch of samples' sum, and the time in the middle of them, to the same sum spread over their move.
-type Spread<'a> = dyn Fn(&Image, f64) -> Option<Image> + 'a;
+pub(crate) type Spread<'a> = dyn Fn(&Image, f64) -> Option<Image> + 'a;
 
 /// Accumulate `n` renders of `f(img, k)` for k in −0.5..0.5 (motion blur). The renders are made
 /// a few at a time and summed in order, so many samples do not hold many pictures. `spread`, if
 /// given, changes each few's sum before it is added.
-fn motion_blurred(img: &mut Image, n: usize, spread: Option<&Spread>, f: impl Fn(&mut Image, f64) + Sync) {
+pub(crate) fn motion_blurred(img: &mut Image, n: usize, spread: Option<&Spread>, f: impl Fn(&mut Image, f64) + Sync) {
     /// Pictures alive at once.
     const BATCH: usize = 8;
     if n <= 1 {

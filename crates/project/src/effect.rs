@@ -84,12 +84,23 @@ pub struct EffectDef {
     pub yuv: bool,
 }
 
+/// Motion's switch for the motion blur of its keyframes ([`EffectDef::optional`]).
+pub const MOTION_BLUR: &str = "motion_blur";
+/// The degrees the shutter of that blur is open for, 180 being half a frame of the sequence. Transform has its own.
+pub const SHUTTER_ANGLE: &str = "shutter_angle";
+
 impl EffectDef {
+    /// Whether `id` is left out of a new instance ([`Self::instance`]) and only stored once it is set. Without it the
+    /// effect works by the default. Motion's blur is stored this way, so a clip that never had it saves as before.
+    pub fn optional(&self, id: &str) -> bool {
+        self.id == "motion" && matches!(id, MOTION_BLUR | SHUTTER_ANGLE)
+    }
     pub fn param(&self, id: &str) -> Option<&ParamDef> {
         self.params.iter().find(|p| p.id == id)
     }
     pub fn instance(&self) -> EffectInstance {
-        let mut params: BTreeMap<String, Param> = self.params.iter().map(|p| (p.id.to_string(), Param::new(p.default.clone()))).collect();
+        let mut params: BTreeMap<String, Param> =
+            self.params.iter().filter(|p| !self.optional(p.id)).map(|p| (p.id.to_string(), Param::new(p.default.clone()))).collect();
         if !reference_sign_params(self.id).is_empty() {
             params.insert(REFERENCE_SIGN.to_string(), Param::new(ParamValue::Bool(true)));
         }
@@ -348,6 +359,28 @@ impl EffectInstance {
     pub fn vec2_at(&self, id: &str, t: filmcraft_time::Tick) -> Vec2 {
         self.params.get(id).map(|p| p.vec2_at(t)).unwrap_or_default()
     }
+    /// Motion's parameters that place the picture and have keyframes.
+    fn placing(&self) -> impl Iterator<Item = &Param> {
+        let uniform = self.params.get("uniform_scale").and_then(|p| p.value.as_bool()).unwrap_or(true);
+        let ids = ["position", "scale", "rotation", "anchor"].into_iter().chain((!uniform).then_some("scale_width"));
+        ids.filter_map(|id| self.params.get(id))
+    }
+    /// The times of Motion's keyframes where the picture jumps: the value before it was held up to there.
+    pub fn jumps(&self) -> impl Iterator<Item = filmcraft_time::Tick> + '_ {
+        self.placing().flat_map(|p| p.keyframes.windows(2)).filter_map(|k| match k {
+            [a, b] if a.interp == crate::Interpolation::Hold && a.value != b.value => Some(b.time),
+            _ => None,
+        })
+    }
+    /// Whether this is a Motion that draws motion blur: switched on, its shutter open, and keyframes that move the
+    /// picture from one place to another.
+    pub fn motion_blurs(&self) -> bool {
+        self.enabled
+            && self.effect == "motion"
+            && self.params.get(MOTION_BLUR).and_then(|p| p.value.as_bool()) == Some(true)
+            && self.params.get(SHUTTER_ANGLE).is_none_or(|p| p.is_animated() || p.value.as_f64().is_none_or(|a| a > 0.0))
+            && self.placing().any(|p| p.keyframes.windows(2).any(|k| matches!(k, [a, b] if a.interp != crate::Interpolation::Hold && a.value != b.value)))
+    }
     pub fn is_animated(&self) -> bool {
         self.params.values().any(Param::is_animated) || self.masks.iter().any(Mask::is_animated)
     }
@@ -486,6 +519,8 @@ fn build_effects() -> Vec<EffectDef> {
                 ang("rotation", "Rotation", 0.0),
                 pt("anchor", "Anchor Point", f64::NAN, f64::NAN),
                 fs("anti_flicker", "Anti-flicker Filter", 0.0, (0.0, 1.0), (0.0, 1.0), "", 2),
+                b(MOTION_BLUR, "Motion Blur", false),
+                f(SHUTTER_ANGLE, "Shutter Angle", 180.0, 0.0, 360.0, ""),
             ],
             intrinsic: true,
             accelerated: true,

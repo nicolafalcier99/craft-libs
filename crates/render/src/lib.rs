@@ -26,6 +26,7 @@ pub mod lumetri_presets;
 pub mod luts;
 pub mod mask;
 pub mod mixer;
+mod motion_blur;
 pub mod multicam;
 pub mod offline;
 pub mod plan;
@@ -625,7 +626,9 @@ pub(crate) fn item_layer_ex(
     let lin = ((motion.a * motion.a + motion.b * motion.b).sqrt()).max((motion.c * motion.c + motion.d * motion.d).sqrt());
     let want = (lin * opts.scale as f64).clamp(1.0 / 64.0, 1.0) as f32;
     let pi = project.item(item.item)?;
-    if matches!(pi.kind, ItemKind::Graphic { .. }) && !(item.has_opacity_masks() || opts.effects && item.has_standard_effects()) {
+    // a moving clip with Motion Blur on is drawn many times over
+    let blurred = motion_blur::blurs(item);
+    if matches!(pi.kind, ItemKind::Graphic { .. }) && !(blurred || item.has_opacity_masks() || opts.effects && item.has_standard_effects()) {
         // vectors straight to the output: no resampling, crisp at any Motion scale
         let m = Affine::scale(opts.scale as f64, opts.scale as f64).then_apply(&motion);
         let mut canvas = Image::new(w, h);
@@ -634,7 +637,8 @@ pub(crate) fn item_layer_ex(
         return Some(Layer::Full { image: canvas, opacity: op, blend: bl, opaque: false });
     }
     // plain media: nothing but the frame itself reaches the output
-    let plain_media = matches!(pi.kind, ItemKind::Media(_) | ItemKind::Subclip { .. })
+    let plain_media = !blurred
+        && matches!(pi.kind, ItemKind::Media(_) | ItemKind::Subclip { .. })
         && !(opts.effects && item.has_standard_effects())
         && !item.effect("opacity").is_some_and(|e| e.enabled && !e.masks.is_empty());
     let mut fetched = None;
@@ -664,6 +668,7 @@ pub(crate) fn item_layer_ex(
     // Effect sizes scale with the picture actually decoded over the width the project stored for the
     // media; a stored width far off the file's (a damaged or crafted project) must not blow them up.
     let mask_scale = px_scale;
+    let m_scale = f64::from(px_scale);
     let px_scale = px_scale.min(MAX_EFFECT_PX_SCALE);
     if opts.effects {
         let env = vfx::ItemEnv { project, seq, item, t, opts, sources, want, layer_size: (layer.w, layer.h), layer_to_output: m, tc };
@@ -687,7 +692,17 @@ pub(crate) fn item_layer_ex(
         }
     }
     mask::apply_opacity_masks(&mut layer, item, mt, mask_scale);
-    let placed = if layer.w == w && layer.h == h && identity_placement(&m) { layer } else { layer.transformed(w, h, &m) };
+    let placed = if blurred {
+        motion_blur::draw(item, seq.settings.frame_rate, t, &layer, (w, h), |at| {
+            let motion = motion_matrix(seq, item, src_size, source_par(project, item.item), at);
+            let motion = if opts.effects { reframe_cover(seq, item, src_size, motion) } else { motion };
+            Affine::scale(opts.scale as f64, opts.scale as f64).then_apply(&motion).then_apply(&Affine::scale(1.0 / m_scale, 1.0 / m_scale))
+        })
+    } else if layer.w == w && layer.h == h && identity_placement(&m) {
+        layer
+    } else {
+        layer.transformed(w, h, &m)
+    };
     let (op, bl) = opacity_blend(item, mt);
     Some(Layer::Full { image: placed, opacity: op, blend: bl, opaque: false })
 }

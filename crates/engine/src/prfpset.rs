@@ -714,8 +714,8 @@ fn resolve_param(
     // so fall back to the parameter at the same index only when the names gave us nothing and the
     // effect is small enough that a positional match cannot silently mix up a large parameter list.
     if key.is_empty()
-        && def.params.len() <= 8
-        && let Some(p) = def.params.get(index)
+        && def.params.iter().filter(|p| !def.optional(p.id)).count() <= 8
+        && let Some(p) = def.params.iter().filter(|p| !def.optional(p.id)).nth(index)
         && !used.contains(p.id)
     {
         return Some(p.id);

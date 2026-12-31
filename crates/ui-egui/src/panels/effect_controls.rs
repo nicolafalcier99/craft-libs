@@ -129,7 +129,8 @@ pub(crate) fn selected_clips(app: &FilmcraftApp) -> Vec<(ClipId, TrackItem, Trac
     // Show the new controls on old gradients without rewriting the saved clip. The
     // first edit stores the parameter through effects.setParam or toggleAnimation.
     for e in &mut selected.effects {
-        if e.effect == "vr_color_gradients"
+        // Motion's blur parameters are stored only once set; show them too.
+        if matches!(e.effect.as_str(), "vr_color_gradients" | "motion")
             && let Some(def) = e.def()
         {
             for pd in &def.params {
