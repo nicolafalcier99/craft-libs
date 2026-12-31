@@ -145,3 +145,23 @@ fn an_unreadable_file_with_listable_attributes_is_not_replaced() -> io::Result<(
     assert!(xattr_names(&p).iter().any(|n| n == b"com.craft.t"), "and keeps its attribute");
     Ok(())
 }
+
+/// The walk allows forty links, as the system does on Linux: a chain that long is written through,
+/// and one link more is refused.
+#[cfg(unix)]
+#[test]
+fn a_chain_of_forty_links_is_followed_and_forty_one_are_refused() {
+    use std::os::unix::fs::symlink;
+    let dir = std::env::temp_dir().join(format!("craft-atomic-chain-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("0"), b"old").unwrap();
+    for n in 1..=41 {
+        symlink((n - 1).to_string(), dir.join(n.to_string())).unwrap();
+    }
+    craft_atomic::atomic_write(&dir.join("40"), b"new").unwrap();
+    assert_eq!(std::fs::read(dir.join("0")).unwrap(), b"new");
+    assert!(std::fs::symlink_metadata(dir.join("40")).unwrap().file_type().is_symlink(), "the link stays");
+    assert!(craft_atomic::atomic_write(&dir.join("41"), b"more").is_err(), "one link too many");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
