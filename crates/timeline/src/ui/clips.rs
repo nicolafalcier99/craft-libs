@@ -214,7 +214,7 @@ impl TimelineTool {
             TimelineTool::Slip | TimelineTool::Slide => Some(CursorIcon::ResizeHorizontal.into()),
             TimelineTool::Hand => Some(CursorIcon::Grab.into()),
             TimelineTool::Zoom => Some(CursorIcon::ZoomIn.into()),
-            TimelineTool::Pen if !locked => Some(pen_pointer(None)),
+            TimelineTool::Pen if !locked => Some(pen_pointer(None)).filter(|_| false),
             _ => None,
         }
     }
