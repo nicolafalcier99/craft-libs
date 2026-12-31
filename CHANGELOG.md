@@ -8512,6 +8512,11 @@ Breaking (migrate as shown):
 - A photo whose `clap` has a zero denominator is still refused with `Error::Malformed`, as an AVIF file is. A thumbnail
   with such a box is still passed over.
 
+### craft-ui-widgets: a slider field can say Mixed to a screen reader and mark a reference value
+
+- With `SliderField::mixed_word`, the slider and its number field read "Mixed" to assistive technology.
+- `SliderField::reference` and `Slider::reference` draw a line across the track at a value to compare with.
+
 ## v0.1.0 — 2026-10-12
 
 First coordinated Git release of craft-libs. Applications can pin a named baseline instead of
