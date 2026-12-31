@@ -405,6 +405,10 @@ mod tests {
             other => panic!("H.265 got {:?}", other.map(|r| r.map(|e| e.id()))),
         }
         assert!(matches!(refused(Format::Hevc, CANCELLED.into()), Some(Err(ExportError::Cancelled))));
+        match refused(Format::Hevc, filmcraft_export::HARDWARE_BUSY.into()) {
+            Some(Err(ExportError::Encode(why))) => assert_eq!(why, filmcraft_export::HARDWARE_BUSY),
+            other => panic!("H.265 got {:?} while a cancelled export's call is out", other.map(|r| r.map(|e| e.id()))),
+        }
         assert!(refused(Format::H264, silent()).is_none());
         assert!(refused(Format::Hevc, "no hardware session".into()).is_none(), "another encoder may take it");
     }
@@ -421,6 +425,15 @@ mod tests {
         match opened {
             Ok(vt) => assert_eq!(vt.input(), VtInput::Bgra),
             Err(why) => eprintln!("SKIPPED: no VideoToolbox hardware encoder ({why})"),
+        }
+    }
+
+    /// A cancelled or silent encoder is not asked a second time through the planar session: the answer is the export's.
+    #[test]
+    fn no_second_session_is_tried_on_a_cancelled_or_silent_encoder() {
+        for why in [CANCELLED, filmcraft_export::HARDWARE_SILENT, filmcraft_export::HARDWARE_BUSY] {
+            let opened = open_with(config(), |_| Err(why.into()));
+            assert_eq!(opened.err().as_deref(), Some(why));
         }
     }
 
