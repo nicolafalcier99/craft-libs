@@ -668,3 +668,18 @@ fn each_recording_of_a_folder_is_a_clip_and_a_missing_frame_is_reported() {
     s.execute("mediaBrowser.import", json!({"paths": frames, "imageSequence": false})).unwrap();
     assert_eq!(media_kinds(&s).iter().map(|k| k.0).collect::<Vec<_>>(), [MediaKind::Still, MediaKind::Still]);
 }
+
+/// Ingest copies single files only, so a recording is not copied: the answer says so, and a card is not cleared in the
+/// belief that everything was copied.
+#[test]
+fn a_recording_that_ingest_does_not_copy_is_named() {
+    let dir = tmp_dir("import-raw-ingest");
+    let take = dir.join("Take");
+    recording(&take, "A001", &[0, 1]);
+    let dest = dir.join("Ingest");
+    let mut s = Session::default();
+    s.execute("project.ingestSettings", json!({"enabled": true, "action": "copy", "destination": dest.to_string_lossy()})).unwrap();
+    let r = s.execute("mediaBrowser.import", json!({"paths": [take], "imageSequence": false})).unwrap();
+    let errors = r["errors"].to_string();
+    assert!(errors.contains("A001_000000.dng") && errors.contains("did not copy"), "{r}");
+}

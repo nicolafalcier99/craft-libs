@@ -77,6 +77,9 @@ more numbered DNG files of one name whose first carries a frame rate come in as 
 beside them as its own file. Numbers that are missing are listed in the import's answer. DNG files
 without a frame rate are photos, and so are frames you choose one by one.
 
+Ingest does not copy a recording. With Ingest on, the import says so for each one: copy the folder yourself
+before you clear a card.
+
 For EffectCraft, see its [image sequence import guide](https://github.com/storytold/effectcraft/blob/main/docs/user/guides/import-footage.md#import-an-image-sequence).
 
 | Format | Premiere | Read | Write (frame / sequence) | % |

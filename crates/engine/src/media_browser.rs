@@ -702,6 +702,11 @@ fn import_folder(s: &mut Session, folder: &Folder, parent: Option<u64>, out: &mu
     }
     if !folder.recordings.is_empty() {
         import_into(s, &folder.recordings, true, Some(bin.0), out);
+        // ingest copies single files only: say so, or a card is cleared in the belief that all of it was copied
+        if s.project.settings.ingest.enabled {
+            let left: Vec<String> = folder.recordings.iter().map(|first| format!("{first}: ingest did not copy this recording (an image sequence)")).collect();
+            merge_import(out, json!({"errors": left}));
+        }
     }
     // recursion as deep as the walk went, which is bounded
     for sub in &folder.subs {
