@@ -8512,9 +8512,10 @@ Breaking (migrate as shown):
 - A photo whose `clap` has a zero denominator is still refused with `Error::Malformed`, as an AVIF file is. A thumbnail
   with such a box is still passed over.
 
-### craft-browse: a bin item can carry a tooltip of its own
+### craft-ui-contract: a drag can keep the closed hand
 
-- `BinItem::tip` shows when the pointer rests on the item's row or card and is read with it. A status tip stands before it.
+- `drag::keep_hand` keeps the closed hand over a target whatever keys are held, for a drag that no key turns into a copy.
+  Before, holding Alt or Ctrl over a target showed the system's copy or link sign even when the drop copies nothing.
 
 ## v0.1.0 — 2026-10-12
 
