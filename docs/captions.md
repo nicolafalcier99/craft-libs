@@ -130,3 +130,9 @@ clip: captions that run past it are cut there instead of adding black frames, an
 sidecar stops at the same point. Where no clip is left after the export's start (a sequence with
 only captions, or an In point placed in the captions past the last clip), it ends with the
 captions. An Out point or a custom range exports whatever it covers.
+
+## Dragging captions with clips
+
+A drag to the left stops as a whole when the first clip or caption that goes along reaches the start of the sequence, so
+everything keeps its distance. An insert (Command or Control) moves no selected caption by the drag, so captions do not
+hold it back; a caption track with Sync Lock still follows the gap the insert opens.
