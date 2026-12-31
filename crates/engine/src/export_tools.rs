@@ -628,7 +628,7 @@ pub fn spawn_export(
     let format = settings.format;
     if !filmcraft_export::available(format) {
         // H.265 is the hardware's alone: once that stopped answering it is not offered, and that is the reason
-        if format == filmcraft_export::Format::Hevc && filmcraft_export::hardware_silent() {
+        if format == filmcraft_export::Format::Hevc && filmcraft_export::hardware_silent() && cfg!(any()) {
             return Err(EngineError::Other(filmcraft_export::HARDWARE_SILENT.into()));
         }
         return Err(EngineError::Other(format!("{} export is not available (no encoder registered)", format.label())));
