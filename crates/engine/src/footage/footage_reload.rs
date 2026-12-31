@@ -1051,6 +1051,49 @@ mod watcher_tests {
     /// An import turns Tone Map HDR to SDR on for HLG footage; a project saved before the setting
     /// existed has it off. Reload Footage probes the file as an import does, and must refresh what
     /// the file is without giving saved footage the new look.
+    /// Footage saved as Rec. 709 whose file states HLG keeps its profile on reload; Read Color
+    /// from File takes the file's, as one undo step, and says so.
+    #[test]
+    fn read_color_from_file_takes_the_file_colour_that_reload_keeps() {
+        use effectcraft_project::ColorSpace;
+
+        struct Hlg;
+        impl crate::Importer for Hlg {
+            fn probe(&self, path: &str) -> Result<Footage, String> {
+                Ok(Footage {
+                    path: path.into(),
+                    kind: FootageKind::Video,
+                    width: 64,
+                    color_profile: Some(ColorSpace::Rec2100Hlg),
+                    tone_map_hdr: true,
+                    ..Default::default()
+                })
+            }
+        }
+        let mut s = Session { importer: Some(Arc::new(Hlg)), ..Default::default() };
+        let saved = Footage { path: "phone.mp4".into(), kind: FootageKind::Video, width: 64, color_profile: Some(ColorSpace::Rec709), ..Default::default() };
+        let id = Arc::make_mut(&mut s.project).add_item("phone", Default::default(), None, ItemKind::Footage(saved));
+        let item = |s: &Session| match &s.project.item(id).unwrap().kind {
+            ItemKind::Footage(f) => (f.color_profile, f.tone_map_hdr),
+            _ => panic!("footage"),
+        };
+        let said =
+            |s: &mut Session| s.drain_events().into_iter().any(|e| matches!(e, crate::Event::Toast { message, error: false } if message.contains("color")));
+
+        s.execute("file.reloadFootage", json!({"items": [id.0]})).unwrap();
+        assert_eq!(item(&s), (Some(ColorSpace::Rec709), false));
+        s.drain_events();
+
+        assert_eq!(s.execute("file.readFootageColor", json!({"items": [id.0]})).unwrap()["changed"], 1);
+        assert_eq!(item(&s), (Some(ColorSpace::Rec2100Hlg), true));
+        assert!(said(&mut s));
+        assert_eq!(s.execute("file.readFootageColor", json!({"items": [id.0]})).unwrap()["changed"], 0);
+        assert!(said(&mut s), "it also says that nothing had to change");
+
+        s.execute("edit.undo", json!({})).unwrap();
+        assert_eq!(item(&s), (Some(ColorSpace::Rec709), false));
+    }
+
     #[test]
     fn reload_footage_keeps_the_saved_tone_mapping_of_hlg_footage() {
         use effectcraft_project::ColorSpace;
