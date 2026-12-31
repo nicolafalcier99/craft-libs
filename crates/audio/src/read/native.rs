@@ -400,6 +400,8 @@ pub(crate) struct Native<'a> {
     decoded: bool,
     /// The first error that said the stream is unsupported, returned if nothing decodes.
     unsupported: Option<AudioError>,
+    /// Presented frames given as a failed packet's concealment, not yet taken.
+    damaged: Vec<std::ops::Range<u64>>,
 }
 
 impl<'a> Native<'a> {
@@ -474,7 +476,15 @@ impl<'a> Native<'a> {
                 self.check_decoded()?;
                 return Ok(None);
             };
+            // whether this block stands for sound that could not be decoded
+            let mut concealed = false;
             let (block, trim_end) = match next {
+                // the place of a frame that a damaged stretch of a raw stream held
+                Ok(p) if p.data.is_empty() && matches!(self.packets, Packets::Raw { .. }) => {
+                    self.error(AudioError::Malformed("a stretch of the stream holds no frame".into()))?;
+                    concealed = true;
+                    (self.dec.conceal(None)?, p.trim_end)
+                }
                 Ok(p) => {
                     let decoded = self.dec.decode(&p.data);
                     // A packet after a damaged granule position counts once, also when it fails.
@@ -492,6 +502,7 @@ impl<'a> Native<'a> {
                         }
                         Err(e) => {
                             self.error(e)?;
+                            concealed = true;
                             (self.dec.conceal(Some(&p.data))?, p.trim_end)
                         }
                     }
@@ -500,13 +511,36 @@ impl<'a> Native<'a> {
                 Err(e @ AudioError::Io(_)) => return Err(e),
                 Err(e) => {
                     self.error(e)?;
+                    concealed = true;
                     (self.dec.conceal(None)?, 0)
                 }
             };
             if let Some(out) = self.present(block, trim_end) {
+                if concealed {
+                    self.note_damaged(out.frames() as u64);
+                }
                 return Ok(Some(out));
             }
         }
+    }
+
+    /// The `frames` just presented stand for a packet that failed.
+    fn note_damaged(&mut self, frames: u64) {
+        let end = self.limit.map_or(self.pos, |l| self.pos.min(l.saturating_add(self.skip))).saturating_sub(self.skip);
+        let start = end.saturating_sub(frames);
+        if let Some(last) = self.damaged.last_mut()
+            && last.start <= start
+            && start <= last.end
+        {
+            last.end = last.end.max(end);
+        } else if self.damaged.len() < 4096 {
+            // (a caller that never takes them: the list does not grow without end)
+            self.damaged.push(start..end);
+        }
+    }
+
+    pub(crate) fn take_damaged(&mut self) -> Vec<std::ops::Range<u64>> {
+        std::mem::take(&mut self.damaged)
     }
 
     /// The part of a decoded `block` (less its last `trim_end` frames) that is presented.
@@ -585,6 +619,36 @@ impl<'a> Native<'a> {
     }
 }
 
+/// The bytes of an ID3v1 tag.
+const ID3V1_LEN: u64 = 128;
+
+/// The bytes of an APE tag's header, and of its footer.
+const APE_FOOTER_LEN: usize = 32;
+/// The longest APE tag without a header that is looked for.
+const APE_SEARCH_LEN: usize = 1 << 22;
+
+/// The tag size an APE header or footer states (its items and footer, not the header).
+fn ape_size(b: &[u8]) -> Option<u64> {
+    if !b.starts_with(b"APETAGEX") {
+        return None;
+    }
+    b.get(12..16)?.try_into().ok().map(|n| u64::from(u32::from_le_bytes(n))).filter(|&n| n >= APE_FOOTER_LEN as u64)
+}
+
+/// The bytes of the APE tag whose header starts `b`.
+fn ape_header_len(b: &[u8]) -> Option<u64> {
+    let is_header = b.get(23)? & 0x20 != 0;
+    ape_size(b).filter(|_| is_header).map(|n| n + APE_FOOTER_LEN as u64)
+}
+
+/// The bytes of an APE tag without a header (APEv1) that starts at `from`: it is known by its footer, which lies before
+/// `to`.
+fn ape_footer_len(src: &Src<'_>, from: u64, to: u64) -> Result<Option<u64>> {
+    let gap = src.read_upto(from, usize::try_from(to - from).map_or(APE_SEARCH_LEN, |n| n.min(APE_SEARCH_LEN)))?;
+    let end_of = |i: usize| i as u64 + APE_FOOTER_LEN as u64;
+    Ok(gap.windows(APE_FOOTER_LEN).enumerate().find(|&(i, w)| ape_size(w) == Some(end_of(i))).map(|(i, _)| end_of(i)))
+}
+
 /// Where a stream starts: after any ID3v2 tags, which may be longer than the head of the file.
 fn after_id3(src: &Src<'_>) -> u64 {
     let mut at = 0u64;
@@ -630,6 +694,7 @@ fn with_decoder(container: Container, packets: Packets<'_>, dec: TrackDecoder, s
         pos: 0,
         from: skip,
         errors: 0,
+        damaged: Vec::new(),
         decoded: false,
         seeked: false,
         unsupported: None,
@@ -758,9 +823,46 @@ fn raw_frames<T>(src: &Src<'_>, at: u64, frame_len: impl Fn(&[u8]) -> Option<(us
     sc.failed.map_or(Ok(Some(frames)), Err)
 }
 
+/// Frames either side of a damaged stretch whose lengths say how many it held.
+const LOST_NEIGHBOURS: usize = 16;
+
+/// A damaged stretch between two found frames held frames that the sync scan passed over. Put as
+/// many empty packets there as its bytes would have held, judged by the frames around it: each is
+/// concealed, so the sound keeps its length and what follows keeps its time. An ID3 tag there (two
+/// files put together) is not sound.
+fn keep_lost_time(src: &Src<'_>, frames: &mut Vec<(u64, u32, u32)>) -> Result<()> {
+    let mut kept: Vec<(u64, u32, u32)> = Vec::with_capacity(frames.len());
+    for (i, &(at, len, samples)) in frames.iter().enumerate() {
+        if let Some(&(before, before_len, unit)) = i.checked_sub(1).and_then(|i| frames.get(i)) {
+            let mut from = before + u64::from(before_len);
+            while from < at {
+                let head = src.read_upto(from, APE_FOOTER_LEN)?;
+                match id3v2_len(&head).map(|n| n as u64).or_else(|| ape_header_len(&head)) {
+                    Some(tag) => from = from.saturating_add(tag),
+                    None if head.starts_with(b"TAG") && at - from >= ID3V1_LEN => from += ID3V1_LEN,
+                    None => match ape_footer_len(src, from, at)? {
+                        Some(tag) => from += tag,
+                        None => break,
+                    },
+                }
+            }
+            if from < at {
+                let near = &frames[i.saturating_sub(LOST_NEIGHBOURS)..frames.len().min(i + LOST_NEIGHBOURS)];
+                let mean = (near.iter().map(|f| u64::from(f.1)).sum::<u64>() / near.len().max(1) as u64).max(1);
+                for _ in 0..(at - from + mean / 2) / mean {
+                    kept.push((from, 0, unit));
+                }
+            }
+        }
+        kept.push((at, len, samples));
+    }
+    *frames = kept;
+    Ok(())
+}
+
 /// The first `n` frames of a raw stream.
 fn raw_lookahead<T>(src: &Src<'_>, frames: &[(u64, u32, T)], n: usize) -> Result<Vec<Vec<u8>>> {
-    frames.iter().take(n).map(|&(at, len, _)| src.read(at, len as usize)).collect()
+    frames.iter().filter(|f| f.1 > 0).take(n).map(|&(at, len, _)| src.read(at, len as usize)).collect()
 }
 
 /// A raw ADTS AAC stream from `at`: its frames, headers included, are the packets. The stream's
@@ -787,7 +889,10 @@ fn open_adts<'a>(src: &Src<'a>, at: u64) -> Option<Result<Native<'a>>> {
         Err(e) => return Some(Err(e)),
     };
     // Decoded frames are set below, when the decoder has said what a frame decodes to.
-    let packets: Vec<(u64, u32, u32)> = frames.iter().map(|&(p, n, h)| (p, n, u32::from(h.raw_data_blocks))).collect();
+    let mut packets: Vec<(u64, u32, u32)> = frames.iter().map(|&(p, n, h)| (p, n, u32::from(h.raw_data_blocks))).collect();
+    if let Err(e) = keep_lost_time(src, &mut packets) {
+        return Some(Err(e));
+    }
     let mut n = native(Container::Adts, Packets::Raw { frames: packets, src: src.clone(), next: 0 }, &params, &lookahead, 0, None, None)?;
     let per_block = n.dec.frames_per_packet()? as u32;
     if let Packets::Raw { frames, .. } = &mut n.packets {
@@ -828,6 +933,9 @@ fn open_mpa<'a>(src: &Src<'a>, at: u64) -> Option<Result<Native<'a>>> {
             frames.remove(0);
             gapless = tag.delay_padding;
         }
+    }
+    if let Err(e) = keep_lost_time(src, &mut frames) {
+        return Some(Err(e));
     }
     let total: u64 = frames.iter().map(|&(_, _, f)| u64::from(f)).sum();
     let (skip, limit) = match gapless {
@@ -1514,7 +1622,56 @@ mod adts_tests {
         let good = frame(3).repeat(4);
         let file = [&good[..], &[0x12; 100], &good].concat();
         let (info, buf) = decode(&file, None).unwrap();
-        assert_eq!((info.container, buf.frames()), (Container::Adts, 8 * 1024));
+        // the damaged stretch keeps its time, as concealed frames that are counted
+        assert!(info.damaged > 0, "{info:?}");
+        assert_eq!((info.container, buf.frames()), (Container::Adts, (8 + info.damaged as usize) * 1024));
+        // two files put together with a tag between them have lost nothing
+        let tag = [&b"ID3\x04\x00\x00\x00\x00\x00\x40"[..], &[0; 0x40]].concat();
+        let (info, buf) = decode(&[&good[..], &tag, &good].concat(), None).unwrap();
+        assert_eq!((info.damaged, buf.frames()), (0, 8 * 1024));
+    }
+
+    /// An APE tag as taggers write it at the end of a file: with a header (APEv2) or with a footer only (APEv1).
+    fn ape_tag(header: bool) -> Vec<u8> {
+        let items = [0x12; 300];
+        let part = |is_header: bool| {
+            let flags = if header { 0x8000_0000 | u32::from(is_header) << 29 } else { 0 };
+            let version = if header { 2000u32 } else { 1000 };
+            let words = [version, items.len() as u32 + 32, 1, flags, 0, 0];
+            [&b"APETAGEX"[..], &words.map(u32::to_le_bytes).concat()].concat()
+        };
+        [if header { part(true) } else { Vec::new() }, items.to_vec(), part(false)].concat()
+    }
+
+    #[test]
+    fn an_ape_tag_between_joined_files_is_not_damage() {
+        let good = frame(3).repeat(4);
+        for header in [true, false] {
+            let (info, buf) = decode(&[&good[..], &ape_tag(header), &good].concat(), None).unwrap();
+            assert_eq!((info.damaged, buf.frames()), (0, 8 * 1024), "header {header}");
+        }
+    }
+
+    /// A silent MPEG-1 Layer III frame: 128 kbit/s, 44.1 kHz, mono.
+    #[cfg(feature = "mp3-decode")]
+    #[test]
+    fn a_stretch_lost_from_an_mp3_stream_keeps_its_time() {
+        let mut silent = vec![0; 417];
+        silent[..4].copy_from_slice(&[0xFF, 0xFB, 0x90, 0xC4]);
+        let good = silent.repeat(4);
+        let (info, buf) = decode(&[&good[..], &[0x12; 417], &good].concat(), None).unwrap();
+        assert_eq!((info.damaged, buf.frames()), (1, 9 * 1152));
+    }
+
+    #[test]
+    fn a_damaged_stretch_is_said_where_it_lies() {
+        let good = frame(3).repeat(4);
+        let file = [&good[..], &[0x12; 100], &good].concat();
+        let mut decoder = Decoder::from_bytes(&file, None, &DecodeOptions::default()).unwrap();
+        while decoder.next_block().unwrap().is_some() {}
+        let damaged = decoder.info().damaged;
+        assert_eq!(decoder.take_damaged(), vec![4 * 1024..4 * 1024 + damaged * 1024]);
+        assert!(decoder.take_damaged().is_empty());
     }
 
     #[test]

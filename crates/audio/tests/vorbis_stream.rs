@@ -302,6 +302,10 @@ fn a_granule_jump_past_what_the_file_holds_is_damage() {
         let file = file(&p.packets, &jumped);
         let mut dec = Decoder::from_bytes(&file, None, &DecodeOptions::default()).expect("open");
         assert_eq!(dec.info().frames, p.last_granule as u64, "jump on packets {jumped:?}");
+        // the packet behind the jump decodes: a read over it reports no concealed stretch
+        let mut whole = Decoder::from_bytes(&file, None, &DecodeOptions::default()).expect("open");
+        drain(&mut whole);
+        assert_eq!(whole.take_damaged(), Vec::new(), "jump on packets {jumped:?}");
         assert_eq!(dec.seek(30_000).expect("seek"), 30_000);
         assert_eq!(drain(&mut dec), clean.iter().map(|c| c[30_000..].to_vec()).collect::<Vec<_>>(), "jump on packets {jumped:?}");
         let (info, buf) = decode(&file, None).expect("decode");

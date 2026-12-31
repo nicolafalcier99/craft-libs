@@ -181,7 +181,9 @@ Native formats read their samples from the source packet by packet. The containe
 stays in memory (tens of bytes per packet), and opening an Ogg or Matroska file or a raw ADTS
 stream reads through the whole file to build it. Formats symphonia decodes are read whole first.
 
-A damaged packet is concealed and counted in `info().damaged`. A source that fails a read (a
+A damaged packet is concealed and counted in `info().damaged`; `take_damaged` says where. Frames
+that a raw MPEG audio or ADTS stream lost whole (a stretch with no header between two frames) are
+counted by the bytes they took and concealed, so the sound keeps its length. A source that fails a read (a
 network drop) returns `AudioError::Io` from `next_block` instead, and that packet is skipped. To
 retry it, keep the position: start from the frame the last `seek` returned (0 without one), add
 each block's frames, and `seek` to that position.
