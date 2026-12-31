@@ -134,7 +134,7 @@ fn art_of(env: &Env, cursor: &PaintedCursor, closed: bool, marks_only: bool, fit
         fill,
         halo,
         open_cross: monochrome && cross,
-        solid_icons: monochrome,
+        solid_icons: false,
         thin: fit.map_or(env.tokens.stroke.thin, Fit::thin),
         rtl: env.direction.is_rtl(),
         fit,

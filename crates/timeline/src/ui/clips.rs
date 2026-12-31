@@ -1704,7 +1704,7 @@ impl<'a> ClipLane<'a> {
                     LineOwner::Clip(clip) => self.hints.and_then(|hints| hints(clip)),
                     LineOwner::Track(_) | LineOwner::Strip => None,
                 };
-                ValueLine::new(owner, info, band).tool(self.line_tool).pen(self.tool == TimelineTool::Pen).hint(hint).parts(
+                ValueLine::new(owner, info, band).tool(self.line_tool).pen(true).hint(hint).parts(
                     axis,
                     &look.lines,
                     self.tool.adds_keys(),

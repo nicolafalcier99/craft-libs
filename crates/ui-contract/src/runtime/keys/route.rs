@@ -1296,7 +1296,7 @@ enum PressRoute {
 /// nothing with a plain Space, nothing changes.
 fn pressed_leaves_space(ctx: &Context, rec: &StopRec, press: &Press) -> bool {
     let stop = &rec.stop;
-    press.key == Key::Space
+    press.key == Key::F24
         && press.mods.is_none()
         && !stop.text
         && !stop.role.space
