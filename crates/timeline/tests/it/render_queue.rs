@@ -332,3 +332,32 @@ fn a_large_job_cancel_glyph_is_larger_than_the_controls() {
     let (control, large) = (cancel_glyph_side(JobCancelGlyph::Control), cancel_glyph_side(JobCancelGlyph::Large));
     assert!(large > control, "the large cross ({large}) is larger than the control glyph ({control})");
 }
+
+fn why(fixture: &Fixture, key: &str) -> (bool, String) {
+    let node = target(fixture, key).node;
+    let tree = fixture.tree();
+    (tree.is_disabled_key(node), tree.description_of(node).unwrap_or_default().to_owned())
+}
+
+/// A button that is off says why.
+#[trial]
+fn a_queue_button_that_is_off_says_why() {
+    let (fixture, _) = fixture(
+        vec![item(1, RenderStatus::encoding(0.4, None)), item(2, RenderStatus::cancelled(None))],
+        RenderQueueStyle::Queue,
+        RenderQueueLook::Stacked,
+    );
+    for (key, reason) in [
+        ("k.item.1.up", "Not while it is encoding."),
+        ("k.item.1.down", "Not while it is encoding."),
+        ("k.item.1.remove", "Not while it is encoding."),
+        ("k.item.2.down", "Already last."),
+        ("k.start", "Nothing is waiting."),
+        ("k.stop", "The queue is not running."),
+    ] {
+        assert_eq!(why(&fixture, key), (true, reason.to_owned()), "{key}");
+    }
+    let (fixture, _) = self::fixture(vec![item(1, RenderStatus::Ready)], RenderQueueStyle::Queue, RenderQueueLook::Stacked);
+    assert_eq!(why(&fixture, "k.item.1.up"), (true, "Already first.".to_owned()));
+    assert_eq!(why(&fixture, "k.clear"), (true, "Nothing has finished.".to_owned()));
+}
