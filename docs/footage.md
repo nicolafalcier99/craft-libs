@@ -48,6 +48,12 @@ back on its grid when it is read, and a frame is then looked up to the nearest c
 late on a fine clock is always moved; one unit off on a coarse clock only when held over ten frames
 in a row. A variable-rate track keeps its times. The file itself is not changed.
 
+## Open groups of pictures
+
+Phone HEVC and some H.264 files are coded so that a few pictures shown before a key picture depend
+on the group before it. Each frame is now decoded from there. In a file cut at such a point, the
+first pictures cannot be decoded at all: the first picture that can be stands for them.
+
 ## Image sequences
 
 VFX plates, 3D renders and hand-drawn animation usually come as numbered stills:
