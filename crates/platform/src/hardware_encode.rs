@@ -155,9 +155,15 @@ pub fn videotoolbox_encoder_factory(
         Err(why) => {
             log::info!("hardware {name} encoding declined: {why}");
             filmcraft_export::note_hw_encode_declined_by("VideoToolbox", &why);
-            None
+            refused(format, why)
         }
     }
+}
+
+/// What the factory answers when no session opened for `why`. `None` lets the export go to another encoder.
+fn refused(format: Format, why: String) -> Option<filmcraft_export::Result<Box<dyn VideoEncoder>>> {
+    // H.265 is the hardware's alone here: nothing else would say why there is no file
+    (format == Format::Hevc && (why == filmcraft_export::HARDWARE_SILENT || why == CANCELLED)).then(|| Err(failed(why)))
 }
 
 /// The session for `config`: one that takes the export's RGBA pictures as they are, so that
@@ -387,6 +393,20 @@ mod tests {
             }
             Err(why) => eprintln!("SKIPPED: no VideoToolbox hardware encoder ({why})"),
         }
+    }
+
+    /// H.265 has no software encoder: once the hardware stopped answering, the export says that and not that there is no
+    /// encoder. H.264 goes on to the software encoder.
+    #[test]
+    fn a_silent_encoder_is_named_for_h265_and_h264_goes_to_software() {
+        let silent = || filmcraft_export::HARDWARE_SILENT.to_string();
+        match refused(Format::Hevc, silent()) {
+            Some(Err(ExportError::Encode(why))) => assert_eq!(why, silent()),
+            other => panic!("H.265 got {:?}", other.map(|r| r.map(|e| e.id()))),
+        }
+        assert!(matches!(refused(Format::Hevc, CANCELLED.into()), Some(Err(ExportError::Cancelled))));
+        assert!(refused(Format::H264, silent()).is_none());
+        assert!(refused(Format::Hevc, "no hardware session".into()).is_none(), "another encoder may take it");
     }
 
     #[test]
