@@ -42,7 +42,9 @@ and overflow controls are `program.transport.editor` and `program.transport.more
 ## Source playback
 
 Video files, audio files, generated media and media subclips play in the Source monitor with its
-Play/Pause button or Space while Source has focus. The Source clock and playhead are independent
+Play/Pause button or Space while Source has focus. Opening a clip in it, clicking its tab, or
+pressing or dragging in it with the primary button gives Source the focus and takes the keys from a list row or field
+elsewhere; the arrows, Home and End then move the Source playhead. The Source clock and playhead are independent
 of the active sequence; auditioning does not create timeline clips or change the project. Starting
 Source stops Program playback, and starting Program stops Source, so only one monitor owns audio.
 Scrubbing while playing seeks the Source clock and restarts its audio at that position. Replacing
@@ -64,6 +66,12 @@ available through the UI command registry, CLI bridge and MCP. `playback.toggle`
 `playback.forward`, `playback.reverse`, `playback.slowForward` and `playback.slowReverse` also
 accept `monitor: "source"|"program"` to override focus. `ui.inspect.sourcePlayback` reports playing,
 audioClock and playhead. Test: `cargo test --release -p filmcraft-ui-egui --test it source_playback_ui::`.
+
+## Insert and Overwrite marks
+
+The sequence In says where an edit starts, else the playhead. A sequence Out without an In back-times the edit, so it
+ends on the Out. With both sequence marks, a source that has no Out fills the marked span from its In or its start, and
+a source with an Out but no In fills it backwards from that Out. With all four marks the source length is used.
 
 ## Drag a marked Source range to the timeline
 
