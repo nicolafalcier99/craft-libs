@@ -8512,10 +8512,10 @@ Breaking (migrate as shown):
 - A photo whose `clap` has a zero denominator is still refused with `Error::Malformed`, as an AVIF file is. A thumbnail
   with such a box is still passed over.
 
-### craft-timeline: the Pen tool has its own pointer
+### craft-ui-widgets: a slider field can say Mixed to a screen reader and mark a reference value
 
-- With the Pen tool the timeline shows the pen pointer over clips, and the pen with a plus where a click on a value
-  line adds a key, in place of no pointer or a plain crosshair.
+- With `SliderField::mixed_word`, the slider and its number field read "Mixed" to assistive technology.
+- `SliderField::reference` and `Slider::reference` draw a line across the track at a value to compare with.
 
 ## v0.1.0 — 2026-10-12
 
