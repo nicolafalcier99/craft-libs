@@ -1033,3 +1033,24 @@ fn quick_export_asks_once_and_comes_back_after_cancel() {
         d.frames(3);
     }
 }
+
+/// What an export the window started says about itself is shown until it is closed, not only written to the log. A
+/// command answers with its warnings instead.
+#[test]
+fn the_warnings_of_an_export_are_shown() {
+    let mut d = Driver::new("warnings");
+    d.exec("markers.markIn", json!({"frame": 12}));
+    d.exec("markers.markOut", json!({"frame": 12}));
+    d.click("header.quickExport");
+    let file = d.path("quick.wav");
+    d.ok("ui.set", json!({"export": {"quickPreset": "Waveform Audio 48 kHz 16-bit", "quickPath": file}}));
+    d.frames(2);
+    d.click("quickExport.go");
+    assert!(d.has("export.warnings.close"), "one frame only: {}", d.app().ui.status);
+    d.click("export.warnings.close");
+    assert!(!d.has("export.warnings.close"));
+    d.wait_until("the export", exports_done);
+    d.exec("export.quick", json!({"preset": "Waveform Audio 48 kHz 16-bit", "path": d.path("command.wav"), "wait": true}));
+    d.frames(2);
+    assert!(!d.has("export.warnings.close"), "a command answers with its warnings instead");
+}
