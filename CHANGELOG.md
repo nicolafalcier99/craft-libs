@@ -8512,6 +8512,12 @@ Breaking (migrate as shown):
 - A photo whose `clap` has a zero denominator is still refused with `Error::Malformed`, as an AVIF file is. A thumbnail
   with such a box is still passed over.
 
+### craft-time: what a clip of one frame rate does in a sequence of another
+
+- New `rate_pair` gives, in whole numbers, the step of a clip of one rate and speed in a sequence of another: even,
+  near even or uneven, the frames lost or repeated per second, and the speed that shows every frame once.
+  craft-timeline re-exports it.
+
 ## v0.1.0 — 2026-10-12
 
 First coordinated Git release of craft-libs. Applications can pin a named baseline instead of

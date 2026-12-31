@@ -4,8 +4,9 @@
 
 pub use crate::timecode::format_feet_frames;
 pub use craft_time::{
-    FrameRate, ParseError, SAMPLE_RATES, TICKS_PER_SECOND, Tick, TimeDisplay, TimeRange, fields_to_frames, format_timecode_frames, frames_to_fields,
-    parse_time_display_relative as parse_time_display, parse_timecode_relative as parse_timecode,
+    FrameRate, OneIn, ParseError, RateKind, RatePair, Ratio, SAMPLE_RATES, TICKS_PER_SECOND, Tick, TimeDisplay, TimeRange, fields_to_frames,
+    format_timecode_frames, frames_to_fields, parse_time_display_relative as parse_time_display, parse_timecode_relative as parse_timecode,
+    rate_pair,
 };
 
 /// How far past the end of the content a timeline view reaches: ten minutes, as Premiere's
