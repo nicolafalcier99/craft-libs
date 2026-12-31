@@ -13,6 +13,7 @@
 //! - `mxf` (feature `mxf`, enables `jiff`): a clean-room MXF demuxer and writer (OP1a, OP-Atom).
 //! - `mpegts` (feature `mpegts`): a clean-room MPEG-2 Systems demuxer (transport streams and
 //!   program streams) and transport stream writer.
+//! - `mcraw` (feature `mcraw`): the RAW video container of an Android recording app: reader and test writer.
 //! - `vmd` (feature `vmd`): a clean-room Sierra VMD (Video and Music Data) demuxer.
 //! - `dolby_vision` (no feature): what a Dolby Vision decoder configuration record says (profile,
 //!   level, layers, and what the base layer shows as), whichever container carries it.
@@ -25,7 +26,7 @@
 //! - `FileReader` (native): a pooled file `ByteSource` so many clips can be open without holding a
 //!   descriptor each.
 //!
-//! `bitstream` and `isobmff` are on by default; `matroska`, `ogg`, `avi`, `bink`, `mxf`, `mpegts` and `vmd` are opt-in. A crate that needs
+//! `bitstream` and `isobmff` are on by default; `matroska`, `ogg`, `avi`, `bink`, `mxf`, `mpegts`, `mcraw` and `vmd` are opt-in. A crate that needs
 //! only bit I/O uses `default-features = false, features = ["bitstream"]`.
 
 #[cfg(feature = "avi")]
@@ -43,6 +44,8 @@ pub mod interleave;
 pub mod isobmff;
 #[cfg(feature = "matroska")]
 pub mod matroska;
+#[cfg(feature = "mcraw")]
+pub mod mcraw;
 #[cfg(feature = "mpegts")]
 pub mod mpegts;
 #[cfg(feature = "mxf")]

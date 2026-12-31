@@ -30,6 +30,8 @@ mxf = ["dep:jiff"]
 mpegts = []
 # Sierra VMD (Video and Music Data) demuxer (`craft_media::vmd`).
 vmd = []
+# MCRAW (an Android app's RAW video) reader and writer (`craft_media::mcraw`); its descriptions are JSON.
+mcraw = ["dep:serde_json", "dep:thiserror"]
 # Ogg demuxer (Ogg Opus and Vorbis mapping, `craft_media::ogg`).
 ogg = []
 # Serialize and Deserialize for `Container`, `CodecId`, `CodecParams`, `PcmFormat` and
@@ -39,6 +41,7 @@ serde = ["dep:serde"]
 [dependencies]
 thiserror = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 jiff = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]

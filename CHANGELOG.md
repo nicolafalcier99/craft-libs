@@ -8512,6 +8512,12 @@ Breaking (migrate as shown):
 - A photo whose `clap` has a zero denominator is still refused with `Error::Malformed`, as an AVIF file is. A thumbnail
   with such a box is still passed over.
 
+### craft-media: read MCRAW, the raw video of an Android recording app
+
+- New feature `mcraw`: `craft_media::mcraw` reads the frame and sound tables, the camera's matrices and levels and both
+  frame packings, with bounds on everything read, and writes made files for tests. A change of the maker's Apache-2.0
+  reference decoder; the licence and the notice are kept.
+
 ## v0.1.0 — 2026-10-12
 
 First coordinated Git release of craft-libs. Applications can pin a named baseline instead of

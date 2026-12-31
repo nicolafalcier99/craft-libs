@@ -1153,6 +1153,13 @@ ffmpeg's decoded sound sample for sample; and files written by `MxfWriter` from 
 which ffprobe must describe like their source and ffmpeg must decode to the same pictures and
 sound.
 
+## `mcraw`
+
+Feature `mcraw`: `craft_media::mcraw` reads the raw video container of an Android recording app: the sensor samples of
+each frame with its time, white balance and levels, the camera's matrices, and 16-bit PCM sound. Every offset, count
+and size the file gives is checked before it is used. `Writer` makes files for tests. Pictures are not turned by the
+recorded orientation. The layout is changed from the maker's Apache-2.0 reference decoder (see `ATTRIBUTION.md`).
+
 ## `vmd`
 
 A clean-room demuxer for Sierra VMD (Video and Music Data), the video format of Sierra's and
