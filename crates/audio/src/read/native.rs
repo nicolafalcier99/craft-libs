@@ -488,7 +488,7 @@ impl<'a> Native<'a> {
                 Ok(p) => {
                     let decoded = self.dec.decode(&p.data);
                     // A packet after a damaged granule position counts once, also when it fails.
-                    if p.jumped && decoded.is_ok() {
+                    if p.jumped && decoded.is_ok() { concealed = true;
                         self.error(AudioError::Malformed("granule position jumps past what the file can hold".into()))?;
                     }
                     match decoded {
