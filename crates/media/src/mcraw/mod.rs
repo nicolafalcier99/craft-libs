@@ -10,7 +10,10 @@
 //! camera's JSON; each frame is a picture item followed by its JSON; the last 24 bytes point at the table of frame
 //! offsets and times. Numbers are little-endian.
 //!
-//! The reader does not turn pictures by the recorded `orientation` and does not apply the lens shading map.
+//! The reader reports how each frame was held and hands out its lens shading map ([`ShadingMap`]); it neither turns
+//! pictures nor applies the map, which is the developer's. What the fields mean: `orientation` and the camera's
+//! `sensorOrientation` are named as `telemetry-parser` (Apache-2.0 or MIT) names them, and the map is Android's
+//! `LensShadingMap`.
 
 use serde_json::Value;
 
@@ -36,6 +39,9 @@ const AUDIO_DATA_METADATA: u32 = 6;
 const MAX_FRAMES: u64 = 10_000_000;
 const MAX_CHUNKS: u64 = 1_000_000;
 const MAX_JSON: u32 = 16 << 20;
+/// The most points of a lens shading map each way, and the largest gain one may give.
+const MAX_MAP_SIDE: u64 = 256;
+const MAX_GAIN: f64 = 32.0;
 const MAX_AUDIO_CHUNK: u32 = 16 << 20;
 /// The most items read after the last frame while looking for the sound's table.
 const MAX_TAIL_ITEMS: usize = 100_000;
@@ -89,10 +95,27 @@ pub struct Camera {
     pub forward_matrix: [Option<Matrix>; 2],
     /// The unit's own correction of the camera's colours.
     pub calibration_matrix: [Option<Matrix>; 2],
+    /// How far clockwise (0, 90, 180 or 270 degrees) the sensor's picture is turned to stand upright with the
+    /// phone held in portrait.
+    pub sensor_orientation: Option<u16>,
+    /// Whether the camera faces the person holding the phone.
+    pub front_facing: bool,
+}
+
+/// How much brighter each part of the sensor has to be made to make up for the lens: gains on a grid that covers the
+/// full sensor, its corners on the sensor's corners.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShadingMap {
+    /// Points across.
+    pub columns: u32,
+    /// Points down.
+    pub rows: u32,
+    /// Red, green in even rows, green in odd rows, blue; each `columns * rows` gains, row by row.
+    pub gains: [Vec<f32>; 4],
 }
 
 /// What a frame's JSON says.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FrameInfo {
     /// Width in samples.
     pub width: u32,
@@ -104,6 +127,14 @@ pub struct FrameInfo {
     pub black: Option<[f32; 4]>,
     /// This frame's clip level, where the camera says it.
     pub white: Option<f32>,
+    /// How the phone was held: 0 portrait, 1 portrait upside down, 2 landscape, 3 landscape turned round.
+    pub orientation: Option<u8>,
+    /// The size of the full sensor, the picture being its middle; the picture's own size where the file does not say.
+    pub sensor: (u32, u32),
+    /// Whether one sample stands for two places of the sensor each way.
+    pub binned: bool,
+    /// The lens shading map, where the frame has a usable one and the file does not switch it off.
+    pub shading: Option<std::sync::Arc<ShadingMap>>,
     compression: u64,
 }
 
@@ -116,6 +147,9 @@ pub struct Audio {
     pub channels: u16,
     /// The pieces the sound is stored in, in order.
     pub chunks: Vec<AudioChunk>,
+    /// Where pieces that do not read leave silence, as start and end in sample frames, in order: from the end of the
+    /// piece before to the start of the next one, or as long as the piece before where none follows.
+    pub lost: Vec<(i64, i64)>,
 }
 
 /// One piece of sound.
@@ -128,6 +162,15 @@ pub struct AudioChunk {
     offset: u64,
 }
 
+/// Sound of a file that cannot be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LostSound {
+    /// Some pieces; the others are in their places, with silence where these were.
+    Pieces(u32),
+    /// The file has a sound table and nothing of it can be used.
+    All,
+}
+
 /// An opened file: the camera, the frame table and the sound table. Frames are read on demand from the same source.
 #[derive(Debug)]
 pub struct File {
@@ -135,6 +178,9 @@ pub struct File {
     /// Time in nanoseconds and offset, in the order of time.
     frames: Vec<(i64, u64)>,
     audio: Option<Audio>,
+    lost: Option<LostSound>,
+    /// The file says its lens shading map is not to be used.
+    no_shading: bool,
 }
 
 fn take<const N: usize>(src: &dyn ByteSource, at: u64) -> Result<[u8; N]> {
@@ -202,6 +248,21 @@ fn illuminant(v: &Value) -> u16 {
     }
 }
 
+/// A frame's lens shading map, if it has one of a believable size and every gain is a number from 1 to [`MAX_GAIN`].
+fn shading_map(v: &Value) -> Option<ShadingMap> {
+    let side = |name: &str| v[name].as_u64().filter(|s| (2..=MAX_MAP_SIDE).contains(s));
+    let (columns, rows) = (side("lensShadingMapWidth")?, side("lensShadingMapHeight")?);
+    let points = usize::try_from(columns * rows).ok()?;
+    let lists = v["lensShadingMap"].as_array().filter(|l| l.len() == 4)?;
+    let mut gains: [Vec<f32>; 4] = Default::default();
+    for (out, list) in gains.iter_mut().zip(lists) {
+        let list = list.as_array().filter(|l| l.len() == points)?;
+        // a gain a hair under 1 is a rounded 1
+        *out = list.iter().map(|g| g.as_f64().filter(|g| (0.999..=MAX_GAIN).contains(g)).map(|g| g as f32)).collect::<Option<_>>()?;
+    }
+    Some(ShadingMap { columns: columns as u32, rows: rows as u32, gains })
+}
+
 fn levels(v: &Value) -> Option<[f32; 4]> {
     numbers::<4>(v).map(|l| l.map(|v| v as f32))
 }
@@ -224,6 +285,9 @@ fn camera(v: &Value) -> Result<Camera> {
         color_matrix: pair("colorMatrix"),
         forward_matrix: pair("forwardMatrix"),
         calibration_matrix: pair("calibrationMatrix"),
+        sensor_orientation: v["sensorOrientation"].as_u64().filter(|a| matches!(a, 0 | 90 | 180 | 270)).map(|a| a as u16),
+        // Android's LENS_FACING_FRONT
+        front_facing: v["lensFacing"].as_u64() == Some(0),
     })
 }
 
@@ -286,41 +350,64 @@ fn samples_in(nanos: i64, rate: u32) -> i64 {
     i64::try_from((n + n.signum() * 500_000_000) / 1_000_000_000).unwrap_or(i64::MAX)
 }
 
+/// The length in sample frames of the piece of sound at `offset`, and its recorded time where it has one; `None`
+/// where there is no readable 16-bit piece.
+fn piece(src: &dyn ByteSource, offset: u64, channels: u16) -> Option<(u32, Option<i64>)> {
+    let (kind, size) = item(src, offset).ok()?;
+    if kind != AUDIO_DATA || size > MAX_AUDIO_CHUNK {
+        return None;
+    }
+    let next = offset.checked_add(8 + u64::from(size))?;
+    let time = match item(src, next) {
+        Ok((AUDIO_DATA_METADATA, 8..)) => take(src, next + 8).ok().map(i64::from_le_bytes),
+        _ => None,
+    };
+    Some((size / (2 * u32::from(channels)), time))
+}
+
 /// The sound's pieces placed on the picture's clock, `first` being the first picture's time. Recorded times are uneven
 /// by some milliseconds while the sound is continuous, so a piece follows the one before it unless its time says
-/// there is a gap.
-fn sound(src: &dyn ByteSource, description: &Value, offsets: &[u64], first: i64) -> Result<Option<Audio>> {
+/// there is a gap. A piece that does not read leaves its place silent: the next one is placed by its own time.
+fn sound(src: &dyn ByteSource, description: &Value, offsets: &[u64], first: i64) -> (Option<Audio>, Option<LostSound>) {
+    if offsets.is_empty() {
+        return (None, None);
+    }
     let extra = &description["extraData"];
     let sample_rate = extra["audioSampleRate"].as_u64().filter(|r| (1..=768_000).contains(r));
     let channels = extra["audioChannels"].as_u64().filter(|c| (1..=64).contains(c));
-    let (Some(sample_rate), Some(channels)) = (sample_rate, channels) else { return Ok(None) };
+    let (Some(sample_rate), Some(channels)) = (sample_rate, channels) else { return (None, Some(LostSound::All)) };
     let (sample_rate, channels) = (sample_rate as u32, channels as u16);
-    let mut chunks = Vec::with_capacity(offsets.len());
-    let mut end = 0i64;
+    let mut chunks: Vec<AudioChunk> = Vec::with_capacity(offsets.len());
+    let (mut end, mut length, mut lost, mut broken) = (0i64, 0u32, 0u32, false);
+    // where the last piece that reads ends, and the places after such pieces that stay silent
+    let (mut read, mut silent) = (0i64, Vec::new());
     for &offset in offsets {
-        let (kind, size) = item(src, offset)?;
-        if kind != AUDIO_DATA {
-            return Err(Error::Unsupported("sound that is not 16-bit PCM"));
-        }
-        if size > MAX_AUDIO_CHUNK {
-            return Err(Error::Malformed("a piece of sound that is too large"));
-        }
-        let frames = size / (2 * u32::from(channels));
-        let next = offset + 8 + u64::from(size);
-        let time = match item(src, next) {
-            Ok((AUDIO_DATA_METADATA, 8..)) => Some(i64::from_le_bytes(take(src, next + 8)?)),
-            _ => None,
+        let Some((frames, time)) = piece(src, offset, channels) else {
+            // as long as the piece before it, where the next one has no time of its own
+            end = end.saturating_add(i64::from(length));
+            lost = lost.saturating_add(1);
+            broken = true;
+            continue;
         };
-        let start = match time.map(|t| t.saturating_sub(first)) {
-            Some(t) if chunks.is_empty() || samples_in(t, sample_rate).saturating_sub(end) > samples_in(AUDIO_GAP_NANOS, sample_rate) => {
-                samples_in(t, sample_rate)
-            }
+        let start = match time.map(|t| samples_in(t.saturating_sub(first), sample_rate)) {
+            Some(t) if chunks.is_empty() || broken || t.saturating_sub(end) > samples_in(AUDIO_GAP_NANOS, sample_rate) => t,
             _ => end,
         };
-        end = start.saturating_add(i64::from(frames));
+        let start = chunks.last().map_or(start, |c| start.max(c.start));
+        if broken && start > read {
+            silent.push((read, start));
+        }
+        (end, length, broken) = (start.saturating_add(i64::from(frames)), frames, false);
+        read = end;
         chunks.push(AudioChunk { start, frames, offset });
     }
-    Ok((!chunks.is_empty()).then_some(Audio { sample_rate, channels, chunks }))
+    if chunks.is_empty() {
+        return (None, Some(LostSound::All));
+    }
+    if broken && end > read {
+        silent.push((read, end));
+    }
+    (Some(Audio { sample_rate, channels, chunks, lost: silent }), (lost > 0).then_some(LostSound::Pieces(lost)))
 }
 
 impl File {
@@ -335,11 +422,14 @@ impl File {
         let last = frames.iter().map(|f| f.1).max().unwrap_or(0);
         let first = frames.first().map_or(0, |f| f.0);
         // pictures still open when the sound cannot be read
-        let audio = match sound_table(src, last) {
-            Ok(Some(offsets)) => sound(src, &description, &offsets, first).ok().flatten(),
-            _ => None,
+        let (audio, lost) = match sound_table(src, last) {
+            Ok(Some(offsets)) => sound(src, &description, &offsets, first),
+            Ok(None) => (None, None),
+            Err(_) => (None, Some(LostSound::All)),
         };
-        Ok(File { camera, frames, audio })
+        let off = |v: &Value| v["disableShadingMap"].as_bool() == Some(true);
+        let no_shading = off(&description) || off(&description["deviceSpecificProfile"]);
+        Ok(File { camera, frames, audio, lost, no_shading })
     }
 
     /// The camera's description.
@@ -350,6 +440,11 @@ impl File {
     /// The sound, when the file has sound this reader reads.
     pub fn audio(&self) -> Option<&Audio> {
         self.audio.as_ref()
+    }
+
+    /// What of the sound cannot be read, if anything.
+    pub fn lost_sound(&self) -> Option<LostSound> {
+        self.lost
     }
 
     /// How many frames the file holds.
@@ -376,13 +471,21 @@ impl File {
         if u64::from(width) * u64::from(height) > MAX_PIXELS {
             return Err(Error::Malformed("a frame that is too large"));
         }
+        let full =
+            |name: &str, side: u32| v[name].as_u64().filter(|s| (u64::from(side)..=u64::from(MAX_SIDE)).contains(s)).map_or(side, |s| s as u32);
+        let sensor = (full("originalWidth", width), full("originalHeight", height));
+        let binned = v["isBinned"].as_bool() == Some(true) && sensor.0 / 2 >= width && sensor.1 / 2 >= height;
         let info = FrameInfo {
+            sensor,
+            binned,
+            shading: (!self.no_shading).then(|| shading_map(&v)).flatten().map(std::sync::Arc::new),
             width,
             height,
             as_shot_neutral: numbers::<3>(&v["asShotNeutral"]).filter(|n| n.iter().all(|&v| v > 0.0)),
             black: levels(&v["dynamicBlackLevel"]),
             white: v["dynamicWhiteLevel"].as_f64().filter(|w| (1.0..=65535.0).contains(w)).map(|w| w as f32),
             compression: v["compressionType"].as_u64().unwrap_or(0),
+            orientation: v["orientation"].as_u64().filter(|o| *o <= 3).map(|o| o as u8),
         };
         Ok((at + 8, size, info))
     }

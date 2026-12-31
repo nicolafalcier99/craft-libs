@@ -144,7 +144,185 @@ fn a_real_recording_decodes() {
             let black = u64::from(info.black.unwrap_or(file.camera().black)[0] as u16);
             println!("frame {n} of {count}: {}x{}, mean {mean}, over white {over}", info.width, info.height);
             assert!(over == 0 && mean > black && (mean as f32) < white);
+            let shading = info.shading.expect("its lens shading map");
+            assert!(info.sensor.0 >= info.width && shading.gains.iter().all(|g| g.len() == (shading.columns * shading.rows) as usize));
         }
         assert!(file.audio().is_some_and(|a| !a.chunks.is_empty()), "sound");
     }
+}
+
+/// One 8 x 8 frame in a file whose camera says `camera` more and whose frame says `frame` more.
+fn described(camera: &str, frame: &str) -> File {
+    File::open(&clip(camera, frame)).expect("opens")
+}
+
+fn clip(camera: &str, frame: &str) -> Vec<u8> {
+    let head = format!("{}{camera}}}", CAMERA.strip_suffix('}').expect("an object"));
+    let mut w = Writer::new(&head);
+    let samples = picture(8, 8, 0);
+    let one = WriterFrame { time_nanos: START, width: 8, height: 8, samples: &samples, as_shot_neutral: [1.0; 3], legacy: false };
+    w.frame_with(&one, frame);
+    w.finish()
+}
+
+fn info(camera: &str, frame: &str) -> craft_media::mcraw::FrameInfo {
+    described(camera, frame).frame_info(&clip(camera, frame), 0).expect("a frame")
+}
+
+fn channel_map(channels: [f32; 4]) -> String {
+    let one = |g: f32| format!("[{g},{g},{g},{g},{g},{g}]");
+    format!(
+        r#""lensShadingMapWidth":3,"lensShadingMapHeight":2,"lensShadingMap":[{},{},{},{}]"#,
+        one(channels[0]),
+        one(channels[1]),
+        one(channels[2]),
+        one(channels[3])
+    )
+}
+
+#[test]
+fn a_frame_says_how_it_was_held_and_where_it_was_cut_from() {
+    let i = info("", r#""orientation":0,"originalWidth":16,"originalHeight":16,"isBinned":true"#);
+    assert_eq!((i.orientation, i.sensor, i.binned), (Some(0), (16, 16), true));
+    let i = info("", "");
+    assert_eq!((i.orientation, i.sensor, i.binned), (None, (8, 8), false));
+    // a code that is not one of the four, and a side smaller than the picture, say nothing
+    let i = info("", r#""orientation":5,"originalWidth":0,"originalHeight":12"#);
+    assert_eq!((i.orientation, i.sensor), (None, (8, 12)));
+}
+
+#[test]
+fn a_camera_says_how_its_sensor_is_mounted() {
+    let mounted = |more: &str| {
+        let f = described(more, "");
+        (f.camera().sensor_orientation, f.camera().front_facing)
+    };
+    assert_eq!(mounted(""), (None, false));
+    assert_eq!(mounted(r#","sensorOrientation":270,"lensFacing":0"#), (Some(270), true));
+    assert_eq!(mounted(r#","sensorOrientation":90,"lensFacing":1"#), (Some(90), false));
+    assert_eq!(mounted(r#","sensorOrientation":45"#), (None, false));
+}
+
+#[test]
+fn a_frame_carries_its_lens_shading_map() {
+    let i = info("", &channel_map([4.0, 3.0, 2.5, 2.0]));
+    let m = i.shading.expect("a map");
+    assert_eq!((m.columns, m.rows), (3, 2));
+    assert_eq!(m.gains.each_ref().map(|g| (g.len(), g[0])), [(6, 4.0), (6, 3.0), (6, 2.5), (6, 2.0)]);
+    assert!(info("", "").shading.is_none());
+}
+
+#[test]
+fn a_map_that_cannot_be_is_left_out_and_the_frame_still_reads() {
+    let good = channel_map([2.0; 4]);
+    let bad = [
+        channel_map([0.0, 2.0, 2.0, 2.0]),
+        channel_map([2.0, -3.0, 2.0, 2.0]),
+        channel_map([2.0, 2.0, 1e9, 2.0]),
+        channel_map([2.0, 2.0, 2.0, 0.5]),
+        good.replace(r#""lensShadingMapWidth":3"#, r#""lensShadingMapWidth":4"#),
+        good.replace(r#""lensShadingMapWidth":3"#, r#""lensShadingMapWidth":1"#),
+        good.replace(r#""lensShadingMapHeight":2"#, r#""lensShadingMapHeight":4000000000"#),
+        good.replace("[2,2,2,2,2,2]", "[2,2,2,2,2,null]"),
+        good.replace("[2,2,2,2,2,2]", r#""2""#),
+        r#""lensShadingMapWidth":3,"lensShadingMapHeight":2,"lensShadingMap":[[2,2,2,2,2,2]]"#.to_string(),
+    ];
+    for frame in bad {
+        let bytes = clip("", &frame);
+        let file = File::open(&bytes).expect("opens");
+        let (i, samples) = file.frame(&bytes, 0).expect("the picture reads");
+        assert!(i.shading.is_none(), "{frame}");
+        assert_eq!(samples.len(), 64);
+    }
+}
+
+fn one_frame(camera: &str, members: &str) -> Vec<u8> {
+    let mut w = Writer::new(camera);
+    let samples = picture(64, 4, 0);
+    w.frame_with(
+        &WriterFrame { time_nanos: START, width: 64, height: 4, samples: &samples, as_shot_neutral: [0.5, 1.0, 0.625], legacy: false },
+        members,
+    );
+    w.finish()
+}
+
+fn map(values: &str, points: usize) -> String {
+    let list = format!("[{}]", vec![values; points].join(","));
+    format!(
+        r#""originalWidth":80,"originalHeight":6,"lensShadingMapWidth":3,"lensShadingMapHeight":2,"lensShadingMap":[{list},{list},{list},{list}]"#
+    )
+}
+
+#[test]
+fn a_lens_shading_map_is_handed_out_only_when_it_is_whole_and_wanted() {
+    let read = |file: Vec<u8>| File::open(&file).expect("opens").frame_info(&file, 0).expect("described");
+    let info = read(one_frame(CAMERA, &map("2.5", 6)));
+    let shading = info.shading.expect("a map");
+    assert_eq!((shading.columns, shading.rows, shading.gains[3].len(), info.sensor), (3, 2, 6, (80, 6)));
+    for damaged in [map("2.5", 5), map("0.2", 6), map("40", 6), map("\"2\"", 6), map("null", 6)] {
+        assert!(read(one_frame(CAMERA, &damaged)).shading.is_none(), "{damaged}");
+    }
+    assert!(read(one_frame(CAMERA, "")).shading.is_none());
+    let off = CAMERA.replacen('{', r#"{"deviceSpecificProfile":{"disableShadingMap":true},"#, 1);
+    assert!(read(one_frame(&off, &map("2.5", 6))).shading.is_none(), "the file switches it off");
+}
+
+/// The offset of every sound piece's item, in the order written.
+fn sound_pieces(file: &[u8]) -> Vec<usize> {
+    let mut at = 8;
+    let mut found = Vec::new();
+    while at + 8 <= file.len() {
+        let number = |i: usize| u32::from_le_bytes([file[i], file[i + 1], file[i + 2], file[i + 3]]);
+        let (kind, size) = (number(at), number(at + 4) as usize);
+        if kind == 5 {
+            found.push(at);
+        }
+        if kind == 4 {
+            break;
+        }
+        at += 8 + size;
+    }
+    found
+}
+
+#[test]
+fn a_piece_of_sound_that_does_not_read_is_silent_and_the_rest_stays_in_step() {
+    use craft_media::mcraw::LostSound;
+    let file = made(64, 4, false, 2);
+    let pieces = sound_pieces(&file);
+    let whole = File::open(&file).expect("opens");
+    assert_eq!(whole.lost_sound(), None);
+    let starts: Vec<i64> = whole.audio().expect("sound").chunks.iter().map(|c| c.start).collect();
+    // a bad header: the second piece's item says it is something else
+    let mut damaged = file.clone();
+    damaged[pieces[1]] = 9;
+    let opened = File::open(&damaged).expect("opens");
+    let left: Vec<i64> = opened.audio().expect("the rest").chunks.iter().map(|c| c.start).collect();
+    assert_eq!(opened.lost_sound(), Some(LostSound::Pieces(1)));
+    assert_eq!(left, [starts[0], starts[2]]);
+    // from the end of the piece before to the start of the next: a gap in the recording cannot be told from it
+    assert_eq!(opened.audio().expect("the rest").lost, [(starts[0] + 1200, starts[2])]);
+    assert!(whole.audio().expect("sound").lost.is_empty());
+    // the last one: as long as the piece before it
+    let mut damaged = file.clone();
+    damaged[pieces[2]] = 9;
+    let opened = File::open(&damaged).expect("opens");
+    let end = starts[1] + 1200;
+    assert_eq!(opened.audio().expect("the rest").lost, [(end, end + 1200)]);
+    // a bad offset: the table's first entry points outside the file
+    let entry = file.windows(8).rposition(|w| w == (pieces[0] as u64).to_le_bytes()).expect("the table's entry");
+    let mut damaged = file.clone();
+    damaged[entry..entry + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+    let opened = File::open(&damaged).expect("opens");
+    assert_eq!(opened.lost_sound(), Some(LostSound::Pieces(1)));
+    let first = opened.audio().expect("the rest").chunks[0].start;
+    assert!(first > starts[0] && first < starts[2], "placed by its own time: {first}");
+    assert_eq!(opened.audio().expect("the rest").lost, [(0, first)]);
+    // a table that cannot be: nothing of the sound can be used, and it is said
+    let count = entry - 16;
+    let mut damaged = file.clone();
+    damaged[count..count + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+    let opened = File::open(&damaged).expect("pictures still open");
+    assert!(opened.audio().is_none());
+    assert_eq!(opened.lost_sound(), Some(LostSound::All));
 }

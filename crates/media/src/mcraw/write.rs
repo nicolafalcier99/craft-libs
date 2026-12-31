@@ -1,5 +1,5 @@
-//! Writing MCRAW files: what tests make their clips with. The layout is changed from `motioncam-decoder`
-//! (Apache-2.0, see the module above).
+//! Writing MCRAW files: what tests make their clips with.
+//! The layout is changed from `motioncam-decoder` (Apache-2.0, see the module above).
 
 use super::unpack::{CURRENT, LEGACY, pack_current, pack_legacy};
 use super::{AUDIO_DATA, AUDIO_DATA_METADATA, AUDIO_INDEX, BUFFER, BUFFER_INDEX, INDEX_MAGIC, MAGIC, METADATA};
@@ -45,13 +45,20 @@ impl Writer {
 
     /// Add one frame.
     pub fn frame(&mut self, f: &WriterFrame<'_>) {
+        self.frame_with(f, "");
+    }
+
+    /// [`frame`](Self::frame) whose description also holds `members` (JSON members, without braces).
+    pub fn frame_with(&mut self, f: &WriterFrame<'_>, members: &str) {
         self.frames.push((self.data.len() as u64, f.time_nanos));
         let (width, height) = (f.width as usize, f.height as usize);
         let picture = if f.legacy { pack_legacy(f.samples, width, height) } else { pack_current(f.samples, width, height) };
         self.item(BUFFER, &picture);
         let [r, g, b] = f.as_shot_neutral;
         let kind = if f.legacy { LEGACY } else { CURRENT };
-        let description = format!(r#"{{"width":{},"height":{},"compressionType":{kind},"asShotNeutral":[{r},{g},{b}]}}"#, f.width, f.height);
+        let comma = if members.is_empty() { "" } else { "," };
+        let description =
+            format!(r#"{{"width":{},"height":{},"compressionType":{kind},"asShotNeutral":[{r},{g},{b}]{comma}{members}}}"#, f.width, f.height);
         self.item(METADATA, description.as_bytes());
     }
 

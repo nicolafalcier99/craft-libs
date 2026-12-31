@@ -359,3 +359,6 @@ and both frame packings are taken from the maker's open reference decoder,
 ([licence](licenses/motioncam-decoder/LICENSE.txt)), read at commit `b931ec0e2466c8217c49f13df925531b78f76e33`. The Rust code is new and adds bounds on everything read. None
 of the third-party code in that repository's `thirdparty` folder was read or used. The tests in
 `crates/media/tests/mcraw.rs` make their own files; no recording is in this repository.
+The meaning of the `orientation` and `sensorOrientation` fields follows the names that
+[telemetry-parser](https://github.com/AdrianEddy/telemetry-parser) (Apache-2.0 or MIT) gives them; no code of it is
+copied.

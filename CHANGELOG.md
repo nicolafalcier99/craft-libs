@@ -8518,6 +8518,12 @@ Breaking (migrate as shown):
   frame packings, with bounds on everything read, and writes made files for tests. A change of the maker's Apache-2.0
   reference decoder; the licence and the notice are kept.
 
+### craft-media: MCRAW frames describe their lens shading, lost sound is said
+
+- A frame's description carries its lens shading map, how it was held and the size of the full sensor.
+- A piece of sound that does not read leaves a silent place instead of taking the whole sound with it;
+  `Audio::lost` says where.
+
 ## v0.1.0 — 2026-10-12
 
 First coordinated Git release of craft-libs. Applications can pin a named baseline instead of
