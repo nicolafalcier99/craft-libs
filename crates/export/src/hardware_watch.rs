@@ -1,12 +1,24 @@
 //! What an export tells its hardware encoder while it waits for the hardware: that the export was cancelled
-//! ([`with_cancel`]). And what the export says when that hardware stops answering ([`HARDWARE_SILENT`]).
+//! ([`with_cancel`]). And that the hardware stopped answering ([`note_hardware_silent`], [`HARDWARE_SILENT`]).
 
 use std::cell::RefCell;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The error of an export whose hardware encoder stopped answering.
 pub const HARDWARE_SILENT: &str = "The Mac's video encoder stopped answering. Restart the Mac before using hardware encoding again.";
+
+static SILENT: AtomicBool = AtomicBool::new(false);
+
+/// The computer's hardware encoder stopped answering, in this run or before it in the same boot.
+pub fn note_hardware_silent() {
+    SILENT.store(true, Ordering::SeqCst);
+}
+
+/// Whether [`note_hardware_silent`] was told.
+pub fn hardware_silent() -> bool {
+    SILENT.load(Ordering::SeqCst)
+}
 
 thread_local! {
     static CANCEL: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
