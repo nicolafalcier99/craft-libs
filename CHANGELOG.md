@@ -8512,9 +8512,10 @@ Breaking (migrate as shown):
 - A photo whose `clap` has a zero denominator is still refused with `Error::Malformed`, as an AVIF file is. A thumbnail
   with such a box is still passed over.
 
-### craft-ui-widgets: a segmented control can be framed
+### craft-ui-panels: a section title can carry a quiet detail
 
-- `Segmented::framed` lays the segments against each other with one line round them all, so an unpicked segment reads as a choice and not as loose text.
+- `Section::detail` puts a faint second half after a section's title, such as the kind of file it is about.
+  `TitleRow::plain_note` shows a note without its dot.
 
 ## v0.1.0 — 2026-10-12
 
