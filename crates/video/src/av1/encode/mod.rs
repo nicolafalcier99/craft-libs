@@ -813,6 +813,14 @@ mod level_tests {
         }
         assert_eq!(lowest_level(16_384, 16_384, 30, 1, None), None);
     }
+
+    /// Sizes and rates at the ends of the numbers get an answer, and a rate a hair over a limit is over it.
+    #[test]
+    fn a_huge_picture_or_a_rate_just_over_a_limit_is_answered() {
+        assert_eq!(lowest_level(u32::MAX, u32::MAX, 30, 1, None), None);
+        assert_eq!(lowest_level(512, 288, 30, 1, None), Some(0));
+        assert_eq!(lowest_level(512, 288, 30_000_001, 1_000_000, None), Some(1));
+    }
 }
 
 #[cfg(test)]
