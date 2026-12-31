@@ -819,7 +819,7 @@ mod size_tests {
     /// What a caller is told fits is what the encoder takes.
     #[test]
     fn size_fits_says_what_the_encoder_takes() {
-        for (w, h) in [(16, 16), (4096, 2304), (4096, 2368), (4000, 3000), (4098, 64), (5120, 2880)] {
+        for (w, h) in [(0, 0), (0, 64), (16, 16), (4096, 2304), (4096, 2368), (4000, 3000), (4098, 64), (5120, 2880)] {
             assert_eq!(size_fits(w, h), Encoder::new(EncoderConfig::new(w, h, 30, 1)).is_ok(), "{w}x{h}");
         }
     }

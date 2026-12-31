@@ -693,5 +693,7 @@ mod level_tests {
             assert!(limits.max_kbps >= u64::from(kbps.unwrap_or(0)));
         }
         assert_eq!(lowest_level(16_384, 16_384, 30, 1, None), None);
+        // a size that cannot be rounded up to whole coding blocks has no level
+        assert_eq!(lowest_level(u32::MAX, 16, 30, 1, None), None);
     }
 }
