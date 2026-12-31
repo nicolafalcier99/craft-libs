@@ -8512,10 +8512,11 @@ Breaking (migrate as shown):
 - A photo whose `clap` has a zero denominator is still refused with `Error::Malformed`, as an AVIF file is. A thumbnail
   with such a box is still passed over.
 
-### craft-timeline: a timecode field's drag step
+### craft-timeline: property rows show their sections
 
-- `TimecodeField::drag_step` sets how many frames a point of drag moves, for a format counted in frames too fine to
-  pick one by one, such as audio samples.
+- A group row of the property rows has a slightly darker fill in its list cell, so the sections read as such.
+- `PropertyRowInfo::within` marks a selected group weaker while the work is on one of its rows.
+- `RowItemStyle` gains the fields `group` and `within`.
 
 ## v0.1.0 — 2026-10-12
 
