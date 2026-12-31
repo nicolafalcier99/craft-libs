@@ -962,3 +962,6 @@ mod monitor_tests {
         assert_eq!(render(), Some(expected));
     }
 }
+
+#[cfg(test)]
+mod motion_blur_tests;
