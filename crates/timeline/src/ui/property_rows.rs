@@ -1130,11 +1130,11 @@ impl Component for RowItem<'_> {
         // A group and a selected row fill their list cell; the lane beside it keeps its keys' own marks, as the
         // separator does.
         let list = PaintShape::Rect(self.cell(&LIST).unwrap_or(row), CornerRadius::ZERO);
-        if matches!(self.info.kind, RowKind::Group { .. }) {
+        if matches!(self.info.kind, RowKind::Detail) {
             draw.fill(&list, style.group);
         }
         if self.info.selected {
-            draw.fill(&list, if self.info.within { style.within } else { style.selected });
+            draw.fill(&list, style.selected);
         }
         if self.info.separator_above {
             draw.fill(&PaintShape::Rect(self.separator(style.rule), CornerRadius::ZERO), style.accent);
