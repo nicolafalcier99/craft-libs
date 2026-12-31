@@ -284,3 +284,33 @@ fn a_half_covered_colour_far_from_the_screen_is_the_same_all_across_a_wide_frame
         assert!(p.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-4), "at {x}: {p:?} against {want:?}");
     }
 }
+
+/// White lettering over black with a soft rim: with Remove Fringe the rim of what stays takes the letter's brightness
+/// instead of keeping a dark ring, a solid pixel is not touched, and Key Out Brights does the same for dark on white.
+#[test]
+fn luma_key_remove_fringe_takes_the_backing_out_of_a_soft_rim() {
+    for invert in [false, true] {
+        let (fg, bg) = if invert { ([0.05, 0.05, 0.05], [1.0, 1.0, 1.0]) } else { ([0.9, 0.9, 0.9], [0.0, 0.0, 0.0]) };
+        let src = over(fg, bg, disc);
+        let run = |fringe: bool| {
+            let mut e = find_effect("luma_key").unwrap().instance();
+            e.param_mut("threshold").unwrap().value = ParamValue::Float(40.0);
+            e.param_mut("cutoff").unwrap().value = ParamValue::Float(20.0);
+            e.param_mut("invert").unwrap().value = ParamValue::Bool(invert);
+            e.param_mut("fringe").unwrap().value = ParamValue::Bool(fringe);
+            keyed(&src, &e)
+        };
+        let (plain, clean) = (run(false), run(true));
+        let want = lin(fg)[0];
+        // a rim pixel that stays in part: its own colour is the foreground's, with the backing taken out
+        let x = (48..W).find(|&x| (0.3..0.8).contains(&disc(x, 32))).unwrap();
+        let off = |i: &Image| {
+            let p = pixel(i, x, 32);
+            assert!(p[3] > 0.0, "the rim pixel is not emptied: {p:?}");
+            (p[0] / p[3] - want).abs()
+        };
+        assert!(off(&clean) < off(&plain) * 0.7, "invert {invert}: {} against {}", off(&clean), off(&plain));
+        assert!(pixel(&clean, 48, 32) == pixel(&src, 48, 32), "a solid pixel stays");
+        assert!(pixel(&clean, 2, 2)[3] == 0.0, "the backing goes");
+    }
+}

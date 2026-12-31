@@ -1,10 +1,15 @@
-//! Color Key's Remove Fringe: a key that solves its soft edge from the colours beside it.
+//! Remove Fringe of Color Key and Luma Key: a key that solves its soft edge from the colours beside it.
 //!
 //! A first matte says which pixels are surely kept and which surely removed. Their colours are
 //! gathered on a coarse grid and filled into every cell, which gives for each pixel what stays
 //! (F) and what goes (B) near it. Near both, a pixel's coverage is where its colour lies between
-//! the two in linear light, and the share of B is taken out of its colour. Values above white are
-//! never clamped. A pixel the solve leaves fully solid keeps its colour.
+//! the two, and the share of B is taken out of its colour. Values above white are never clamped. A
+//! pixel the solve leaves fully solid keeps its colour.
+//!
+//! Color Key solves in linear light. Luma Key solves in display values, has its own first matte and
+//! reaches farther. A colour off the line from B to F is neither divided nor mixed by Luma Key, and
+//! no pixel away from an edge is brightened. It takes a grey or muted colour with a brightness
+//! between Cutoff and Threshold near a brighter object for that object's soft edge.
 //!
 //! This solves a narrow soft edge, up to about a dozen pixels of the source. A wider one is only
 //! partly solved: from about 24 pixels on, its middle comes out much too solid and keeps the
@@ -16,17 +21,19 @@
 
 use std::sync::OnceLock;
 
-use filmcraft_color::{Matrix, linear_to_srgb, rgb_to_ycbcr, srgb_to_linear};
+use filmcraft_color::{Matrix, linear_to_srgb, luma709, rgb_to_ycbcr, srgb_to_linear};
 use filmcraft_frame::pool;
 use filmcraft_project::EffectInstance;
 use rayon::prelude::*;
 
 use crate::Image;
-use crate::effects::{FxCtx, color, f};
+use crate::effects::{FxCtx, b, color, f};
 
 /// The grid cell, and how far from the other side a colour still reaches, in pixels of the source.
 const CELL: f32 = 4.0;
 const REACH: f32 = 16.0;
+/// Luma Key's reach: the rim of lettering can be much wider than a screen's edge.
+const LUMA_REACH: f32 = 64.0;
 
 /// The first matte measures the distance to the picked colour in chroma; a white, black or grey
 /// pick has none, so brightness counts for it instead.
@@ -45,7 +52,47 @@ pub(crate) fn color_key(img: &mut Image, e: &EffectInstance, cx: &FxCtx) {
         let d = ((ycc[1] - key[1]).powi(2) + (ycc[2] - key[2]).powi(2)).sqrt() + (ycc[0] - key[0]).abs() * luma_weight;
         (((d - tol) / 0.01).clamp(0.0, 1.0), d)
     };
-    solve(img, backing, tol, cx.px_scale, first);
+    let look = Look { backing, tol, reach: REACH, px_scale: cx.px_scale, by_brightness: false };
+    solve(img, &look, first, |c| c, |c| c);
+}
+
+/// Luma Key with Remove Fringe. The first matte is the key's own ramp from Cutoff to Threshold on
+/// display luma, mirrored by Key Out Brights; what is removed is taken to be black, or white.
+pub(crate) fn luma_key(img: &mut Image, e: &EffectInstance, cx: &FxCtx) {
+    let th = f(e, "threshold", cx) / 100.0;
+    let cut = f(e, "cutoff", cx) / 100.0;
+    let invert = b(e, "invert");
+    let table = encode_table();
+    let backing = [if invert { 1.0 } else { 0.0 }; 3];
+    let look = Look { backing, tol: cut.max(0.02), reach: LUMA_REACH, px_scale: cx.px_scale, by_brightness: true };
+    let first = |c: [f32; 3]| {
+        let l = encode(table, luma709(c[0], c[1], c[2]).max(0.0));
+        let l = if invert { 1.0 - l } else { l };
+        // white and black can be a rounding away from exact: at the ends of the sliders they must
+        // still be surely kept or removed, or there is no edge to solve
+        let a = if l <= cut + 1e-4 {
+            0.0
+        } else if l >= th.max(cut + 1e-3) - 1e-4 {
+            1.0
+        } else {
+            (l - cut) / (th - cut).max(1e-3)
+        };
+        (a, l.max(0.0))
+    };
+    solve(img, &look, first, |c| c.map(|v| encode(table, v)), |c| c.map(srgb_to_linear));
+}
+
+/// What a key asks of the solve beyond its first matte.
+struct Look {
+    /// The colour taken to be behind where nothing near was surely removed, in the values solved in.
+    backing: [f32; 3],
+    /// The distance up to which the first matte removes.
+    tol: f32,
+    /// How far from the other side a colour still reaches, in pixels of the source.
+    reach: f32,
+    px_scale: f32,
+    /// Luma Key: the distance is brightness, and the edge is solved in display values.
+    by_brightness: bool,
 }
 
 /// The sRGB curve through a table over the square root, which a key can afford for every pixel.
@@ -289,9 +336,16 @@ enum Cell {
     Mixed,
 }
 
-/// `first` gives a pixel's first matte and its distance from the picked colour `backing`, which
-/// removes up to `tol`.
-fn solve(img: &mut Image, backing: [f32; 3], tol: f32, px_scale: f32, first: impl Fn([f32; 3]) -> (f32, f32) + Sync) {
+/// `first` gives a pixel's first matte and its distance from what is removed, from its colour in
+/// linear light; `into` and `out` turn that colour into the values the edge is solved in, and back.
+fn solve(
+    img: &mut Image,
+    look: &Look,
+    first: impl Fn([f32; 3]) -> (f32, f32) + Sync,
+    into: impl Fn([f32; 3]) -> [f32; 3] + Sync,
+    out: impl Fn([f32; 3]) -> [f32; 3] + Sync,
+) {
+    let &Look { backing, tol, reach, px_scale, by_brightness } = look;
     let (w, h) = (img.w, img.h);
     if w == 0 || h == 0 {
         return;
@@ -327,9 +381,9 @@ fn solve(img: &mut Image, backing: [f32; 3], tol: f32, px_scale: f32, first: imp
                         *m = a;
                         if a >= 1.0 {
                             // the colours farthest from the key say best what stays
-                            add(&mut stays, c, d.min(4.0).powi(4));
+                            add(&mut stays, into(c), d.min(4.0).powi(4));
                         } else if a <= 0.0 {
-                            add(&mut goes, c, (1.0 - d / tol).max(0.02).powi(2));
+                            add(&mut goes, into(c), (1.0 - d / tol).max(0.02).powi(2));
                         }
                     }
                     let (first_half, second_half) = sides.split_at_mut(5);
@@ -361,7 +415,7 @@ fn solve(img: &mut Image, backing: [f32; 3], tol: f32, px_scale: f32, first: imp
         pool::recycle_f32(cells);
         return;
     }
-    let reach = REACH * px_scale / cell as f32 + 1.0;
+    let reach = reach * px_scale / cell as f32 + 1.0;
     rayon::join(|| spread(&mut near_solid, cw, ch, reach), || spread(&mut near_removed, cw, ch, reach));
     let kinds: Vec<Cell> = sides
         .par_iter()
@@ -394,7 +448,7 @@ fn solve(img: &mut Image, backing: [f32; 3], tol: f32, px_scale: f32, first: imp
     let per_cell = 1.0 / cell as f32;
     // the coverage of one pixel; its colour is rewritten, its own coverage left as it was
     let pixel = |x: usize, y: usize, p: &mut [f32], m: f32| -> f32 {
-        let Some(v) = straight(p) else { return m };
+        let Some(linear) = straight(p) else { return m };
         let (gx, gy) = ((x as f32 + 0.5) * per_cell - 0.5, (y as f32 + 0.5) * per_cell - 0.5);
         let at = At::new(cw, ch, gx, gy);
         let band = (at.read(near_removed)[0].min(at.read(near_solid)[0]) * 2.0).min(1.0);
@@ -402,10 +456,13 @@ fn solve(img: &mut Image, backing: [f32; 3], tol: f32, px_scale: f32, first: imp
         if band <= 0.0 && (m >= 1.0 || m <= 0.0) {
             return m;
         }
+        let v = into(linear);
         let back = at.read(&goes.px);
         let back = if back[3] > 0.0 { [back[0], back[1], back[2]] } else { backing };
         let front = at.read(&stays.px);
         let mut a = m;
+        // where the colour lies along the line from B to F, and how much it is like a mix of the two
+        let (mut share, mut like) = (0.0, 1.0);
         if band > 0.0 && front[3] > 0.0 {
             let fb: [f32; 3] = std::array::from_fn(|k| front[k] - back[k]);
             let vb: [f32; 3] = std::array::from_fn(|k| v[k] - back[k]);
@@ -414,7 +471,8 @@ fn solve(img: &mut Image, backing: [f32; 3], tol: f32, px_scale: f32, first: imp
                 let s = ((vb[0] * fb[0] + vb[1] * fb[1] + vb[2] * fb[2]) / len).clamp(0.0, 1.0);
                 // how far the colour lies off the line from B to F: far off, it is something else
                 let off = ((0..3).map(|k| (vb[k] - s * fb[k]).powi(2)).sum::<f32>() / len).sqrt();
-                let like = 1.0 - smoothstep(0.12, 0.35, off);
+                like = 1.0 - smoothstep(0.12, 0.35, off);
+                share = s;
                 let s = ((s - 0.02) / 0.96).clamp(0.0, 1.0);
                 a = m + (s - m) * like * band;
             }
@@ -425,9 +483,24 @@ fn solve(img: &mut Image, backing: [f32; 3], tol: f32, px_scale: f32, first: imp
         }
         // a small coverage makes the division unsure, so near the edge it leans on what stays
         let lean = if front[3] > 0.0 { (1.0 - (a / 0.3).min(1.0)) * band } else { 0.0 };
+        let colour: [f32; 3] = std::array::from_fn(|k| {
+            let mut unmixed = ((v[k] - (1.0 - a) * back[k]) / a.max(1e-3)).max(0.0);
+            if !by_brightness {
+                return unmixed + (front[k] - unmixed) * lean;
+            }
+            // Display values turned linear make a large quotient far larger, which the matte does not
+            // take back. So the division stands only as far as the pixel is at an edge and its colour
+            // is like a mix, and it does not lift a channel far above what it was and what stays
+            if front[3] <= 0.0 {
+                return v[k];
+            }
+            unmixed = unmixed.min(v[k].max(front[k] * (share / a.max(1e-3)).max(1.0)));
+            let u = v[k] + (unmixed - v[k]) * band * like;
+            u + (front[k] - u) * lean * like
+        });
+        let colour = out(colour);
         for k in 0..3 {
-            let unmixed = ((v[k] - (1.0 - a) * back[k]) / a.max(1e-3)).max(0.0);
-            p[k] = (unmixed + (front[k] - unmixed) * lean) * p[3];
+            p[k] = colour[k] * p[3];
         }
         a
     };

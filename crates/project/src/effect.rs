@@ -1000,7 +1000,12 @@ fn build_effects() -> Vec<EffectDef> {
             "luma_key",
             "Luma Key",
             KEYING,
-            vec![f("threshold", "Threshold", 0.0, 0.0, 100.0, "%"), f("cutoff", "Cutoff", 0.0, 0.0, 100.0, "%"), b("invert", "Key Out Brights", false)],
+            vec![
+                f("threshold", "Threshold", 0.0, 0.0, 100.0, "%"),
+                f("cutoff", "Cutoff", 0.0, 0.0, 100.0, "%"),
+                b("invert", "Key Out Brights", false),
+                b("fringe", "Remove Fringe", false),
+            ],
         ),
         video(
             "four_color_gradient",

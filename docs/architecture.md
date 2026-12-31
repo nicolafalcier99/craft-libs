@@ -347,6 +347,10 @@ file ──► codecs (MP4/MOV, MKV, audio)        demux + decode, GOP-aware see
   about 24 pixels on the middle of an edge comes out much too solid and keeps the screen's colour. A
   thin part, also with the screen on both sides, can come out partly see-through when something much
   brighter is in the frame, even hundreds of pixels away.
+- **Luma Key edge.** With Remove Fringe on, Luma Key uses the same solve: its ramp from Cutoff to
+  Threshold is the first matte, the edge is solved in display values with black (or white, with Key
+  Out Brights) as what is behind, and colours reach 64 pixels. A grey or muted colour between the
+  two thresholds near a brighter object is taken for its soft edge and shown brighter.
 - **Compositor.** `render` is the reference for monitors, thumbnails and export. `render::plan`
   turns a frame into GPU layers, each with its opacity and blend mode. All 27 blend modes run on the
   GPU (`filmcraft-gpu`): Normal and Dissolve with fixed-function "over" blending, the others by
