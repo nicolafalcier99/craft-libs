@@ -23,6 +23,8 @@ Tick **Notify** to get a sound and a notification when the queue finishes.
 
 ## Formats
 
+**Edit Output Module…** near the top of the same menu opens one window with the format, rate, resize, crop, sound and the action after the render. A line over OK says what will be written. With several items selected, only what you change there goes to them. Taking **Lock Aspect** off keeps the size that was being written.
+
 The **Output Module:** menu lists the formats your build can export:
 
 | Menu entry               | File type                   |
