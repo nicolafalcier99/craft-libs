@@ -8512,10 +8512,10 @@ Breaking (migrate as shown):
 - A photo whose `clap` has a zero denominator is still refused with `Error::Malformed`, as an AVIF file is. A thumbnail
   with such a box is still passed over.
 
-### craft-timeline: the Pen tool has its own pointer
+### craft-ui-contract: black and white tool pointers are solid
 
-- With the Pen tool the timeline shows the pen pointer over clips, and the pen with a plus where a click on a value
-  line adds a key, in place of no pointer or a plain crosshair.
+- Under `DrawingCursorLook::Monochrome` a tool's pointer with an outline icon has a solid white body; before, the
+  picture behind showed through its inside.
 
 ## v0.1.0 — 2026-10-12
 
