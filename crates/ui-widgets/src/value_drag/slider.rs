@@ -7,7 +7,7 @@
 use super::track::{self, Along, Committed, Fill, MarkInk, MarkSpace, Marks, Press, Scale, SliderScale, ThumbRing, TrackFace, Travel};
 use crate::contract::{
     Access, Bind, BindMut, Common, Component, Cx, Edit as _, EditResponse, Focus as _, Input, MeasureCx, Numeric, PaintUi, PartsCx, Pointer as _,
-    Props, Remember as _, Role, Styled as _, Tooltip, Validity,
+    Props, Remember as _, Role, Styled as _, Tooltip, Validity, WordSetCx as _,
 };
 use crate::primitives::PaintShape;
 use crate::runtime::env::Label;
@@ -15,6 +15,7 @@ use crate::runtime::focus::{ActivateKeys, KeepKeys, KeyUse};
 use crate::runtime::keys::{ScalarKeyPolicy, ScalarRow, register_scalar};
 use crate::style::{ComponentStyle, FocusLook, StyleColor, StyleCx, SurfaceStyle, TextLook, TrackLook};
 use crate::text::NumberStepper;
+use crate::text::TextWords;
 use crate::text::number::{MOST_WHEEL_NOTCHES, ladder_steps, walk_notches};
 use craft_behavior::intent::{MoveMods, NavMove};
 use craft_behavior::nav::{StepResult, ValueAxes, WheelRule, step_value, wheel_notches};
@@ -67,6 +68,10 @@ pub struct SliderStyle {
     band: f32,
     /// The length a slider asks for along its axis. A horizontal one is shorter where a row shrinks it.
     pub length: f32,
+    /// The reference line.
+    pub reference: StyleColor,
+    /// The rule beside the reference line, which keeps it apart from a light track.
+    pub reference_edge: StyleColor,
     /// The lines at the ends of a trimmed span.
     pub trim: StyleColor,
     /// The knob of a `SliderThumb::Cap` or `SliderThumb::Tab`, filled in the accent while pressed.
@@ -157,6 +162,12 @@ pub struct Slider<'a> {
     #[style_key]
     #[prop]
     thumb: SliderThumb,
+    /// A slider of no one value reads "Mixed" to assistive technology.
+    says_mixed: bool,
+    /// A line across the track at this value, for a value to compare with (a camera's own): under the thumb, ruled off
+    /// the track on both sides. The thumb does not snap to it. A value outside the range is not shown.
+    #[prop(quantity = "value")]
+    reference: Option<f64>,
     /// The range's end and its start are the same value (a hue): a host that writes the end back as the start has not
     /// changed the value under a drag.
     #[prop(vis = "pub(crate)")]
@@ -326,6 +337,8 @@ impl<'a> Slider<'a> {
             fill: SliderFill::Start,
             hue: None,
             thumb: SliderThumb::Round,
+            says_mixed: false,
+            reference: None,
             wraps: false,
             marks: Marks::default(),
             fallback_marks: None,
@@ -359,6 +372,11 @@ impl<'a> Slider<'a> {
     pub(crate) fn delegated_scalar(mut self, policy: ScalarKeyPolicy) -> Self {
         self.key_policy = Some(policy);
         self.scalar_delegate = true;
+        self
+    }
+
+    pub(crate) fn says_mixed(mut self) -> Self {
+        self.says_mixed = true;
         self
     }
 
@@ -605,6 +623,8 @@ impl Component for Slider<'_> {
             band: cx.tokens.size.ramp.bar,
             length,
             trim: cx.color(cx.tokens.color.status.warn.text),
+            reference: cx.color(cx.tokens.color.text.normal),
+            reference_edge: cx.color(cx.tokens.color.surface.panel),
             cap,
             grip,
         }
@@ -928,7 +948,9 @@ impl Component for Slider<'_> {
     /// The app's words for the shown value when it gives them, else the value as the slider words it; `None` with no
     /// number to show.
     fn value_text(&self, cx: &Cx<'_, Self>) -> Option<String> {
-        let value = Self::number(cx)?;
+        let Some(value) = Self::number(cx) else {
+            return self.says_mixed.then(|| cx.env.resolve(&cx.words::<TextWords>().mixed).as_str().to_owned());
+        };
         match &self.value_text {
             Some(text) => Some(cx.env.resolve(text).as_str().to_owned()),
             None => self.word_value(&value, cx),
@@ -1021,6 +1043,17 @@ impl Component for Slider<'_> {
         }
         if let Some(span) = self.trim {
             track::paint_trim(&draw, span, &scale, along, thumb_cross, style.trim);
+        }
+        if let Some(at) = self.reference.filter(|at| (scale.min..=scale.max).contains(at)) {
+            let x = along.at(scale.position(at));
+            let middle = along.area.center();
+            let half = thumb_cross / 2.0;
+            let line = |width: f32| match along.axis {
+                Axis::X => Rect::from_center_size(Pos2::new(x, middle.y), Vec2::new(width, half * 2.0)),
+                _ => Rect::from_center_size(Pos2::new(middle.x, x), Vec2::new(half * 2.0, width)),
+            };
+            draw.fill(&PaintShape::Rect(line(4.0), Default::default()), style.reference_edge);
+            draw.fill(&PaintShape::Rect(line(2.0), Default::default()), style.reference);
         }
         let Some(centre) = position.map(|position| along.centre(position)) else { return };
         // A press anywhere on the slider moves the thumb, so hovering anywhere on it lights the thumb.

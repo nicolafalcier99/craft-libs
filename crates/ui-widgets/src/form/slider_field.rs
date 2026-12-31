@@ -229,6 +229,12 @@ pub struct SliderField<'a> {
     /// snap to the step as they do without it.
     #[prop]
     field_decimals: FieldDecimals,
+    /// A mixed number field shows the word "Mixed", not the dash ([`NumberField::mixed_word`]).
+    #[prop]
+    mixed_word: bool,
+    /// A value shown for comparison, as a line across the track ([`Slider::reference`]).
+    #[prop(quantity = "value")]
+    reference: Option<f64>,
     /// The change of one wheel notch over the slider where it is coarser than the step.
     #[prop(quantity = "step")]
     wheel_step: Option<f64>,
@@ -449,6 +455,8 @@ impl<'a> SliderField<'a> {
             short: false,
             typed_range: None,
             select_on_focus: false,
+            mixed_word: false,
+            reference: None,
             after_slider: AfterSlider::Stay,
             explicit_plus: false,
             whole_only: false,
@@ -570,6 +578,8 @@ impl<'a> SliderField<'a> {
             marks: self.marks.clone(),
             short: self.short,
             select_on_focus: self.select_on_focus,
+            mixed_word: self.mixed_word,
+            reference: self.reference,
             explicit_plus: self.explicit_plus,
             whole_only: self.whole_only,
             refuse_typed_decimal: self.refuse_typed_decimal,
@@ -628,6 +638,8 @@ struct Look {
     marks: Option<FieldMarks>,
     short: bool,
     select_on_focus: bool,
+    mixed_word: bool,
+    reference: Option<f64>,
     explicit_plus: bool,
     whole_only: bool,
     refuse_typed_decimal: bool,
@@ -683,6 +695,12 @@ impl Look {
             .pointer_modifiers(self.pointer_modifiers);
         let slider = match self.edit_target {
             Some(target) => slider.edit_target(target),
+            None => slider,
+        };
+        // a mixed slider has no thumb, and says the same word as its number field
+        let slider = if self.mixed_word && !self.blank { slider.says_mixed() } else { slider };
+        let slider = match self.reference {
+            Some(value) => slider.reference(value),
             None => slider,
         };
         let slider = match self.hue {
@@ -835,6 +853,7 @@ impl Look {
         let field = if let OffsetPrecision::Stored(places) = self.offset_precision { field.stored_offsets(places) } else { field };
         let field = if self.whole_steps { field.whole_steps() } else { field };
         let field = if self.select_on_focus { field.select_on_focus() } else { field };
+        let field = if self.mixed_word { field.mixed_word(true) } else { field };
         let field = if self.explicit_plus { field.explicit_plus() } else { field };
         let field = if self.whole_only { field.whole_only(true) } else { field };
         let field = if self.refuse_typed_decimal { field.refuse_typed_decimal(true) } else { field };
