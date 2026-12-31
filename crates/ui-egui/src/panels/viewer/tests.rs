@@ -671,3 +671,26 @@ fn a_point_of_a_layer_scaled_to_nothing_has_no_tangent_to_drag() {
     assert_eq!(drags(Mat3::IDENTITY), [true, true]);
     assert_eq!(drags(Mat3::scale(gv2(0.0, 1.0))), [false, false], "no pointer position maps back to the path");
 }
+
+/// A tilted layer's horizon can cut off one corner of a drag and none of the other points looked at.
+#[test]
+fn a_shape_drag_with_one_corner_past_the_horizon_makes_nothing() {
+    let mut session = effectcraft_engine::Session::default();
+    session.execute("comp.new", json!({"name": "Horizon", "width": 640, "height": 360, "duration": 4})).unwrap();
+    let lid = session.execute("layer.newShape", json!({"kind": "none"})).unwrap()["layer"].as_u64().unwrap();
+    session.execute("layer.setSwitch", json!({"layers": [lid], "switch": "threeD", "value": true})).unwrap();
+    session.execute("prop.set", json!({"layer": lid, "path": "transform/anchorPoint", "value": [0, 0, 0]})).unwrap();
+    session.execute("prop.set", json!({"layer": lid, "path": "transform/position", "value": [320, 180, 0]})).unwrap();
+    for axis in ["transform/rotationX", "transform/rotationY"] {
+        session.execute("prop.set", json!({"layer": lid, "path": axis, "value": 60})).unwrap();
+    }
+    session.execute("layer.select", json!({"layers": [lid]})).unwrap();
+    let mut app = EffectcraftApp::new(session);
+    let project = app.session.project.clone();
+    let cid = app.session.active_comp_id().unwrap();
+    let comp = project.comp(cid).unwrap();
+    let ectx = EvalCtx::new(&project, cid, comp, app.session.time());
+    shapes::create_shape(&mut app, &ectx, Tool::Rectangle, [20.0, 40.0], [100.0, 120.0], egui::Modifiers::NONE);
+    let layer = app.session.active_comp().unwrap().layers.first().unwrap();
+    assert!(layer.props.sub("contents").unwrap().groups().next().is_none(), "{}", app.ui.status);
+}
