@@ -531,6 +531,21 @@ mod tests {
     }
 
     #[test]
+    fn a_file_is_never_stamped_older_than_the_envelope() {
+        // schema 1 is the bare project: an envelope stamped 1 would be wrapped a second time on reading
+        let project = json!({"items": {}, "root": {}});
+        let thumb = Thumbnail::from_rgba8(2, 2, &[200u8; 2 * 2 * 4]).unwrap();
+        for version in [0, 1, 2] {
+            let plain = encode_at(&project, None::<&Value>, "test".into(), false, version);
+            let with = encode_with_thumbnail_at(&project, None::<&Value>, Some(&thumb), "test".into(), false, version);
+            for bytes in [plain, with] {
+                let (env, found) = decode::<Value>(&bytes).unwrap();
+                assert_eq!((found, env.project), (2, project.clone()), "asked for {version}");
+            }
+        }
+    }
+
+    #[test]
     fn legacy_and_current_envelopes_preserve_values() {
         let bare = json!({"version": 2, "items": {}, "root": {}, "extra": [1, 2]});
         assert_eq!(detect_version(&bare).unwrap(), 1);
