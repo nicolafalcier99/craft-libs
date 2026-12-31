@@ -909,6 +909,7 @@ mod tests {
         });
         for id in 0..(MAX_QUEUED_AFTER_ERROR as u32 * 4) {
             let frame = Arc::new(Frame::new(id, id as i32, 16, 16, ChromaFormat::C420, 4, 8, 8));
+            frame.publish_gray();
             decoder.out_queue.push_back(Output { frame, poc: id as i32, meta: meta.clone() });
         }
         decoder
@@ -947,6 +948,15 @@ mod tests {
         // a VPS NAL (type 32) with a truncated payload fails to parse
         assert!(decoder.decode(&[0, 0, 1, 0x40, 0x01, 0xFF], 0).is_err());
         assert_eq!(decoder.out_queue.len(), MAX_QUEUED_AFTER_ERROR);
+    }
+
+    #[test]
+    /// A damaged picture that the trim drops is still named.
+    fn a_damaged_picture_trimmed_off_the_queue_is_named() {
+        let mut decoder = decoder_with_full_queue();
+        decoder.out_queue[0].frame.set_damaged();
+        assert!(decoder.decode(&[0, 0, 1, 0x40, 0x01, 0xFF], 0).is_err());
+        assert_eq!(decoder.take_failed(), [0]);
     }
 
     #[test]
