@@ -309,3 +309,34 @@ fn an_insert_drag_is_not_held_back_by_a_selected_caption() {
     assert!((d.rect(&clip)[0] - shown).abs() < 1.5, "the preview showed it there");
     assert_eq!(d.caption_starts(), captions, "the caption is not carried by the drag");
 }
+
+/// An insert copy pulled past the start goes in there and pushes the original along.
+#[test]
+fn an_insert_copy_dragged_to_the_start_goes_in_there() {
+    let mut d = Driver::demo();
+    let ids = d.lay(&[("V1", 0.0)], 0.0);
+    let r = d.rect(&format!("timeline.clip.{}", ids[0]));
+    let from = egui::pos2((r[0] + r[2] / 2.0) as f32, (r[1] + r[3] / 2.0) as f32);
+    let option = egui::Modifiers { alt: true, ..Default::default() };
+    // Command (Control off macOS) joins once the drag is under way: held at the press it would toggle the clip
+    let held = egui::Modifiers { alt: true, command: true, mac_cmd: cfg!(target_os = "macos"), ctrl: !cfg!(target_os = "macos"), ..Default::default() };
+    let button = |pos, pressed, modifiers| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers };
+    let send = |d: &mut Driver, e: egui::Event| {
+        d.harness.input_mut().events.push(e);
+        d.frames(1);
+    };
+    let to = from - egui::vec2(100.0, 0.0);
+    send(&mut d, egui::Event::PointerMoved(from));
+    send(&mut d, egui::Event::ModifiersChanged(option));
+    send(&mut d, button(from, true, option));
+    send(&mut d, egui::Event::PointerMoved(from - egui::vec2(20.0, 0.0)));
+    send(&mut d, egui::Event::ModifiersChanged(held));
+    send(&mut d, egui::Event::PointerMoved(to));
+    d.frames(2);
+    send(&mut d, button(to, false, held));
+    send(&mut d, egui::Event::ModifiersChanged(Default::default()));
+    d.frames(3);
+    let spans = d.spans();
+    assert_eq!(spans.len(), 2, "the copy went in: {spans:?}");
+    assert_eq!(spans[&ids[0]].0, d.frame(4.0), "the original made room");
+}
