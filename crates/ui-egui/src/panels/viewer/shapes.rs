@@ -283,15 +283,20 @@ pub(super) fn create_shape(app: &mut EffectcraftApp, ectx: &EvalCtx, tool: Tool,
     // A point past the horizon of a tilted layer is nowhere on it.
     let at = |x: f64, y: f64| unproject(&inv, [x, y]);
     let (x0, x1, y0, y1) = (cx - w / 2.0, cx + w / 2.0, cy - h / 2.0, cy + h / 2.0);
-    let request = if d.target == ShapeTarget::Mask {
+    // All four corners, before either kind: a tilted layer's horizon can cut off one of them only.
+    let reachable = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].iter().all(|&(x, y)| at(x, y).is_some());
+    let request = if !reachable {
+        None
+    } else if d.target == ShapeTarget::Mask {
         // A mask on the selected layer, as the ghost showed.
         at(x0, y0).zip(at(x1, y1)).map(|(p0, p1)| {
             let rect = [p0[0].min(p1[0]), p0[1].min(p1[1]), (p1[0] - p0[0]).abs(), (p1[1] - p0[1]).abs()];
             ("layer.addMask", json!({"layer": id.0, "shape": kind, "rect": rect}))
         })
-    } else if let (Some(centre), Some(left), Some(right), Some(top), Some(bottom)) = (at(cx, cy), at(x0, cy), at(x1, cy), at(cx, y0), at(cx, y1)) {
+    } else if let (Some(left), Some(right), Some(top), Some(bottom)) = (at(x0, cy), at(x1, cy), at(cx, y0), at(cx, y1)) {
         // Into the shape layer's Contents as a new group. The size is measured across the box,
-        // which also holds through a perspective view.
+        // and the centre from the same middles, which also holds through a perspective view.
+        let centre = [(left[0] + right[0]) / 2.0, (top[1] + bottom[1]) / 2.0];
         let size = [(right[0] - left[0]).hypot(right[1] - left[1]), (bottom[0] - top[0]).hypot(bottom[1] - top[1])];
         Some(("shape.newShape", json!({"kind": kind, "layer": id.0, "space": "layer", "size": size, "position": centre})))
     } else {

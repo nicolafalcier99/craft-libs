@@ -140,6 +140,10 @@ fn nudge(app: &mut EffectcraftApp, ctx: &egui::Context, dir: &str) -> Result<Val
     let zoom = (app.ui.viewer.zoom.unwrap_or_else(|| crate::panels::viewer::last_fit(ctx)) * ctx.pixels_per_point()) as f64;
     let k = if zoom.is_finite() && zoom > 1e-6 { 1.0 / zoom } else { 1.0 };
     if let Some(&v) = st.selected_vertices.first() {
+        // One delta moves the selected points of every path, so each of their layers has to take it.
+        if st.selected_vertices.iter().any(|&other| vertex_delta(app, other, [x * k, y * k]).is_none()) {
+            return Ok(Value::Null);
+        }
         return match vertex_delta(app, v, [x * k, y * k]) {
             Some(d) => run_engine(app, ctx, "mask.moveVertices", json!({"delta": d})),
             None => Ok(Value::Null),
