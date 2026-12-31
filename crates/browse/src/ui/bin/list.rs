@@ -163,6 +163,7 @@ where
     let table = if list_thumb_zoom { table.thumb_zoom(state.settings.zoom as f32) } else { table };
     let table = if let Some(key) = reveal { table.reveal(key) } else { table };
     let table = if let Some(key) = super::key(prefix, "list") { table.automation_key(key) } else { table };
+    let env = Env::of(ui);
     let out = table.show_items(ui, &rows, &mut |key, icx| {
         let row = &rows.0[icx.at];
         let item = item_of(model, key);
@@ -180,7 +181,8 @@ where
             line = line.label_chip(color, item.label_name.clone().unwrap_or_default());
         }
         if let Some(tip) = item.tip.clone() {
-            line = line.tooltip(tip);
+            // said too where the row has a description of its own, as with a mark's name
+            line = line.description(env.view().resolve(&tip).as_str().to_owned()).tooltip(tip);
         }
         let row_key = prefix.zip(item_key).and_then(|(prefix, item_key)| super::key(Some(prefix), &item_key(key)));
         if let Some(row_key) = &row_key {
