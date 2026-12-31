@@ -332,3 +332,32 @@ fn a_large_job_cancel_glyph_is_larger_than_the_controls() {
     let (control, large) = (cancel_glyph_side(JobCancelGlyph::Control), cancel_glyph_side(JobCancelGlyph::Large));
     assert!(large > control, "the large cross ({large}) is larger than the control glyph ({control})");
 }
+
+/// In the narrow stacked column the state is read first, and a failure's reason is not cut off.
+#[trial]
+fn a_narrow_row_keeps_its_state_and_its_failure() {
+    let long = "The disk that holds the folder ran out of room";
+    let (mut fixture, _) = fixture(
+        vec![item(1, RenderStatus::encoding(0.4, Some(std::time::Duration::from_secs(15)))), item(2, RenderStatus::failed(long, None))],
+        RenderQueueStyle::Queue,
+        RenderQueueLook::Stacked,
+    );
+    fixture.room(vec2(300.0, 800.0)).settle();
+    let texts = fixture.texts();
+    let run = |start: &str| texts.iter().find(|run| run.text.starts_with(start)).unwrap_or_else(|| panic!("no {start}: {texts:?}"));
+    assert!(run("Encoding 40%").text.contains("15 s left"), "{texts:?}");
+    let failed = run("Failed: ");
+    assert!(!failed.elided && failed.text.contains(long), "{texts:?}");
+}
+
+/// A column too narrow for the three queue buttons puts them on further lines; none loses its words.
+#[trial]
+fn a_narrow_queue_keeps_its_buttons_words() {
+    let (mut fixture, _) = fixture(vec![item(1, RenderStatus::encoding(0.4, None))], RenderQueueStyle::Queue, RenderQueueLook::Stacked);
+    fixture.room(vec2(170.0, 500.0)).settle();
+    let texts = fixture.texts();
+    for words in ["Start Queue", "Stop", "Clear Finished"] {
+        let run = texts.iter().find(|run| run.text == words).unwrap_or_else(|| panic!("no {words}: {texts:?}"));
+        assert!(!run.elided, "{texts:?}");
+    }
+}
