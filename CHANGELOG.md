@@ -8512,13 +8512,13 @@ Breaking (migrate as shown):
 - A photo whose `clap` has a zero denominator is still refused with `Error::Malformed`, as an AVIF file is. A thumbnail
   with such a box is still passed over.
 
-### craft-fcproj-format: schema v23 for the slopes of keyframe curves, and writing an older version
+### craft-video: ask which HEVC or AV1 level frames need, and whether AV1 takes a size
 
-- Schema v23: a keyframe may keep the slope of its limbs (`in_slope`, `out_slope`, `split`). The migration changes nothing.
-  Builds that read up to v22 refuse such a file and name both versions.
-- `encode_at` and `encode_with_thumbnail_at` write the envelope with an older schema number, for a project that uses nothing added since. `encode` is
-  unchanged in what it writes apart from the number.
-- Files of v22 and later are parsed as they are, without the step through a JSON tree.
+- `hevc::lowest_level` and `av1::lowest_level` (new) give the level an encoder with none set writes,
+  and `level_limits` what a level allows, so an app can grey out levels that would label a stream falsely.
+- `av1::size_fits` (new) says whether the AV1 encoder takes a picture size. `av1::lowest_level` answers `None` where
+  no level fits (the encoder writes 31). A rate a fraction over a level's limit now gets the next level; otherwise
+  the encoders' output is unchanged.
 
 ## v0.1.0 — 2026-10-12
 
