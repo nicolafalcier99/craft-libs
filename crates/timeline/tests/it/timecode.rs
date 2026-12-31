@@ -36,6 +36,30 @@ fn a_drag_on_a_timecode_field_moves_the_time() {
     assert!(time(&mut fixture) > start(), "a drag to the right moved the time on");
 }
 
+/// How far one drag to the right moves a field whose drag moves `step` frames a point.
+fn dragged_by(step: u32) -> Tick {
+    let time = std::rc::Rc::new(std::cell::Cell::new(start()));
+    let shown = time.clone();
+    let mut fixture = Fixture::new(move |ui: &mut Ui| {
+        let field = TimecodeField::new("Time", shown.get(), TimeFormat::timecode(FrameRate::FPS_30)).drag_step(step).show(ui);
+        if let Some(&value) = field.edit.as_ref().and_then(craft_behavior::EditEvent::value) {
+            shown.set(value);
+        }
+    });
+    fixture.settle();
+    let target = fixture.by_role(Role::SPIN_BUTTON).first().copied().expect("the field");
+    fixture.drag(&target, Vec2::new(20.0, 0.0));
+    fixture.settle();
+    time.get() - start()
+}
+
+/// A format counted in frames too fine to pick one by one (audio samples) asks for more frames a point of drag.
+#[trial]
+fn a_drag_step_moves_that_many_frames_a_point() {
+    let (one, ten) = (dragged_by(1), dragged_by(10));
+    assert!(one > Tick::ZERO && ten > Tick(one.0 * 5), "ten frames a point go much further: {one:?} {ten:?}");
+}
+
 #[trial]
 fn left_on_the_selected_timecode_starts_from_its_last_digit() {
     let mut fixture = fixture();
