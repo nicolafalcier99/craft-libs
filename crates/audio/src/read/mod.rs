@@ -342,6 +342,16 @@ impl<'a> Decoder<'a> {
         }
     }
 
+    /// The stretches, in frames from the start, that blocks returned since the last call gave as
+    /// concealment of a failed packet. Empty for files read through symphonia.
+    pub fn take_damaged(&mut self) -> Vec<std::ops::Range<u64>> {
+        match &mut self.inner {
+            Inner::Native(n) => n.take_damaged(),
+            #[cfg(feature = "symphonia")]
+            Inner::Symph(_) => Vec::new(),
+        }
+    }
+
     /// Continue decoding from frame `frame` (samples per channel from the start); the next block
     /// starts exactly there. Returns the frame decoding resumes at.
     pub fn seek(&mut self, frame: u64) -> Result<u64> {
