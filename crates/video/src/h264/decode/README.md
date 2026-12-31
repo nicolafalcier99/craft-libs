@@ -274,6 +274,9 @@ file (any supported format, samples above 8 bits as 16-bit little-endian); `H264
   references are replaced by other references.
 - A lost reference picture is not an error to the decoder. `GapWatch` tells it from the slice headers (a step in
   `frame_num` other than one, where the stream allows no gaps).
+- A picture with a slice that cannot be decoded is left out of the output (pictures predicted from it are not):
+  `Decoder::take_failed` gives their `pts`. `Decoder::leave_failed_pictures_out` stops `decode` from returning such a
+  picture's error from a later call.
 - No SIMD intrinsics (the hot loops are written to auto-vectorise); CABAC residual decoding is
   inherently serial and now dominates.
 
