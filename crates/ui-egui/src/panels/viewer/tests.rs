@@ -690,7 +690,7 @@ fn a_shape_drag_with_one_corner_past_the_horizon_makes_nothing() {
     let cid = app.session.active_comp_id().unwrap();
     let comp = project.comp(cid).unwrap();
     let ectx = EvalCtx::new(&project, cid, comp, app.session.time());
-    shapes::create_shape(&mut app, &ectx, Tool::Rect, [20.0, 40.0], [100.0, 120.0], egui::Modifiers::NONE);
+    shapes::create_shape(&mut app, &ectx, Tool::Rectangle, [20.0, 40.0], [100.0, 120.0], egui::Modifiers::NONE);
     let layer = app.session.active_comp().unwrap().layers.first().unwrap();
     assert!(layer.props.sub("contents").unwrap().groups().next().is_none(), "{}", app.ui.status);
 }
