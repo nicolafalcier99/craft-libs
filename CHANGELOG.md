@@ -8537,6 +8537,12 @@ Breaking (migrate as shown):
 - `av1::size_fits` (new) says whether the AV1 encoder takes a picture size. `av1::lowest_level` answers `None` where
   no level fits (the encoder writes 31). A rate a fraction over a level's limit now gets the next level; otherwise
   the encoders' output is unchanged.
+### craft-ui-widgets, craft-behavior: a disabled entry of a Select can give its reason in the open list
+
+- `Select::reasons_in_rows`: the reason of a disabled entry stands under its name, once over neighbours that share it,
+  and the list keys stop on the entry. It is read with its reason, and neither Enter nor a press picks it.
+- `DisplayOrder::stands` and `NavOutline::stands` say where a move can stop. By default that is where `enabled` is true.
+- A chosen option that is grey stands on the selection's fill in that fill's ink, so it can be read.
 
 ## v0.1.0 — 2026-10-12
 
