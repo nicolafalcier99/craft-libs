@@ -8535,6 +8535,12 @@ Breaking (migrate as shown):
 - `hevc::lowest_level` and `av1::lowest_level` (new) give the level an encoder with none set writes,
   and `level_limits` what a level allows, so an app can grey out levels that would label a stream falsely.
 - `av1::size_fits` (new) says whether the AV1 encoder takes a picture size. The encoders' output is unchanged.
+### craft-ui-widgets, craft-behavior: a disabled entry of a Select can give its reason in the open list
+
+- `Select::reasons_in_rows`: the reason of a disabled entry stands under its name, once over neighbours that share it,
+  and the list keys stop on the entry. It is read with its reason, and neither Enter nor a press picks it.
+- `DisplayOrder::stands` and `NavOutline::stands` say where a move can stop. By default that is where `enabled` is true.
+- A chosen option that is grey stands on the selection's fill in that fill's ink, so it can be read.
 
 ## v0.1.0 — 2026-10-12
 
