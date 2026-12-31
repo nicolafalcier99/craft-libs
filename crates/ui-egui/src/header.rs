@@ -198,16 +198,13 @@ fn tool_slot(app: &mut EffectcraftApp, ui: &mut egui::Ui, p: &egui::Painter, si:
         && let Err(e) = crate::menus::invoke(app, ui.ctx(), "layer.centerAnchor", json!({}))
     {
         app.ui.status = e;
-    } else if resp.double_clicked() && !modified && !prev_modified {
-        match create_on_double_click(app, cur) {
-            Ok(Some((id, params))) => {
-                if let Err(e) = crate::menus::invoke(app, ui.ctx(), id, params) {
-                    app.ui.status = e;
-                }
-            }
-            Ok(None) => {}
-            Err(e) => app.ui.status = e,
-        }
+    } else if resp.double_clicked()
+        && !modified
+        && !prev_modified
+        && let Some((id, params)) = create_on_double_click(app, cur)
+        && let Err(e) = crate::menus::invoke(app, ui.ctx(), id, params)
+    {
+        app.ui.status = e;
     }
     if slot_click {
         ui.data_mut(|d| d.insert_temp(prev_mod_id, modified));
@@ -497,13 +494,11 @@ fn workspace_tabs(app: &mut EffectcraftApp, ui: &mut egui::Ui, p: &egui::Painter
 /// After Effects (#1072): a text layer from the Type tools; from the shape tools, a shape that
 /// fills the comp — into the selected shape layer's Contents, as a mask on the selected layer
 /// (any non-shape layer, or Tool Creates Mask), or as a new shape layer when neither applies.
-/// `Ok(None)` for a tool that creates nothing; `Err` (the status line's text) when the layer to
-/// draw on is seen edge-on, scaled to nothing, or the box reaches past its horizon.
-fn create_on_double_click(app: &EffectcraftApp, tool: Tool) -> Result<Option<(&'static str, serde_json::Value)>, String> {
+fn create_on_double_click(app: &EffectcraftApp, tool: Tool) -> Option<(&'static str, serde_json::Value)> {
     match tool {
         // `invoke` turns empty params into an insertion point in the comp centre that starts
         // editing (#866), which is what double-clicking the Type tool should do.
-        Tool::Type | Tool::TypeVertical => Ok(Some(("layer.newText", json!({})))),
+        Tool::Type | Tool::TypeVertical => Some(("layer.newText", json!({}))),
         Tool::Rectangle | Tool::RoundedRect | Tool::Ellipse | Tool::Polygon | Tool::Star => {
             let kind = match tool {
                 Tool::Rectangle => "rect",
@@ -514,7 +509,7 @@ fn create_on_double_click(app: &EffectcraftApp, tool: Tool) -> Result<Option<(&'
             };
             // Without a comp the command still runs and reports its error on the status line.
             let Some(comp) = app.session.active_comp() else {
-                return Ok(Some(("shape.newShape", json!({"kind": kind}))));
+                return Some(("shape.newShape", json!({"kind": kind})));
             };
             let (cw, ch) = (comp.width as f64, comp.height as f64);
             // Rectangles and ellipses fill the comp; a Polystar's Outer Radius is half the comp
@@ -523,38 +518,27 @@ fn create_on_double_click(app: &EffectcraftApp, tool: Tool) -> Result<Option<(&'
             // A mask on the selected layer: any non-shape layer (the tool switches to Mask by
             // itself), or a shape layer while Tool Creates Mask is on — as dragging does.
             let sel = app.session.state.selected_layers.first().copied().and_then(|id| comp.layer(id));
-            let mask = sel.filter(|l| l.source.is_av() && (app.session.state.shape_tool.creates_mask || !matches!(l.source, LayerSource::Shape)));
-            // Else into the selected shape layer's Contents, else a new shape layer (the engine's
-            // own target), painted with the Tools bar's Fill and Stroke.
-            let new_shape = Ok(Some(("shape.newShape", json!({"kind": kind, "size": [w, h]}))));
-            let into = || effectcraft_engine::commands::shape_tool::selected_shape_target(&app.session, comp).and_then(|id| comp.layer(id));
-            let Some(l) = mask.or_else(into) else { return new_shape };
-            let Some(cid) = app.session.active_comp_id() else { return Ok(None) };
-            let ctx = effectcraft_engine::commands::expr_tools::eval_ctx(&app.session, cid, comp, app.session.time());
-            let (x0, y0, x1, y1) = (cw / 2.0 - w / 2.0, ch / 2.0 - h / 2.0, cw / 2.0 + w / 2.0, ch / 2.0 + h / 2.0);
-            let corners = [gv2(x0, y0), gv2(x1, y0), gv2(x1, y1), gv2(x0, y1)];
-            // Every corner must land on the layer in front of the camera (`w` above 0): past the
-            // layer's horizon a point maps to its mirror image.
-            let inv = crate::panels::viewer::drag_inverse(&ctx.layer_to_comp(l).0).filter(|inv| {
-                let [_, _, [a, b, c]] = inv.0;
-                corners.iter().all(|p| a * p.x + b * p.y + c > 0.0)
-            });
-            let Some(inv) = inv else { return Err(tr("Nothing drawn: the layer is seen edge-on or scaled to nothing.").to_string()) };
-            if mask.is_none() {
-                return new_shape;
+            if let Some(l) = sel.filter(|l| l.source.is_av() && (app.session.state.shape_tool.creates_mask || !matches!(l.source, LayerSource::Shape))) {
+                // The box in layer space, so a moved, scaled or rotated layer still gets a
+                // comp-filling mask: all four corners are mapped, and their bounds are the
+                // smallest axis-aligned box around the comp box.
+                let ctx = effectcraft_engine::render::EvalCtx::new(&app.session.project, app.session.active_comp_id()?, comp, app.session.time());
+                let inv = ctx.layer_to_comp(l).0.inverse().unwrap_or(effectcraft_engine::geom::Mat3::IDENTITY);
+                let (x0, y0, x1, y1) = (cw / 2.0 - w / 2.0, ch / 2.0 - h / 2.0, cw / 2.0 + w / 2.0, ch / 2.0 + h / 2.0);
+                let pts = [gv2(x0, y0), gv2(x1, y0), gv2(x1, y1), gv2(x0, y1)].map(|p| inv.apply(p));
+                let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+                for p in pts {
+                    lo = [lo[0].min(p.x), lo[1].min(p.y)];
+                    hi = [hi[0].max(p.x), hi[1].max(p.y)];
+                }
+                let rect = [lo[0], lo[1], hi[0] - lo[0], hi[1] - lo[1]];
+                return Some(("layer.addMask", json!({"layer": l.id.0, "shape": kind, "rect": rect})));
             }
-            // The box in layer space, so a moved, scaled or rotated layer still gets a
-            // comp-filling mask: all four corners are mapped, and their bounds are the
-            // smallest axis-aligned box around the comp box.
-            let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-            for p in corners.map(|p| inv.apply(p)) {
-                lo = [lo[0].min(p.x), lo[1].min(p.y)];
-                hi = [hi[0].max(p.x), hi[1].max(p.y)];
-            }
-            let rect = [lo[0], lo[1], hi[0] - lo[0], hi[1] - lo[1]];
-            Ok(Some(("layer.addMask", json!({"layer": l.id.0, "shape": kind, "rect": rect}))))
+            // Into the selected shape layer's Contents, else a new shape layer (the engine's own
+            // target), painted with the Tools bar's Fill and Stroke.
+            Some(("shape.newShape", json!({"kind": kind, "size": [w, h]})))
         }
-        _ => Ok(None),
+        _ => None,
     }
 }
 
