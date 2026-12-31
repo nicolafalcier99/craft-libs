@@ -176,8 +176,8 @@ fn has_clip_or_caption_selection(s: &Session) -> std::result::Result<(), String>
         gap_closable(s)
     }
 }
-/// When only a gap is selected (Clear and Ripple Delete then close it), why it won't close: a
-/// sync-locked track with a clip in the way greys the commands out instead of failing silently (#2960).
+/// When only a gap is selected (Clear and Ripple Delete then close it), why it won't close:
+/// clips that would land on each other grey the commands out instead of failing silently (#2960).
 fn gap_closable(s: &Session) -> std::result::Result<(), String> {
     let (Some(g), true, true) = (s.state.gap_selection, s.state.selection.is_empty(), s.state.caption_selection.is_empty()) else {
         return Ok(());
@@ -652,27 +652,29 @@ fn resolve_effect_alias(name: &str) -> Option<&'static str> {
 
 /// Effect by id or display name. Names shared by several definitions ("Invert", "Volume",
 /// "Channel Volume") resolve to an applicable (non-intrinsic) effect whose kind matches the
-/// target clips' tracks.
-fn resolve_effect_name(s: &Session, p: &Value, name: &str) -> Option<&'static filmcraft_project::EffectDef> {
+/// target clips' tracks. A clip on a locked track does not count, unless every target is on one.
+/// With the effect comes whether the clips chose it, because its name is shared.
+fn resolve_effect_name(s: &Session, p: &Value, name: &str) -> Option<(&'static filmcraft_project::EffectDef, bool)> {
     if let Some(d) = filmcraft_project::find_effect(name) {
-        return Some(d);
+        return Some((d, false));
     }
     if let Some(alias_id) = resolve_effect_alias(name)
         && let Some(d) = filmcraft_project::find_effect(alias_id)
     {
-        return Some(d);
+        return Some((d, false));
     }
     let n = name.to_ascii_lowercase();
     let cands: Vec<_> = filmcraft_project::effect_defs().iter().filter(|e| e.name.to_ascii_lowercase() == n).collect();
     if cands.len() <= 1 {
-        return cands.first().copied().or_else(|| filmcraft_project::find_effect(&n));
+        return cands.first().copied().or_else(|| filmcraft_project::find_effect(&n)).map(|d| (d, false));
     }
     let on_audio = s.active_sequence().is_some_and(|q| {
         let clips = clips_p(s, p);
+        let clips = unlocked_effect_targets(s, &clips).unwrap_or(clips);
         !clips.is_empty() && clips.iter().all(|c| q.find_item(*c).and_then(|(t, _)| q.track(t)).is_some_and(|t| t.kind == TrackKind::Audio))
     });
     let want = if on_audio { filmcraft_project::EffectKind::Audio } else { filmcraft_project::EffectKind::Video };
-    cands.iter().find(|d| !d.intrinsic && d.kind == want).or_else(|| cands.iter().find(|d| !d.intrinsic)).or(cands.first()).copied()
+    cands.iter().find(|d| !d.intrinsic && d.kind == want).or_else(|| cands.iter().find(|d| !d.intrinsic)).or(cands.first()).map(|d| (*d, true))
 }
 
 pub(crate) fn clips_p(s: &Session, p: &Value) -> Vec<ClipId> {
@@ -1012,6 +1014,27 @@ fn slip_delta_p(s: &Session, p: &Value) -> Tick {
         .map(Tick)
         .or_else(|| p.get("deltaFrames").and_then(Value::as_i64).map(|f| s.sequence_rate().tick_of(f)))
         .unwrap_or_default()
+}
+
+/// Refuses a clip id the sequence does not hold, as `effects.remove` does. For ids the caller named.
+pub(crate) fn refuse_unknown_clips(s: &Session, clips: &[ClipId]) -> Result<()> {
+    match clips.iter().find(|c| s.active_sequence().is_none_or(|q| q.find_item(**c).is_none())) {
+        Some(c) => Err(edit::EditError::NoItem(*c).into()),
+        None => Ok(()),
+    }
+}
+
+/// The clips of `clips` an effect command may change: all but those on a locked track (a clip the
+/// sequence does not hold is not locked and stays). With only locked
+/// clips the command is refused, as `timeline.trim` refuses a locked clip, so a locked track keeps
+/// its effects as they are while a mixed selection still changes its unlocked clips.
+pub fn unlocked_effect_targets(s: &Session, clips: &[ClipId]) -> Result<Vec<ClipId>> {
+    let locked = |c: &ClipId| s.active_sequence().is_some_and(|q| q.find_item(*c).is_some_and(|(t, _)| q.track(t).is_some_and(|tr| tr.locked)));
+    let open: Vec<ClipId> = clips.iter().copied().filter(|c| !locked(c)).collect();
+    if open.is_empty() && !clips.is_empty() {
+        return Err(edit::EditError::Locked.into());
+    }
+    Ok(open)
 }
 
 /// Clips an audio effect should land on: audio ids as given, plus the linked audio of any video
@@ -1966,14 +1989,19 @@ pub(crate) fn source_range(s: &Session) -> Option<(ItemId, TimeRange)> {
 fn edit_at_source(s: &mut Session, insert: bool) -> Result<Value> {
     let (item, range) = source_range(s).ok_or_else(|| EngineError::Other("no source clip".into()))?;
     let seq = s.active_sequence().ok_or(EngineError::NoSequence)?;
-    // Three-point editing: sequence In wins over the playhead.
-    let at = seq.mark_in.unwrap_or(s.playhead());
+    let (mark_in, mark_out) = (seq.mark_in, seq.mark_out);
     let tg = s.targeting();
     let label = if insert { "Insert" } else { "Overwrite" };
     // split points: each channel takes its own range, offset by the difference of the In points;
     // without them both are the ordinary range at `at`
     let (vr, ar) = crate::sequence_tools::split_source_ranges(s, item, range)?;
     let base = vr.start.min(ar.start);
+    // the ranges the edit places: a channel with no stream or no patched destination places nothing,
+    // and a sequence that edits in as its clips places the picture's range on both
+    let (has_video, has_audio) = s.project.source_streams(item);
+    let as_clips = s.state.sequences_as_clips && s.project.item(item).and_then(|i| i.as_sequence()).is_some_and(|q| q.multicam.is_none());
+    let placed = [(has_video && tg.video_dest.is_some()).then_some(vr), (has_audio && tg.audio_dest.is_some()).then_some(if as_clips { vr } else { ar })];
+    let at = source_edit_start(s, mark_in, mark_out, base, &placed);
     let (vat, aat) = (at + (vr.start - base), at + (ar.start - base));
     let ids =
         place_item(s, ItemPlacement { item, range: vr, at: vat, vdest: tg.video_dest, adest: tg.audio_dest, insert, label, audio_split: Some((ar, aat)) })?;
@@ -1983,6 +2011,25 @@ fn edit_at_source(s: &mut Session, insert: bool) -> Result<Value> {
         s.set_playhead(s.sequence_rate().snap_nearest(end));
     }
     Ok(json!({"clips": ids.iter().map(|c| c.0).collect::<Vec<_>>()}))
+}
+
+/// Where a source edit starts in the active sequence (three-point editing): the sequence In wins
+/// over the playhead, and a sequence Out alone back-times the edit, so the channel that reaches
+/// furthest of the `placed` source ranges ends at the end of the Out frame. `base` is the source
+/// time placed at the edit's start (the earlier split In). A back-timed edit starts no earlier than
+/// the sequence.
+fn source_edit_start(s: &Session, mark_in: Option<Tick>, mark_out: Option<Tick>, base: Tick, placed: &[Option<TimeRange>]) -> Tick {
+    let rate = s.sequence_rate();
+    match (mark_in, marked_end(mark_out, rate)) {
+        (Some(i), _) => i,
+        (None, Some(end)) => {
+            // how far past the edit's start a channel ends: its split offset, and its length as a
+            // clip gets it (whole sequence frames, at least one)
+            let reach = |r: &TimeRange| r.start - base + rate.snap_nearest(r.duration).max(rate.frame_duration());
+            (end - placed.iter().flatten().map(reach).max().unwrap_or(Tick::ZERO)).max(Tick::ZERO)
+        }
+        (None, None) => s.playhead(),
+    }
 }
 
 /// Where clips just placed in the active sequence end: the end of the edit that placed them.
@@ -2523,6 +2570,8 @@ fn build() -> Vec<CommandSpec> {
                     None => s.state.selection.clone(),
                 };
                 let caps = if clips_and_captions_selected(s, p) { s.state.caption_selection.clone() } else { Default::default() };
+                // a caption the user has selected too goes because of that
+                let others: Vec<ClipId> = caption_ids(s).into_iter().filter(|c| !caps.contains(c)).collect();
                 s.edit_sequence("Ripple Delete", |q, _, st| {
                     let spans = edit::ripple_delete_items(q, &sel)?;
                     if st.ripple_sequence_markers {
@@ -2564,6 +2613,7 @@ fn build() -> Vec<CommandSpec> {
                     }
                 }
             }
+            let captions = caption_ids(s);
             s.edit_sequence("Ripple Delete Head Frame", |q, ctx, st| {
                 for (_, members) in &groups {
                     let live: Vec<(ClipId, Tick, Tick)> = members.iter().filter_map(|c| q.find_item(*c).map(|(_, i)| (*c, i.start, i.duration))).collect();
@@ -4033,7 +4083,7 @@ fn build() -> Vec<CommandSpec> {
         // ================= Effects =================
         cmd!("effects.apply", "Apply Effect", [], None, r#"{"clips":[id]?,"effect":"gaussian_blur|Gaussian Blur|…"}"#, has_seq, |s, p| {
             let name = str_p(p, "effect").ok_or_else(|| bad("effects.apply", "need `effect`"))?;
-            let def = resolve_effect_name(s, p, name).ok_or_else(|| bad("effects.apply", format!("unknown effect `{name}`")))?;
+            let (def, by_clips) = resolve_effect_name(s, p, name).ok_or_else(|| bad("effects.apply", format!("unknown effect `{name}`")))?;
             if filmcraft_project::graphic::is_layer_id(def.id) {
                 return Err(bad("effects.apply", "graphic layers are added with graphics.newText / graphics.newShape"));
             }
@@ -4046,13 +4096,19 @@ fn build() -> Vec<CommandSpec> {
             if clips.is_empty() {
                 return Err(bad("effects.apply", "select clips first"));
             }
+            if p.get("clips").is_some_and(Value::is_array) || clip_p(p, "clip").is_some() {
+                refuse_unknown_clips(s, &clips)?;
+            }
             let is_audio = def.kind == filmcraft_project::EffectKind::Audio;
+            // A locked clip had no part in what a shared name means, so the effect does not reach sound through it either.
+            let clips = if by_clips { unlocked_effect_targets(s, &clips)? } else { clips };
             // Audio effects belong on audio clips. A video clip in an A/V pair is retargeted to
             // its linked audio so double-click / drop on the picture still applies Parametric EQ.
             let clips = if is_audio { audio_effect_targets(s, &clips) } else { clips };
             if clips.is_empty() {
                 return Err(bad("effects.apply", "audio effects need an audio clip (or a video clip with linked audio)"));
             }
+            let clips = unlocked_effect_targets(s, &clips)?;
             let (fw, fh) = s.active_sequence().map(|q| (q.settings.width, q.settings.height)).unwrap_or((1920, 1080));
             let label = format!("Apply {}", def.name);
             // standard effects run on the clip's source picture, so "auto" points (the centre) are
@@ -4095,6 +4151,7 @@ fn build() -> Vec<CommandSpec> {
         cmd!("effects.remove", "Remove Effect", [], None, r#"{"clip":id,"index":n}"#, has_seq, |s, p| {
             let c = clip_p(p, "clip").ok_or_else(|| bad("effects.remove", "need `clip`"))?;
             let idx = u64_p(p, "index").ok_or_else(|| bad("effects.remove", "need `index`"))? as usize;
+            unlocked_effect_targets(s, &[c])?;
             // the selected effect: where it is, and its selection once the effect at `idx` is gone
             let effects = s.active_sequence().and_then(|q| q.find_item(c)).map(|(_, it)| it.effects.clone()).unwrap_or_default();
             let sel = s.state.selected_effect.clone().filter(|e| e.clip == c).and_then(|e| e.index(&effects));
@@ -4140,6 +4197,7 @@ fn build() -> Vec<CommandSpec> {
             has_seq,
             |s, p| {
                 let c = clip_p(p, "clip").ok_or_else(|| bad("effects.setParam", "need `clip`"))?;
+                unlocked_effect_targets(s, &[c])?;
                 let pid = str_p(p, "param").ok_or_else(|| bad("effects.setParam", "need `param`"))?.to_string();
                 let val = p.get("value").cloned().ok_or_else(|| bad("effects.setParam", "need `value`"))?;
                 let eff = p.get("effect").cloned().unwrap_or(json!("motion"));
@@ -5770,6 +5828,21 @@ fn close_gap(s: &mut Session, tr: TrackId, t: Tick) -> Result<()> {
         }
         Ok(())
     })
+}
+
+/// Every caption of the active sequence.
+fn caption_ids(s: &Session) -> Vec<ClipId> {
+    s.active_sequence().map(|q| q.caption_tracks.iter().flat_map(|t| &t.captions).map(|c| c.id).collect()).unwrap_or_default()
+}
+
+/// Tells the user how many of `captions` an edit that closed time has removed, if any.
+fn tell_removed_captions(s: &mut Session, captions: &[ClipId]) {
+    let left: std::collections::HashSet<ClipId> = caption_ids(s).into_iter().collect();
+    let removed = captions.iter().filter(|c| !left.contains(c)).count();
+    if removed > 0 {
+        s.log.push(crate::panels::Level::Info, "app", format!("{removed} caption{} removed", if removed == 1 { "" } else { "s" }));
+        s.events.push(crate::Event::CaptionsRemoved(removed));
+    }
 }
 
 /// `sequence.setTransition`: edit an applied transition (Effect Controls, the Timeline): its

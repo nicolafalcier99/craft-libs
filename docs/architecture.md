@@ -153,6 +153,9 @@ EffectInstance
 - **Project files** (`.fcproj`) are the project serialised as JSON. Saves are atomic: write a
   temporary sibling file, then rename it over the target.
 
+An effect or preset dragged onto one of the selected Timeline clips goes to the whole selection, which stays selected;
+dropped on a clip outside it, it goes to that clip alone and selects it. A transition goes on the edge under the pointer.
+
 ## 4. Command system (`filmcraft-engine`)
 
 ```rust
@@ -472,6 +475,8 @@ Mix:  bus sum → pre-fader inserts → fader → meter → post-fader inserts �
   `mixer.recordStop` each stream is thinned and written as **clip keyframes** (Volume `level`,
   Panner `balance`, in media time) into every clip it covers, with boundary keyframes that keep the
   clip's values outside the range; one undo step for the whole pass.
+- **Effect editors during a drag.** An insert editor that closes while a number is dragged (another sequence opens)
+  takes the drag back (`mixer.release {cancel: true}`), so no value stays held over later playback.
 - **Track Mixer view.** The panel's dock panel menu has Show/Hide Tracks (`mixer.showHideTracks`)
   and Meter Input(s) Only (`mixer.meterInputOnly`, a toggle command: record-armed tracks meter the
   voice-over input). The transport's record button runs `voiceover.recordToggle`.
