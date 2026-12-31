@@ -1,4 +1,5 @@
-//! Effects dragged from the Effects panel onto a Timeline clip on a locked track, or with its linked sound on one.
+//! Effects dragged from the Effects panel onto a Timeline clip: locked tracks, linked sound and
+//! the selection.
 
 use crate::support::{Drive, Launch, driver};
 use filmcraft_project::ClipId;
@@ -55,6 +56,37 @@ fn an_effect_dropped_on_a_locked_clip_changes_nothing() {
     d.exec("timeline.setTrack", json!({"track": "V1", "locked": false}));
     d.drop_on("gaussian_blur", clip);
     assert_eq!(d.count(clip, "gaussian_blur"), 1, "the unlocked clip takes the effect");
+}
+
+/// A drop on one of the selected clips applies to the whole selection and keeps it; a drop on a clip outside it applies
+/// to that clip alone and selects it.
+#[test]
+fn an_effect_dropped_on_a_selected_clip_lands_on_the_whole_selection() {
+    let mut d = Driver::demo();
+    let seq = d.exec("sequence.inspect", json!({}));
+    let ids: Vec<u64> = seq["video"][0]["items"].as_array().expect("V1 clips").iter().filter_map(|c| c["clip"].as_u64()).collect();
+    let [c, a, b, ..] = ids[..] else { panic!("V1 holds at least three clips: {ids:?}") };
+    d.ok("ui.panel.show", json!({"panel": "Effects"}));
+    d.ok("ui.set", json!({"effectsSearch": "Gaussian Blur"}));
+    d.exec("timeline.select", json!({"clips": [a, b]}));
+    let selected = d.app().session.state.selection.clone();
+    assert!(selected.contains(&ClipId(a)) && selected.contains(&ClipId(b)));
+    for id in [a, b, c] {
+        assert_eq!(d.count(id, "gaussian_blur"), 0);
+    }
+
+    d.drop_on("gaussian_blur", b);
+    assert_eq!(d.count(b, "gaussian_blur"), 1, "on the clip under the pointer");
+    assert_eq!(d.count(a, "gaussian_blur"), d.count(b, "gaussian_blur"), "on the other selected clip too");
+    assert_eq!(d.app().session.state.selection, selected, "the selection stays");
+
+    // a clip outside the selection gets it alone and becomes the selection
+    d.drop_on("gaussian_blur", c);
+    assert_eq!(d.count(c, "gaussian_blur"), 1);
+    assert_eq!(d.count(a, "gaussian_blur"), 1, "the earlier selection is left alone");
+    assert_eq!(d.count(b, "gaussian_blur"), 1, "the earlier selection is left alone");
+    let now = &d.app().session.state.selection;
+    assert!(now.contains(&ClipId(c)) && !now.contains(&ClipId(a)) && !now.contains(&ClipId(b)), "{now:?}");
 }
 
 /// The first picture on V1 with sound linked to it, that sound, and its track ("A1").

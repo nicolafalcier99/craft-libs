@@ -153,6 +153,9 @@ EffectInstance
 - **Project files** (`.fcproj`) are the project serialised as JSON. Saves are atomic: write a
   temporary sibling file, then rename it over the target.
 
+An effect or preset dragged onto one of the selected Timeline clips goes to the whole selection, which stays selected;
+dropped on a clip outside it, it goes to that clip alone and selects it. A transition goes on the edge under the pointer.
+
 ## 4. Command system (`filmcraft-engine`)
 
 ```rust

@@ -533,8 +533,11 @@ fn apply_template(app: &mut FilmcraftApp, spot: &Spot, template: &str) {
     }
 }
 
+/// Applies a dropped effect or preset to the clip under the pointer and selects that clip; dropped on one of the
+/// selected clips, it goes to the whole selection, as a double-click on its row does, and the selection stays. A
+/// transition goes on the edge under the pointer.
 fn apply_effect(app: &mut FilmcraftApp, spot: &Spot, effect: &str) {
-    let (clip, transition) = {
+    let (clip, whole, transition) = {
         let Some(seq) = app.session.active_sequence() else { return };
         let Some(l) = landing(seq, spot) else { return };
         let transition = if transition_kind(effect).is_some() {
@@ -543,18 +546,21 @@ fn apply_effect(app: &mut FilmcraftApp, spot: &Spot, effect: &str) {
         } else {
             None
         };
-        (l.clip, transition)
+        let whole = transition.is_none() && app.session.state.selection.contains(&l.clip);
+        (l.clip, whole, transition)
     };
+    let clips: Vec<u64> = if whole { app.session.state.selection.iter().map(|c| c.0).collect() } else { vec![clip.0] };
     let result = if let Some(name) = effect.strip_prefix("preset:") {
-        app.session.execute("presets.apply", json!({"preset": name, "clips": [clip.0]}))
+        app.session.execute("presets.apply", json!({"preset": name, "clips": clips}))
     } else if let Some(name) = effect.strip_prefix(crate::drag::LUMETRI_PRESET_PREFIX) {
-        app.session.execute("lumetri.applyPreset", json!({"name": name, "clips": [clip.0]}))
+        app.session.execute("lumetri.applyPreset", json!({"name": name, "clips": clips}))
     } else if let Some((command, params)) = transition {
         app.session.execute(command, params)
     } else {
-        app.session.execute("effects.apply", json!({"effect": effect, "clips": [clip.0]}))
+        app.session.execute("effects.apply", json!({"effect": effect, "clips": clips}))
     };
     match result {
+        Ok(_) if whole => {}
         Ok(_) => {
             if let Err(e) = app.session.execute("timeline.select", json!({"clips": [clip.0]})) {
                 fail(app, e);
