@@ -37,6 +37,8 @@ use crate::commands::{CommandSpec, always, bad, bool_p, f64_p, has_seq, str_p, t
 use crate::{EngineError, Event, Result, Session};
 
 mod bin;
+mod running;
+pub use running::{RunningExport, exports_running, stop_exports_and_wait};
 
 pub const FILE_FORMAT: &str = "filmcraft.export-presets";
 const LIBRARY_FILE: &str = "export-presets.json";

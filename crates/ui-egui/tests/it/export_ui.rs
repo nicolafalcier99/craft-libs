@@ -837,3 +837,72 @@ fn the_export_range_follows_the_sequence_marks() {
     d.frames(2);
     assert_eq!(d.app().ui.export.range, "inOut");
 }
+
+/// The window is asked to close (Cmd+Q, its close button). Whether the app held it.
+fn request_close(d: &mut Driver) -> bool {
+    d.harness.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
+    d.frames(1);
+    let viewport = d.harness.output().viewport_output.get(&egui::ViewportId::ROOT);
+    let held = viewport.is_some_and(|v| v.commands.contains(&egui::ViewportCommand::CancelClose));
+    d.frames(4);
+    held
+}
+
+/// An export that runs until it is told to stop.
+fn running_export(d: &mut Driver) -> filmcraft_engine::Job {
+    let job = filmcraft_engine::Job::new(9000, "Export clip.wav".into(), filmcraft_engine::JobKind::Export);
+    d.app().session.jobs.push(job.clone());
+    job
+}
+
+#[test]
+fn closing_during_an_export_asks_first() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut d = Driver::new("quit-running");
+    let job = running_export(&mut d);
+    // and there is something to save
+    let clip = d.app().session.active_sequence().unwrap().video_tracks[0].items[0].id;
+    d.exec("timeline.select", json!({"clips": [clip.0]}));
+    d.exec("edit.label.yellow", json!({}));
+    assert!(d.app().session.is_dirty());
+    assert!(request_close(&mut d), "the window stays");
+    assert!(d.has("export.quit.ok"));
+    assert!(d.harness.query_all_by_label_contains("Export clip.wav: 0 % done.").next().is_some());
+    d.snapshot("export-quit");
+    d.click("export.quit.cancel");
+    assert!(!d.has("export.quit.ok") && !job.progress.cancel.load(Relaxed), "it goes on");
+    // Enter keeps it too
+    assert!(request_close(&mut d));
+    d.ok("ui.key", json!({"key": "Enter"}));
+    d.frames(4);
+    assert!(!d.has("export.quit.ok") && !job.progress.cancel.load(Relaxed));
+
+    assert!(request_close(&mut d));
+    let (progress, result) = (job.progress.clone(), job.result.clone());
+    let ends = std::thread::spawn(move || {
+        for _ in 0..2000 {
+            if progress.cancel.load(Relaxed) {
+                *result.lock().unwrap() = Some(Err("cancelled".into()));
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    });
+    d.click("export.quit.ok");
+    ends.join().unwrap();
+    assert!(job.progress.cancel.load(Relaxed), "the export is stopped");
+    assert!(d.harness.query_all_by_label_contains("Save changes to").next().is_some(), "then the question about saving");
+}
+
+#[test]
+fn the_quit_question_closes_with_the_export() {
+    let mut d = Driver::new("quit-ended");
+    let job = running_export(&mut d);
+    assert!(request_close(&mut d));
+    assert!(d.has("export.quit.ok"));
+    *job.result.lock().unwrap() = Some(Err("done".into()));
+    d.frames(4);
+    assert!(!d.has("export.quit.ok") && !d.app().quit_confirmed, "nothing left to stop, and the app stays");
+    request_close(&mut d);
+    assert!(!d.has("export.quit.ok"), "with no export running quitting asks nothing of this");
+}

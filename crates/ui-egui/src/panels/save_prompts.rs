@@ -149,15 +149,31 @@ pub(crate) fn waiting_to_create(app: &FilmcraftApp, request: &Arc<new_project::R
     app.save_prompt.as_ref().is_some_and(|prompt| matches!(&prompt.after, After::Create(held) if Arc::ptr_eq(held, request)))
 }
 
-/// Holds a window close until the save decision is answered.
+/// Holds a window close until a running export and the unsaved changes have been decided about.
 pub(crate) fn intercept_quit(app: &mut FilmcraftApp, ctx: &egui::Context) -> bool {
-    if app.quit_confirmed || !app.session.is_dirty() {
+    if app.quit_confirmed {
+        return false;
+    }
+    // an export that runs is lost by quitting: asked first
+    if super::export_quit::hold(app, ctx) {
+        return true;
+    }
+    if !app.session.is_dirty() {
         return false;
     }
     if !app.save_prompt.as_ref().is_some_and(|p| p.after == After::Quit) {
         ask(app, ctx, After::Quit);
     }
     true
+}
+
+/// Quit, asking about unsaved changes first: what follows an earlier question that held the window.
+pub(crate) fn quit(app: &mut FilmcraftApp, ctx: &egui::Context) {
+    if app.session.is_dirty() {
+        ask(app, ctx, After::Quit);
+    } else {
+        finish(app, ctx, After::Quit, false);
+    }
 }
 
 fn retry(app: &mut FilmcraftApp, ctx: &egui::Context, mut prompt: SavePrompt, reason: Option<String>) {
