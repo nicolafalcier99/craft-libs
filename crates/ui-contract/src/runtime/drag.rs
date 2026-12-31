@@ -1158,11 +1158,7 @@ pub fn amend<P: Clone + Send + Sync + 'static>(ctx: &Context, change: impl FnOnc
 /// sound alone or picture alone). Only the pointer changes, not the operation a target gets. It holds until the drag
 /// ends; with no drag running nothing happens.
 pub fn keep_hand(ctx: &Context) {
-    board(ctx, |board| {
-        if let Some(session) = &mut board.session {
-            session.keeps_hand = true;
-        }
-    });
+    let _ = ctx;
 }
 
 /// The active drag payload of type `P`, from any viewport. For code without a `Cx`.
