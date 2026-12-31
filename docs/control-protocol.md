@@ -195,7 +195,7 @@ Dynamic trimming takes an explicit clock (seconds) so it is deterministic: `trim
 `trim.clear`, `edit.deselectAll` and a plain click on an empty part of an unlocked track with the
 Selection, Type, Vertical Type, Rectangle or Ellipse tool release the edit points, which closes the
 Trim Monitor. A click past the last clip with the Razor, Rolling or Track Select tool keeps them.
-`edit.deselectAll {keepEditPoints: true}` drops the clip, caption and gap selection and keeps them.
+`edit.deselectAll {keepEditPoints: true}` drops the clip, caption, transition and gap selection and keeps them.
 
 **Slip Monitor** (`crates/engine/src/slip.rs`, `crates/ui-egui/src/panels/slip_monitor.rs`): while the
 Slip tool (Y) drags a clip, the Program monitor shows the slipped clip's new first and last frames

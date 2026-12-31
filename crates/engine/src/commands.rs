@@ -2451,6 +2451,7 @@ fn build() -> Vec<CommandSpec> {
         cmd!("edit.deselectAll", "Deselect All", ["Edit"], Some("Cmd+Shift+A"), r#"{"keepEditPoints":bool?}"#, always, |s, p| {
             s.state.selection.clear();
             s.state.caption_selection.clear();
+            s.state.transition_selection.clear();
             s.state.gap_selection = None;
             if !bool_p(p, "keepEditPoints").unwrap_or(false) {
                 release_edit_points(s);
