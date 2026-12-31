@@ -8512,12 +8512,10 @@ Breaking (migrate as shown):
 - A photo whose `clap` has a zero denominator is still refused with `Error::Malformed`, as an AVIF file is. A thumbnail
   with such a box is still passed over.
 
-### craft-ui-contract: Space after a click runs the window's command
+### craft-ui-contract: black and white tool pointers are solid
 
-- A control that a pointer press focused leaves a plain Space to the command the window's keymap runs with it (a video
-  editor's Play), instead of being pressed a second time. A control the keyboard or a request focused keeps its Space,
-  and so do collections, text fields, recorders, modal layers and menus.
-- `craft-timeline`: property rows leave Space to the app.
+- Under `DrawingCursorLook::Monochrome` a tool's pointer with an outline icon has a solid white body; before, the
+  picture behind showed through its inside.
 
 ## v0.1.0 — 2026-10-12
 
