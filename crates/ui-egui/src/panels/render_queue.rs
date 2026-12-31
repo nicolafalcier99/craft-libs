@@ -51,6 +51,16 @@ pub fn utc_stamp(unix: u64) -> String {
     format!("{y:04}-{}", t.format("%m-%d %H:%M:%S"))
 }
 
+/// Twirl item `id` open, so its settings show.
+pub(crate) fn open_item(ctx: &egui::Context, id: u64) {
+    ctx.data_mut(|d| {
+        let (open, _) = d.get_temp_mut_or_insert_with::<(Vec<u64>, Option<u64>)>(egui::Id::unique("rq-ui"), Default::default);
+        if !open.contains(&id) {
+            open.push(id);
+        }
+    });
+}
+
 /// A queue item's row: its click area, keyboard focus and accessibility node.
 fn row_id(item: u64) -> egui::Id {
     egui::Id::unique(("rq-row", item))
@@ -783,6 +793,49 @@ fn log_dropdown(app: &mut EffectcraftApp, ui: &mut egui::Ui, row: &ItemRow, it: 
 }
 
 /// Where an item row's expanded line is drawn.
+/// A further output module of an open item, on its own line: what it makes, the file's name and
+/// Remove. `number` counts from 1, the first module, so these start at 2.
+fn extra_module_line(
+    app: &mut EffectcraftApp,
+    ui: &mut egui::Ui,
+    row: &ItemRow,
+    it: &RenderQueueItem,
+    number: usize,
+    (label_x, field_x): (f32, f32),
+    actions: &mut Vec<Action>,
+) {
+    let ItemRow { lp, list, r, n, rendering, .. } = *row;
+    let t = app.tokens;
+    let Some(module) = number.checked_sub(2).and_then(|k| it.extra_outputs.get(k)) else { return };
+    let aid = format!("renderQueue.item.{n}.module.{number}");
+    let label = tr_args("Output Module {}:", &[&number]);
+    lp.text(pos2(label_x, r.center().y), Align2::LEFT_CENTER, &label, Tokens::ui(11.5), t.text_dim);
+    let mut as_item = it.clone();
+    as_item.output = module.clone();
+    let path = app.session.resolve_output(&as_item).unwrap_or_else(|| "Not yet specified".into());
+    let file = std::path::Path::new(&path).file_name().map_or_else(|| path.clone(), |f| f.to_string_lossy().into_owned());
+    let made = format!("{file} · {}", module.summary());
+    let remove = Rect::from_min_size(pos2(r.max.x - 82.0, r.min.y + 3.0), vec2(74.0, ROW_H - 6.0));
+    let cell = Rect::from_min_max(pos2(field_x, r.min.y), pos2((remove.min.x - 10.0).max(field_x), r.max.y));
+    lp.with_clip_rect(cell.intersect(list)).text(pos2(cell.min.x, r.center().y), Align2::LEFT_CENTER, &made, Tokens::ui(11.5), t.text);
+    let whole = format!("{label} {made}");
+    let id = egui::Id::unique(("rq-module", it.id, number));
+    ui.interact(cell, id, Sense::hover()).on_hover_text(format!("{whole}\n{path}"));
+    a11y::readout(ui, id, cell, &whole);
+    app.auto.add(&aid, cell, &whole);
+    let word = tr("Remove");
+    let resp = ui.add_enabled_ui(!rendering, |ui| widgets::text_button(ui, remove, word, false, &t, id.with("remove"))).inner;
+    a11y::button(&resp, &tr_args("Remove Output Module {}", &[&number]), !rendering);
+    if resp.clicked() && !rendering {
+        actions.push(("render.removeOutputModule", json!({"item": it.id, "module": number})));
+        // The button goes with its line: the keyboard goes back to the item.
+        if widgets::by_keyboard(ui) {
+            a11y::focus_next_pass(ui.ctx(), "rq", row_id(it.id));
+        }
+    }
+    app.auto.add(&format!("{aid}.remove"), remove, word);
+}
+
 #[derive(Clone, Copy)]
 struct ItemRow<'a> {
     lp: &'a egui::Painter,
@@ -1232,6 +1285,13 @@ pub fn show(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect) {
                 continue;
             }
             output_to(app, ui, &ItemRow { lp: &lp, list, r, n, rendering, picked: &picked }, it, dd.max.x, &mut editing, &mut actions);
+        }
+        for number in 2..it.extra_outputs.len() + 2 {
+            let r = Rect::from_min_size(pos2(list.min.x, y), vec2(list.width(), ROW_H));
+            y += ROW_H;
+            lp.rect_filled(r, 0.0, t.panel_bg);
+            let line = ItemRow { lp: &lp, list, r, n, rendering, picked: &picked };
+            extra_module_line(app, ui, &line, it, number, (cx_num - 6.0, ix + 70.0), &mut actions);
         }
     }
     let content = y + scroll.offset - list.min.y;
