@@ -294,6 +294,9 @@ fn ink_likeness(film: Film, got: &Grey, right: &Grey) -> f64 {
         }
     }
     let mse = sum / n.max(1) as f64;
+    if !mse.is_finite() {
+        return 0.0;
+    }
     if mse <= 0.0 { 99.0 } else { (10.0 * (255.0f64 * 255.0 / mse).log10()).min(99.0) }
 }
 

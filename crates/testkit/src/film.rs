@@ -205,16 +205,24 @@ impl Grey {
         }
     }
 
-    /// Likeness to `other` in decibels (peak signal to noise); 99 for equal pictures.
+    /// Likeness to `other` in decibels (peak signal to noise); 99 for equal pictures, 0 where there is nothing to
+    /// compare: pictures of different or no size, or with values that are no numbers.
     pub fn likeness(&self, other: &Grey, part: Part) -> f64 {
         let (l, t, r, b) = self.part(part);
+        let whole = |g: &Grey| (g.w, g.h) == (self.w, self.h) && g.px.len() == g.w * g.h;
+        if r <= l || b <= t || !whole(self) || !whole(other) {
+            return 0.0;
+        }
         let mut sum = 0.0;
         for y in t..b {
             for x in l..r {
                 sum += f64::from(self.at(x, y) - other.at(x, y)).powi(2);
             }
         }
-        let mse = sum / ((r - l) * (b - t)).max(1) as f64;
+        let mse = sum / ((r - l) * (b - t)) as f64;
+        if !mse.is_finite() {
+            return 0.0;
+        }
         if mse <= 0.0 { 99.0 } else { (10.0 * (255.0f64 * 255.0 / mse).log10()).min(99.0) }
     }
 
@@ -284,4 +292,21 @@ pub fn pulse(values: &[f64], rate: f64, hertz: f64) -> f64 {
         im += (v - mean) * a.sin();
     }
     2.0 * re.hypot(im) / n / mean.abs().max(1e-9)
+}
+
+#[cfg(test)]
+mod likeness_tests {
+    use super::{Grey, Part};
+
+    #[test]
+    fn a_picture_that_cannot_be_measured_is_not_like_any() {
+        let flat = |w: usize, h: usize| Grey { w, h, px: vec![100.0; w * h] };
+        let full = flat(192, 108);
+        assert_eq!(full.likeness(&full, Part::Picture), 99.0);
+        assert_eq!(flat(0, 0).likeness(&full, Part::Picture), 0.0, "an empty picture");
+        assert_eq!(full.likeness(&flat(96, 54), Part::Picture), 0.0, "another size");
+        let mut broken = full.clone();
+        broken.px.iter_mut().last().into_iter().for_each(|v| *v = f32::NAN);
+        assert_eq!(broken.likeness(&full, Part::Picture), 0.0, "no number");
+    }
 }
