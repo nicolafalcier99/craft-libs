@@ -217,8 +217,9 @@ fn clip(app: &mut FilmcraftApp, event: &EditEvent<ClipEdit>) {
                     .collect();
                 (moves, caption_ids, delta, changes_track)
             };
-            // held at the start, or at the outer track: nothing moves, and a copy would only replace its original
-            if delta == Tick::ZERO && !*new_track && !changes_track {
+            // held at the start, or at the outer track: nothing moves, and a copy would only replace its original; an
+            // insert copy still opens its gap there
+            if delta == Tick::ZERO && !*new_track && !changes_track && !(copy && insert) {
                 return;
             }
             let copying = copy;
