@@ -2549,6 +2549,11 @@ impl<V: NumberValue + 'static> Component for NumberField<'_, V> {
         }
     }
 
+    fn value_text(&self, cx: &Cx<'_, Self>) -> Option<String> {
+        let shown = if self.has_pending(cx) { self.pending_number(cx) } else { self.shown_number(cx.value()) };
+        (self.mixed_word && !shown.is_some_and(f64::is_finite)).then(|| cx.env.resolve(&cx.words::<TextWords>().mixed).as_str().to_owned())
+    }
+
     /// A readout or split face paints the value itself until editing begins. Expose that same
     /// reading alongside the number. During editing the text part supplies the draft and selection.
     fn access(&self, access: &mut Access, cx: &Cx<'_, Self>) {

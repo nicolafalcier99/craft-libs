@@ -54,6 +54,18 @@ let snapped = ntsc_30.snap(start_tick + Tick(5));
 assert_eq!(snapped, start_tick);
 ```
 
+### Clip rate against sequence rate (`rate_pair`)
+
+What a clip of one rate and speed does in a sequence of another, in whole numbers:
+
+```rust
+use craft_time::{FrameRate, RateKind, rate_pair};
+
+let pair = rate_pair(FrameRate::FPS_30, 1.0, FrameRate::FPS_25).unwrap();
+assert_eq!(pair.kind(), RateKind::Loses);
+assert_eq!(pair.one_in().map(|one| one.n), Some(6)); // one frame in six is left out
+```
+
 ### SMPTE Timecode (`format_timecode_frames` / `parse_timecode`)
 
 Full support for SMPTE standard drop-frame (semicolon `;` separator) and non-drop frame (colon `:` separator) timecode:

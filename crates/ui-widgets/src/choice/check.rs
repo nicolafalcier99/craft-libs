@@ -1,7 +1,10 @@
 //! `Checkbox`: a box with a check mark, a dash while the value is mixed. Its text is the label step's (a `Field`'s,
 //! `PaintUi::labelled`'s, or the one `show` runs for a labelled instance); the control draws only the box.
 
-use crate::contract::{Bind, BindMut, Common, Component, Cx, Edit as _, EditResponse, Input, MeasureCx, PaintUi, Pointer as _, Role, Styled as _};
+use crate::contract::{
+    Access, Bind, BindMut, Common, Component, Cx, Edit as _, EditResponse, Input, MeasureCx, Name, PaintUi, Pointer as _, Role, Styled as _,
+};
+use crate::runtime::env::Label;
 use crate::runtime::focus::{ActivateKeys, KeyUse};
 use crate::style::{ComponentStyle, FocusLook, StyleColor, StyleCx, SurfaceKind, SurfaceLook};
 use craft_behavior::{Metrics, Sense};
@@ -41,12 +44,21 @@ pub struct Checkbox<'a> {
     #[style_key]
     #[prop]
     quiet: bool,
+    /// The accessible name, where the label alone does not tell two boxes of a panel apart.
+    spoken: Option<Label>,
 }
 
 impl<'a> Checkbox<'a> {
     /// A check box of `value`.
     pub fn new(value: Bind<'a, bool>) -> Self {
-        Checkbox { common: Common::new(), value, quiet: false }
+        Checkbox { common: Common::new(), value, quiet: false, spoken: None }
+    }
+
+    /// Names the box `name` for assistive technology in place of its label, which is still the text shown. `name`
+    /// starts with the label, so it can be asked for by what is read on screen.
+    pub fn spoken(mut self, name: impl Into<Label>) -> Self {
+        self.spoken = Some(name.into());
+        self
     }
 }
 
@@ -112,6 +124,12 @@ impl Component for Checkbox<'_> {
             draw.mixed_mark(square, cx.resolve(&cx.style.mark));
         } else if cx.value().copied().unwrap_or(false) {
             draw.check_mark(square, cx.resolve(&cx.style.mark));
+        }
+    }
+
+    fn access(&self, access: &mut Access, cx: &Cx<'_, Self>) {
+        if let Some(name) = &self.spoken {
+            access.name(Name::Text(cx.env.resolve(name).as_str().to_owned())).keeps_name();
         }
     }
 

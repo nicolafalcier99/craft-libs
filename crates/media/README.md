@@ -332,6 +332,14 @@ lost. A whole fragmented file lasts as long as the summed durations of its sampl
 ends cannot be told from a whole one and is read the same way. Samples listed in `moov` (all of a progressive file's) are kept as listed: `read_sample` of
 one the cut lost fails with `Truncated`.
 
+### Camera data
+
+`camera_meta::read` reports what a camera wrote about its own picture in an MP4 / MOV file: the log curve and gamut
+(stream tags have no log curves), other curves the file names beside them, and the captured and stored frame rates.
+It reads box headers and the two places cameras use, a top-level `meta` box with XML and the named keys of
+`moov/meta` or `moov/udta/meta`, each box at most 1 MiB; `camera_meta::from_xml` reads the same XML from a side file. A damaged file
+gives an empty result.
+
 ### Muxing
 
 ```rust
@@ -1152,6 +1160,14 @@ pictures, DNxHR, ProRes, MPEG-2; OP-Atom DNxHR and PCM; D-10) compared with ffpr
 ffmpeg's decoded sound sample for sample; and files written by `MxfWriter` from the same essence,
 which ffprobe must describe like their source and ffmpeg must decode to the same pictures and
 sound.
+
+## `mcraw`
+
+Feature `mcraw`: `craft_media::mcraw` reads the raw video container of an Android recording app: the sensor samples of
+each frame with its time, white balance and levels, the camera's matrices, and 16-bit PCM sound. Every offset, count
+and size the file gives is checked before it is used. `Writer` makes files for tests. Pictures are not turned by the
+recorded orientation. A frame's description carries its lens shading map (not applied), how it was held and what it
+was cut from, and lost stretches of sound are reported. The layout is changed from the maker's Apache-2.0 reference decoder (see `ATTRIBUTION.md`).
 
 ## `vmd`
 

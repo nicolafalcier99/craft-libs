@@ -349,3 +349,16 @@ The media catalog tests generate their OP-Atom files and Broadcast Wave recordin
 The OP-Atom rename regression in `crates/aaf/src/aaf/tests.rs` generates its AAF edits and both mono MXFs at runtime from literal identifiers and synthetic PCM samples. The fixture generator and inputs are original Craft-Libs test material under MIT OR Apache-2.0.
 
 The Samsung SRW tests in `crates/raw/tests/it/srw_corpus.rs` use external CC0-1.0 photographs contributed to [raw.pixls.us](https://raw.pixls.us/). The test lists their repository IDs and sensor hashes. The files were downloaded from the site's repository and verified against its published SHA-256 checksums. No photographs are bundled.
+
+## MCRAW reader
+
+`crates/media/src/mcraw` reads and writes the RAW video container of an Android recording app. The container layout
+and both frame packings are taken from the maker's open reference decoder,
+[motioncam-decoder](https://github.com/mirsadm/motioncam-decoder) (`lib/Decoder.cpp`, `lib/RawData.cpp`,
+`lib/RawData_Legacy.cpp`, `lib/include/motioncam/Container.hpp`), Copyright 2023 MotionCam, Apache License 2.0
+([licence](licenses/motioncam-decoder/LICENSE.txt)), read at commit `b931ec0e2466c8217c49f13df925531b78f76e33`. The Rust code is new and adds bounds on everything read. None
+of the third-party code in that repository's `thirdparty` folder was read or used. The tests in
+`crates/media/tests/mcraw.rs` make their own files; no recording is in this repository.
+The meaning of the `orientation` and `sensorOrientation` fields follows the names that
+[telemetry-parser](https://github.com/AdrianEddy/telemetry-parser) (Apache-2.0 or MIT) gives them; no code of it is
+copied.

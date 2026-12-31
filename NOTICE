@@ -917,3 +917,8 @@ Source: https://github.com/hasenbanck/lzma-rust2 and crates.io/crates/lzma-rust2
 The Apache-2.0 terms are retained in LICENSE-APACHE. Neither published package
 contains a separate NOTICE file. This records the package licences and notices,
 not an audit of the dependencies' implementation provenance.
+
+crates/media/src/mcraw (the `mcraw` feature of craft-media) is a new implementation in Rust, changed from
+motioncam-decoder, https://github.com/mirsadm/motioncam-decoder, Copyright 2023 MotionCam, licensed under
+the Apache License, Version 2.0; the licence text is in licenses/motioncam-decoder/LICENSE.txt. The upstream
+repository has no NOTICE file.

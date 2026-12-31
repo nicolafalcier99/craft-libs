@@ -16,6 +16,9 @@ use std::fmt;
 use std::ops::{Add, AddAssign, Div, Mul, Neg, Rem, Sub, SubAssign};
 use std::time::Duration;
 
+mod rate_pair;
+pub use rate_pair::{OneIn, RateKind, RatePair, Ratio, rate_pair};
+
 /// SoundCraft's sample-index, tempo-map, grid, and display-time API, retained verbatim for
 /// session-format compatibility while sharing the broader Craft time primitives above.
 pub mod soundcraft;
