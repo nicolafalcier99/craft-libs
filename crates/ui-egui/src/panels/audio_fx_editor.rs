@@ -52,8 +52,8 @@ pub(crate) struct FxEditorDialog {
     target: FxTarget,
     view: Option<FxView>,
     edits: Vec<FxEdit>,
-    /// The insert lane held by a drag whose release has not been seen.
-    grabbed: Option<String>,
+    /// The insert lanes held by a drag whose release has not been seen (a plot node holds two).
+    grabbed: Vec<String>,
 }
 
 /// Takes the edits `dialog` reported, noting which insert lane they leave held.
@@ -62,10 +62,15 @@ fn take_edits(dialog: &mut FxEditorDialog) -> Vec<(FxTarget, FxEdit)> {
 
     let edits = std::mem::take(&mut dialog.edits);
     if let FxTarget::Insert { slot, .. } = dialog.target {
-        for edit in edits.iter().filter(|edit| edit.lane && edit.node.is_none()) {
+        for edit in edits.iter().filter(|edit| edit.lane) {
             match edit.event {
-                EditEvent::Begin { .. } => dialog.grabbed = Some(format!("fx.{slot}.{}", edit.pid)),
-                EditEvent::Commit { .. } | EditEvent::Cancel { .. } => dialog.grabbed = None,
+                EditEvent::Begin { .. } => {
+                    dialog.grabbed = vec![format!("fx.{slot}.{}", edit.pid)];
+                    if let Some(node) = edit.node.as_ref().filter(|node| node.gain.is_some()) {
+                        dialog.grabbed.push(format!("fx.{slot}.{}_gain", node.prefix));
+                    }
+                }
+                EditEvent::Commit { .. } | EditEvent::Cancel { .. } => dialog.grabbed.clear(),
                 _ => {}
             }
         }
@@ -620,8 +625,8 @@ pub(crate) fn sync(app: &mut FilmcraftApp, ctx: &egui::Context) {
             });
             let Some((mut inst, mt, place)) = resolved else {
                 edits.extend(take_edits(dialog));
-                if let (FxTarget::Insert { strip, .. }, Some(lane)) = (&dialog.target, dialog.grabbed.take()) {
-                    held.push((*strip, lane));
+                if let FxTarget::Insert { strip, .. } = dialog.target {
+                    held.extend(std::mem::take(&mut dialog.grabbed).into_iter().map(|lane| (strip, lane)));
                 }
                 host.close_by_id(open.id);
                 continue;
@@ -814,7 +819,7 @@ fn apply_node(app: &mut FilmcraftApp, target: &FxTarget, pid: &str, event: &craf
 /// Open (or raise) the editor for a target.
 pub fn open(_app: &mut FilmcraftApp, ctx: &egui::Context, target: FxTarget) {
     super::dialogs::host(ctx).with(|host| {
-        host.open(FxEditorDialog { target, view: None, edits: Vec::new(), grabbed: None });
+        host.open(FxEditorDialog { target, view: None, edits: Vec::new(), grabbed: Vec::new() });
     });
 }
 
