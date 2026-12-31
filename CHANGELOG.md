@@ -8512,10 +8512,9 @@ Breaking (migrate as shown):
 - A photo whose `clap` has a zero denominator is still refused with `Error::Malformed`, as an AVIF file is. A thumbnail
   with such a box is still passed over.
 
-### craft-ui-panels: a section title can carry a quiet detail
+### craft-browse: a bin item can carry a tooltip of its own
 
-- `Section::detail` puts a faint second half after a section's title, such as the kind of file it is about.
-  `TitleRow::plain_note` shows a note without its dot.
+- `BinItem::tip` shows when the pointer rests on the item's row or card and is read with it. A status tip stands before it.
 
 ## v0.1.0 — 2026-10-12
 

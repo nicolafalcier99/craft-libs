@@ -4,13 +4,14 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use craft_behavior::keyed;
-use craft_behavior::{ColumnKey, ColumnWidth, Selection};
+use craft_behavior::{ColumnKey, ColumnWidth, IconId, Selection};
 use craft_browse::ui::bin::{BinEntry, BinItem, BinModel, BinView, OpenHow};
 use craft_browse::ui::{BinEvent, BinState, MediaBin};
+use craft_theme::variant::Tone;
 use craft_ui::contract::{Bind, ColumnSort, ColumnSpec, ListDrag, ShowCollection as _};
 use craft_ui::list::{List, ListRow};
 use craft_ui::testing::{Fixture, trial};
-use craft_ui::tile_grid::{TileStatus, TileWords};
+use craft_ui::tile_grid::{BadgeKind, BadgeSlot, TileBadge, TileStatus, TileWords};
 use egui::{Key, Modifiers, vec2};
 
 /// Bin 1 holds the bin 3 and the item 10; bin 2 holds the item 20.
@@ -807,4 +808,95 @@ fn freeform_still_positions_clips_on_background_or_other_clips() {
         let events = freeform_drag("Clip B", destination);
         assert!(matches!(events.as_slice(), [BinEvent::FreeformMoved { keys, .. }] if keys == &[10]), "{events:?}");
     }
+}
+
+/// One ordinary item with a line more to say, a tip for its status where `status` is set, and a named mark.
+#[derive(Default)]
+struct Tipped {
+    status: Option<&'static str>,
+    mark: Option<&'static str>,
+}
+
+impl BinModel<u32> for Tipped {
+    fn children(&self, parent: Option<&u32>, out: &mut Vec<BinEntry<u32>>) {
+        if parent.is_none() {
+            out.push(BinEntry::Item(1));
+        }
+    }
+
+    fn item(&self, _: &u32, item: &mut BinItem) {
+        item.name = "Clip.mov".to_owned();
+        item.tip = Some("Shot on a tripod".into());
+        item.status_tip = self.status.map(Into::into);
+        if let Some(mark) = self.mark {
+            let badge = TileBadge::new(BadgeSlot::EndTop, BadgeKind::Glyph(IconId::new("link")), Tone::Neutral, Some(mark.into()));
+            item.badges = vec![badge];
+        }
+    }
+
+    fn cell(&self, _: &u32, _: &ColumnKey) -> String {
+        String::new()
+    }
+
+    fn is_bin(&self, _: &u32) -> bool {
+        false
+    }
+
+    fn parent(&self, _: &u32) -> Option<u32> {
+        None
+    }
+
+    fn count(&self, _: &u32) -> usize {
+        0
+    }
+}
+
+/// An item's tip shows when the pointer rests on its row or its card, though nothing is wrong with the item.
+#[trial]
+fn an_items_tip_shows_when_the_pointer_rests_on_it() {
+    use craft_ui::testing::pointer;
+    for view in [BinView::List, BinView::Icon] {
+        let mut fixture = Fixture::new(move |ui| {
+            let mut state = BinState::<u32>::default();
+            state.settings.view = view;
+            let _ = MediaBin::new("Project", Bind::bound(&mut state), &Tipped::default()).show(ui);
+        });
+        fixture.room(vec2(600.0, 400.0)).settle();
+        let shown = |fixture: &Fixture| fixture.texts().iter().filter(|run| run.text == "Shot on a tripod").count();
+        assert_eq!(shown(&fixture), 0, "{view:?}: nothing before the pointer rests");
+        let at = fixture.texts().iter().find(|run| run.text.starts_with("Clip.mov")).expect("the name").rect.center();
+        fixture.frame(vec![pointer::moved(at)]).advance(craft_ui::contract::tooltip::DELAY).settle();
+        assert!(shown(&fixture) > 0, "{view:?}: {:?}", fixture.texts().iter().map(|run| run.text.clone()).collect::<Vec<_>>());
+    }
+}
+
+/// A card with a tip for its status and one of its own says the status one, wherever the pointer rests.
+#[trial]
+fn a_cards_status_tip_stands_before_its_own() {
+    use craft_ui::testing::pointer;
+    const MODEL: Tipped = Tipped { status: Some("Proxy only"), mark: None };
+    let mut fixture = Fixture::new(move |ui| {
+        let mut state = BinState::<u32>::default();
+        state.settings.view = BinView::Icon;
+        let _ = MediaBin::new("Project", Bind::bound(&mut state), &MODEL).show(ui);
+    });
+    fixture.room(vec2(600.0, 400.0)).settle();
+    let at = fixture.texts().iter().find(|run| run.text.starts_with("Clip.mov")).expect("the name").rect.center();
+    fixture.frame(vec![pointer::moved(at)]).advance(craft_ui::contract::tooltip::DELAY).settle();
+    let texts: Vec<_> = fixture.texts().iter().map(|run| run.text.clone()).collect();
+    assert!(texts.iter().any(|text| text == "Proxy only"), "{texts:?}");
+}
+
+/// A row with a named mark is still read with the item's tip.
+#[trial]
+fn a_marked_rows_tip_is_read_with_it() {
+    const MODEL: Tipped = Tipped { status: None, mark: Some("Linked") };
+    let mut fixture = Fixture::new(move |ui| {
+        let mut state = BinState::<u32>::default();
+        state.settings.view = BinView::List;
+        let _ = MediaBin::new("Project", Bind::bound(&mut state), &MODEL).show(ui);
+    });
+    fixture.room(vec2(600.0, 400.0)).settle();
+    let read: Vec<String> = fixture.tree().keys().into_iter().filter_map(|node| fixture.tree().description_of(node).map(str::to_owned)).collect();
+    assert!(read.iter().any(|text| text.contains("Shot on a tripod") && text.contains("Linked")), "{read:?}");
 }
