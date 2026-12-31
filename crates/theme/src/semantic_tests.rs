@@ -263,18 +263,22 @@ fn charcoals_focus_and_error_colours_read_on_its_greys_and_accent_fills() {
 }
 
 /// Charcoal's accent fill is a deep blue that white button text reads on, too dark to be text itself on its greys:
-/// accent text (links, accent labels) takes the lighter `accent.text` and reads on the panel and on the row stripe,
-/// which the contrast pass does not measure.
+/// accent text (links, accent labels) takes the lighter `accent.text`. It and info text, the same blue, read on the
+/// panel and the row stripe, and on hovered, pressed and selected rows, which the contrast pass does not measure.
 #[test]
-fn charcoals_accent_text_reads_on_its_panel_greys() {
+fn charcoals_blue_text_reads_on_its_panel_and_row_greys() {
     let def = crate::builtins().iter().find(|d| d.id.as_str() == "craft.charcoal").expect("Charcoal is built in");
     for app in std::iter::once(None).chain(def.apps.keys().map(Some)) {
         for a in appearances() {
             let t = resolve(def, a, app).tokens;
             let min = crate::contrast::text_contrast_min(a.contrast);
-            for bg in [T::SurfacePanel, T::StateStripe] {
-                let ratio = contrast_ratio(t.color(T::AccentText), presented(&t, bg));
-                assert!(ratio >= min, "{:?} {a:?}: accent.text on {} is {ratio:.2}, needs {min}", app.map(|a| a.as_str()), bg.path());
+            // Rows need the standard minimum in high contrast too, as the error text above does.
+            let rows = [T::StateHover, T::StatePressed, T::StateSelected, T::StateSelectedHover].map(|bg| (bg, 4.5));
+            for (bg, min) in [(T::SurfacePanel, min), (T::StateStripe, min)].into_iter().chain(rows) {
+                for fg in [T::AccentText, T::StatusInfoText] {
+                    let ratio = contrast_ratio(t.color(fg), presented(&t, bg));
+                    assert!(ratio >= min, "{:?} {a:?}: {} on {} is {ratio:.2}, needs {min}", app.map(|a| a.as_str()), fg.path(), bg.path());
+                }
             }
         }
     }

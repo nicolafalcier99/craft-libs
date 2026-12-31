@@ -28,7 +28,7 @@
     "accent.indicator": "#2a63d4",
     "accent.indicator_hover": "#2f6de0",
     "accent.indicator_pressed": "#2455b8",
-    "accent.text": "#56a0ff",
+    "accent.text": "#80b8ff",
     "caption.close_hover": "#c42b1c",
     "caption.close_text": "#ffffff",
     "data.scope": "#0e0e0e",
@@ -55,7 +55,7 @@
     "state.stripe": "#202020",
     "text.on_accent_fill": "#ffffff",
     "text.on_accent_indicator": "#ffffff",
-    "status.info.text": "#56a0ff"
+    "status.info.text": "#80b8ff"
   },
   "high_contrast": {
     "dark": {
@@ -75,7 +75,7 @@
         "accent.indicator": "#2a63d4",
         "accent.indicator_hover": "#2f6de0",
         "accent.indicator_pressed": "#2455b8",
-        "accent.text": "#56a0ff",
+        "accent.text": "#80b8ff",
         "data.luma": "#ffffff",
         "line.border": "#333333",
         "line.control_edge": "#707070",
@@ -93,7 +93,7 @@
         "state.text_selection_ink": "#ffffff",
         "status.info.soft": "#1c2b47",
         "status.info.border": "#56a0ff6e",
-        "status.info.text": "#56a0ff",
+        "status.info.text": "#80b8ff",
         "status.info.on_neutral": "#6cacff",
         "status.info.solid": "#56a0ff",
         "status.info.solid_hover": "#6cacff",
