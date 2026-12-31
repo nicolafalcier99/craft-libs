@@ -8512,10 +8512,11 @@ Breaking (migrate as shown):
 - A photo whose `clap` has a zero denominator is still refused with `Error::Malformed`, as an AVIF file is. A thumbnail
   with such a box is still passed over.
 
-### craft-media: what a camera wrote about its curve, gamut and capture rate
+### craft-atomic: follow_links, and a chain of forty symbolic links is followed
 
-- New `camera_meta::read` (MP4 / MOV) and `camera_meta::from_xml` (side file) report the log curve, the gamut and the
-  captured and stored frame rates that a camera wrote beside the picture. The `isobmff` feature now needs craft-xml.
+- `follow_links` gives the file that a write to a path replaces, for a caller that stages the file itself. A link to
+  nothing is an error.
+- A chain of exactly forty symbolic links is written through. Before, the save said that there were too many links.
 
 ## v0.1.0 — 2026-10-12
 
