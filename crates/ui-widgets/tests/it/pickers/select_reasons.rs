@@ -229,13 +229,13 @@ fn a_search_keeps_the_heading_of_a_row_behind_a_captioned_run() {
             Entry::new(3u8, "Three").disabled_reason(WHY),
             Entry::new(4u8, "Zebra"),
         ];
-        Select::new("Pick", data.bind("value", 1u8), &entries).searchable(true).reasons_in_rows().show(ui).into()
+        Select::new("Pick", data.bind("value", 1u8), &entries).searchable().reasons_in_rows().show(ui).into()
     }));
     fixture.settle();
     press(&mut fixture, Key::Tab);
     fixture.key(Key::ArrowDown, Modifiers::ALT);
     fixture.settle();
-    fixture.text("Zeb");
+    fixture.type_text("Zeb");
     fixture.settle();
     assert_eq!(times_painted(&fixture, "Group"), 1, "{:?}", fixture.texts());
 }
