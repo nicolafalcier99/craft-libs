@@ -375,6 +375,9 @@ pub struct FilmcraftApp {
     /// change of it (an access click or the keyboard moving focus into another group) focuses
     /// that panel, as a press in its body does.
     pub(crate) dock_key_focus: Option<PanelKind>,
+    /// A clip was picked, moved or trimmed in the Timeline this pass: the dock gives the keyboard back to the app's
+    /// shortcuts.
+    pub(crate) clip_handled: bool,
     /// Whether the current or the previous frame's first pass had input events: a key focus move in a
     /// later pass, or in the frame after an access click, came from that input.
     pub(crate) dock_frame_input: bool,

@@ -30,6 +30,11 @@ pub(crate) fn apply(app: &mut FilmcraftApp, ctx: &egui::Context, edits: Vec<Time
     for edit in &edits {
         apply_one(app, ctx, edit);
     }
+    app.clip_handled |= edits.iter().any(|edit| match edit {
+        TimelineEdit::Clip(event) => matches!(event, EditEvent::Commit { .. } | EditEvent::Cancel { .. } | EditEvent::Set { .. }),
+        TimelineEdit::Select { change, .. } => !matches!(change, SelectionChange::Clear),
+        _ => false,
+    });
 }
 
 fn apply_one(app: &mut FilmcraftApp, ctx: &egui::Context, edit: &TimelineEdit) {
