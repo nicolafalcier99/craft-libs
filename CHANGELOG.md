@@ -8512,13 +8512,10 @@ Breaking (migrate as shown):
 - A photo whose `clap` has a zero denominator is still refused with `Error::Malformed`, as an AVIF file is. A thumbnail
   with such a box is still passed over.
 
-### craft-fcproj-format: schema v23 for the slopes of keyframe curves, and writing an older version
+### craft-video: an H.264 reference picture that is missing can be noticed
 
-- Schema v23: a keyframe may keep the slope of its limbs (`in_slope`, `out_slope`, `split`). The migration changes nothing.
-  Builds that read up to v22 refuse such a file and name both versions.
-- `encode_at` and `encode_with_thumbnail_at` write the envelope with an older schema number, for a project that uses nothing added since. `encode` is
-  unchanged in what it writes apart from the number.
-- Files of v22 and later are parsed as they are, without the step through a JSON tree.
+- `h264::decode::GapWatch` (new) reads the slice headers and says from which picture on a reference picture is
+  missing, up to the next IDR or I picture. It decodes nothing, so it also serves beside a hardware decoder.
 
 ## v0.1.0 — 2026-10-12
 
