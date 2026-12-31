@@ -32,7 +32,7 @@ session leaves the others out, and doesn't follow a link once it leads away from
 link may spell its target through a root as it was given or as it resolves, in the same case).
 Over the bridge, where the desktop app lists the folder, a command that would take such a file is
 refused: an import, a timeline's import, setting a proxy and File Info. Replace Footage and the
-commands that read footage again (`file.reloadFootage`, `footage.reloadChanged`,
+commands that read footage again (`file.reloadFootage`, `file.readFootageColor`, `footage.reloadChanged`,
 `footage.check`) are refused outright there: run them in a `--headless` session. The timeline
 import also runs on its own, not in a batch.
 `prefs.set` can't turn on Automatically Reload Footage ▸ All Footage there. The app's own
@@ -173,7 +173,8 @@ to find. Any other new file, such as a movie, is published after rendering
 succeeds, so a crash part-way leaves it in the private directory, which nothing
 removes: delete leftover `.effectcraft-cleanup-*` directories once no export runs.
 If another writer claimed a name in the meantime, publication fails and the exporter
-cleans up the files it still owns. Where the filesystem has no exclusive
+cleans up the files it still owns. A finished movie or other single file is not
+removed then: it is kept under a free name (`clip (2).mov`), which the error names. Where the filesystem has no exclusive
 rename (NFS, some macOS volumes), the exporter first claims the name with an
 empty placeholder and then moves the file over it, so a name another writer took
 is still never replaced. Timeline pre-renders already write inside a private

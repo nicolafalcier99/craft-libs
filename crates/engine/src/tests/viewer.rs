@@ -1339,3 +1339,35 @@ fn a_shift_drag_snaps_only_along_its_axis() {
     // The point reaches only the tolerance off the axis.
     assert_eq!(snap_along(&[[448.0, 170.0]], &[corner], 8.0, true), None);
 }
+
+/// The command path refuses what the tool refuses: a layer an expression turns edge-on.
+#[test]
+fn a_shape_is_refused_on_a_layer_turned_edge_on() {
+    let mut s = comp_640x360();
+    s.expr = Some(std::sync::Arc::new(effectcraft_expr::Expressions));
+    let lid = s.execute("layer.newShape", json!({"kind": "none"})).unwrap()["layer"].as_u64().unwrap();
+    s.execute("layer.setSwitch", json!({"layers": [lid], "switch": "threeD", "value": true})).unwrap();
+    s.execute("prop.setExpression", json!({"layer": lid, "path": "transform/rotationY", "expression": "90"})).unwrap();
+    assert!(s.execute("shape.newShape", json!({"layer": lid, "kind": "rect", "size": [200, 100]})).is_err());
+    assert!(layer(&s, lid).props.sub("contents").unwrap().groups().next().is_none());
+}
+
+/// Under perspective the centre comes from the mapped sides: their middles stay on the box drawn.
+#[test]
+fn a_shape_on_a_turned_3d_layer_ends_at_the_sides_of_the_box() {
+    let mut s = comp_640x360();
+    let lid = s.execute("layer.newShape", json!({"kind": "none"})).unwrap()["layer"].as_u64().unwrap();
+    s.execute("layer.setSwitch", json!({"layers": [lid], "switch": "threeD", "value": true})).unwrap();
+    s.execute("prop.set", json!({"layer": lid, "path": "transform/rotationY", "value": 45})).unwrap();
+    let r = s.execute("shape.newShape", json!({"layer": lid, "kind": "rect", "size": [320, 180]})).unwrap();
+    let l = layer(&s, lid);
+    let g = l.props.find_group(r["group"].as_u64().unwrap()).unwrap();
+    let centre = g.sub("transform").unwrap().get("position").unwrap().value.components();
+    let size = g.sub("contents").unwrap().groups().next().unwrap().get("size").unwrap().value.components();
+    let cid = s.active_comp_id().unwrap();
+    let comp = s.project.comp(cid).unwrap().clone();
+    let m = crate::commands::expr_tools::eval_ctx(&s, cid, &comp, s.time()).layer_to_comp(&l).0;
+    let left = m.apply(effectcraft_geom::vec2(centre[0] - size[0] / 2.0, centre[1]));
+    let right = m.apply(effectcraft_geom::vec2(centre[0] + size[0] / 2.0, centre[1]));
+    assert!((left.x - 160.0).abs() < 1.0 && (right.x - 480.0).abs() < 1.0, "{left:?} {right:?}");
+}

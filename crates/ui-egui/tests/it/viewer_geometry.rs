@@ -287,3 +287,24 @@ fn scroll_controls_to_end(h: &mut Harness<'_, EffectcraftApp>) {
     h.event(Event::PointerMoved(pos2(150.0, 180.0)));
     h.run_steps(3);
 }
+
+/// One arrow press moves the picked points of every path: none, when one of their layers is edge-on.
+#[test]
+fn an_arrow_moves_no_point_when_one_picked_path_is_on_an_edge_on_layer() {
+    let mut h = harness(900.0, ThemeKind::Dark);
+    let app = h.state_mut();
+    let mut picked = vec![];
+    for turn in [0, 90] {
+        let lid = app.session.execute("layer.newSolid", json!({"color": "#ff0000", "width": 200, "height": 100})).unwrap()["layer"].as_u64().unwrap();
+        app.session.execute("layer.addMask", json!({"layer": lid, "shape": "rect", "rect": [10, 10, 80, 60]})).unwrap();
+        app.session.execute("layer.setSwitch", json!({"layers": [lid], "switch": "threeD", "value": true})).unwrap();
+        app.session.execute("prop.set", json!({"layer": lid, "path": "transform/rotationY", "value": turn})).unwrap();
+        let layer = app.session.active_comp().unwrap().layers.iter().find(|l| l.id.0 == lid).unwrap();
+        let mask = layer.masks().unwrap().groups().next().unwrap().uid;
+        picked.push(json!({"layer": lid, "mask": mask, "index": 0}));
+    }
+    app.session.execute("mask.selectVertices", json!({"vertices": picked})).unwrap();
+    let before = serde_json::to_string(&app.session.active_comp().unwrap().layers).unwrap();
+    effectcraft_ui_egui::menus::invoke(app, &egui::Context::default(), "viewer.nudge.right", json!({})).unwrap();
+    assert_eq!(serde_json::to_string(&app.session.active_comp().unwrap().layers).unwrap(), before);
+}
