@@ -286,6 +286,8 @@ pub struct FilmcraftApp {
     pub(crate) hosted_color_panel: widgets::color_picker::HostedPanel,
     /// The open Save changes prompt.
     pub(crate) save_prompt: Option<panels::save_prompts::SavePrompt>,
+    /// The open question whether to quit and stop the export that runs.
+    pub(crate) export_quit_prompt: Option<craft::ui::dialog::DialogId>,
     /// The open Delete Redoable prompt.
     pub(crate) history_prompt: Option<craft::ui::dialog::DialogId>,
     /// The open hosted forms.

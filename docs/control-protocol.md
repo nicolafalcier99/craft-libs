@@ -296,6 +296,10 @@ Confirmations (`file.revert`, `file.recover`, Close Project and Quit with unsave
 New Project's and Demo Project's: the [copy they keep](project-files.md#auto-save) of the unsaved changes, or
 their refusal when no copy can be kept, stands in for the question.
 
+Closing the window (Quit, Cmd+Q, the close button) while an export runs asks first (`export.quit`: "Keep
+Exporting", the default, or "Stop and Quit"), before any question about unsaved changes. The control method
+`app.quit` does not ask.
+
 ## Panel docking commands
 
 `ui.menu.invoke` and `engine.execute` route these frontend commands:

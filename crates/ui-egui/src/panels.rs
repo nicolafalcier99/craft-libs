@@ -17,6 +17,7 @@ pub mod effects;
 pub mod essential_sound;
 pub mod events;
 pub mod export_mode;
+pub(crate) mod export_quit;
 pub mod eyedropper;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod folder_recovery;
