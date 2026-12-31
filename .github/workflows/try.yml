@@ -1,0 +1,28 @@
+name: Try
+on:
+  push:
+    branches: ['try/**']
+permissions:
+  contents: read
+concurrency:
+  group: try-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  try:
+    uses: storytold/craft-common-actions/.github/workflows/gate.yml@main
+    with:
+      os: '["ubuntu-24.04"]'
+      targets: ""
+      timeout-minutes: 150
+      dev-strip: true
+      dev-debug: "0"
+      packages: pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libxcursor-dev libxrandr-dev libxi-dev libfontconfig1-dev libfreetype-dev mesa-vulkan-drivers libasound2-dev libvulkan1
+      command: |
+        cargo fmt -p craft-theme --check; a=$?
+        cargo clippy -p craft-theme --all-features --all-targets --locked -- -D warnings; b=$?
+        UPDATE_DUMPS=1 cargo test -p craft-theme --locked dump; c=$?
+        echo "DUMPDIFF-BEGIN"; git diff -U0 -- crates/theme; echo "DUMPDIFF-END"
+        cargo test -p craft-theme --locked --no-fail-fast; d=$?
+        sed -i 's/"\(accent.text\|status.info.text\)": "#80b8ff"/"\1": "#56a0ff"/' crates/theme/themes/charcoal.json
+        echo "RED-BEGIN"; cargo test -p craft-theme --locked charcoals_blue_text; echo "RED-END (must fail above)"
+        exit $((a + b + c + d))
