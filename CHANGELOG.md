@@ -8512,10 +8512,9 @@ Breaking (migrate as shown):
 - A photo whose `clap` has a zero denominator is still refused with `Error::Malformed`, as an AVIF file is. A thumbnail
   with such a box is still passed over.
 
-### craft-video: the H.264 level can be raised to what an uncapped stream wrote
+### craft-ui-widgets: a slider field can say Mixed to a screen reader
 
-- `h264::Encoder::raise_level_to_stream` (new): with constant quality or constant quantizer, call it after `flush` to
-  raise the signalled level to what the busiest second needs, where the container writes `avcC` at the end.
+- With `SliderField::mixed_word`, the slider and its number field read "Mixed" to assistive technology.
 
 ## v0.1.0 — 2026-10-12
 
