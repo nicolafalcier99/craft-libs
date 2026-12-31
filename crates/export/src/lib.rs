@@ -215,3 +215,6 @@ mod uncompressed_tests;
 
 #[cfg(test)]
 mod ten_bit_tests;
+
+#[cfg(test)]
+mod sound_peak_tests;
