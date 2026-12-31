@@ -71,6 +71,8 @@ pub(crate) fn path_vertex_delta(inv: &Mat3, origin: [f64; 2], delta: [f64; 2]) -
     d.iter().all(|v| v.is_finite()).then_some(d)
 }
 
+pub(crate) use effectcraft_engine::viewer::drag_inverse;
+
 /// The closed polygon `poly` (layer pixels) through `m`, clipped to the part in front of the
 /// camera's near plane (comp pixels; empty when none of it is).
 pub(super) fn project_clipped(m: &Mat3, poly: &[[f64; 2]]) -> Vec<[f64; 2]> {
