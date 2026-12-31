@@ -8541,6 +8541,14 @@ Breaking (migrate as shown):
   and the list keys stop on the entry. It is read with its reason, and neither Enter nor a press picks it.
 - `DisplayOrder::stands` and `NavOutline::stands` say where a move can stop. By default that is where `enabled` is true.
 - A chosen option that is grey stands on the selection's fill in that fill's ink, so it can be read.
+### craft-timeline: render queue rows say how they ended, and a button that is off says why
+
+- `RenderQueueItem::with_result` and `needing_attention`: an ended row shows the app's own words for how it ended, in
+  the warning tone when it wants a look. An ended row of the queue that is `revealable` has the Reveal button.
+- Up, Down, Retry, Remove, Start Queue, Stop and Clear Finished say on hover and to a screen reader why they are off.
+  `RenderQueueList::blocked` and `stopping` and `RenderQueueItem::refusing_retry` give the app's reasons.
+- Down is off on the running row. In the stacked look a row's line reads state first, then preset, and a failed row's
+  line wraps to two lines. The three queue buttons go on further lines in a narrow queue.
 
 ## v0.1.0 — 2026-10-12
 
