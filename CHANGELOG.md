@@ -8512,14 +8512,12 @@ Breaking (migrate as shown):
 - A photo whose `clap` has a zero denominator is still refused with `Error::Malformed`, as an AVIF file is. A thumbnail
   with such a box is still passed over.
 
-### craft-timeline: render queue rows say how they ended, and a button that is off says why
+### craft-ui-contract: Space after a click runs the window's command
 
-- `RenderQueueItem::with_result` and `needing_attention`: an ended row shows the app's own words for how it ended, in
-  the warning tone when it wants a look. An ended row of the queue that is `revealable` has the Reveal button.
-- Up, Down, Retry, Remove, Start Queue, Stop and Clear Finished say on hover and to a screen reader why they are off.
-  `RenderQueueList::blocked` and `stopping` and `RenderQueueItem::refusing_retry` give the app's reasons.
-- Down is off on the running row. In the stacked look a row's line reads state first, then preset, and a failed row's
-  line wraps to two lines. The three queue buttons go on further lines in a narrow queue.
+- A control that a pointer press focused leaves a plain Space to the command the window's keymap runs with it (a video
+  editor's Play), instead of being pressed a second time. A control the keyboard or a request focused keeps its Space,
+  and so do collections, text fields, recorders, modal layers and menus.
+- `craft-timeline`: property rows leave Space to the app.
 
 ## v0.1.0 — 2026-10-12
 
